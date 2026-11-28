@@ -32,6 +32,8 @@ const { ToolBrokerService } = await import('../src/intelligence/tool-broker.serv
 const { CustomerContextService } = await import('../src/customer/customer-context.service.js');
 const { ShopifyWebhookController } = await import('../src/customer/shopify-webhook.controller.js');
 const { WORKFLOW_ORCHESTRATION_PORT } = await import('../src/intelligence/intelligence.tokens.js');
+const { CustomerAccountController } = await import('../src/customer/customer-account.controller.js');
+const { CustomerAccountService } = await import('../src/customer/customer-account.service.js');
 
 const url = process.env.FL09_TEST_DATABASE_URL;
 if (url) {
@@ -289,5 +291,81 @@ run('FL09 API: agent memory authorization (ToolBroker) and raw-body webhook rece
     } finally {
       await nest.close();
     }
+  });
+
+  it('authorizes every private account route from the verified account session only (anonymous, REAUTH, expired, revoked, erased, cross-customer)', async () => {
+    const a = await customer(21);
+    const b = await customer(22);
+    const tokens = new Map<string, string>();
+    const bearer = (sessionId: string) => {
+      const token = randomBytes(32).toString('base64url').slice(0, 43);
+      tokens.set(token, sessionId);
+      return { headers: { host: 'api.synthetic.test', authorization: `Bearer ${token}`, 'x-correlation-id': 'corr-fl09-acct' } } as never;
+    };
+    const tenant = { storeId, host: 'api.synthetic.test', country: 'FR', language: 'FR', currency: 'EUR', storeStatus: 'active', correlationId: 'corr-fl09-acct' };
+    const database = { getPool: () => app } as never;
+    const valkey = { getClient: () => ({ get: async () => null, set: async () => 'OK', del: async () => 1, eval: async () => null }) } as never;
+    const customers = new CustomerContextService(database, valkey, [binding], fetch);
+    const sessions = {
+      current: async (_t: unknown, token: string) => {
+        const sessionId = tokens.get(token);
+        return sessionId ? { sessionId, storeId, customerId: null, context: 'default', status: 'active', expiresAt: new Date(Date.now() + 3_600_000).toISOString(), createdAt: new Date().toISOString() } : null;
+      },
+      forget: async () => undefined,
+    } as never;
+    const controller = new CustomerAccountController(new CustomerAccountService(customers, workflows), customers, sessions, { resolve: async () => tenant } as never);
+
+    await declareCustomerMemory(app, storeId, a, {
+      key: 'color', value: 'navy', scope: 'PREFERENCE', subject: 'SELF', polarity: 'POSITIVE', provenance: 'DECLARED',
+      confidence: 1, purpose: 'PERSONALIZATION', observedAt: new Date().toISOString(), expiresAt: null,
+      evidence: { kind: 'ACCOUNT_FORM', ref: 'form-21', excerpt: null }, correctsMemoryId: null,
+    });
+    const sA = await session(a, 'ACTIVE');
+    const sB = await session(b, 'ACTIVE');
+
+    // Verified owner sees only their own memory; B sees none of A's.
+    const own = await controller.memory({}, bearer(sA));
+    expect(own.records.map((r) => r.value)).toEqual(['navy']);
+    expect((await controller.memory({}, bearer(sB))).records).toEqual([]);
+    // B cannot correct/delete A's memory by id (404, not leaked).
+    const memoryId = own.records[0]!.memoryId;
+    await expect(controller.deleteMemory(memoryId, bearer(sB))).rejects.toMatchObject({ status: 404 });
+    await expect(controller.correct(memoryId, { value: 'red', polarity: 'POSITIVE' }, bearer(sB))).rejects.toMatchObject({ status: 404 });
+
+    const denied = async (req: never, code: string) => {
+      for (const call of [
+        () => controller.memory({}, req),
+        () => controller.exportData({}, req),
+        () => controller.privacyRequests({}, req),
+        () => controller.personalization({ granted: false }, req),
+        () => controller.declare({ key: 'size', value: 'M', scope: 'SIZE' }, req),
+        () => controller.createPrivacyRequest({ type: 'objection' }, req),
+      ]) {
+        await expect(call()).rejects.toMatchObject({ status: 401, message: code });
+      }
+    };
+    // No visitor session at all.
+    await expect(controller.memory({}, { headers: { host: 'api.synthetic.test' } } as never)).rejects.toMatchObject({ status: 401, message: 'SESSION_REQUIRED' });
+    // Anonymous visitor session.
+    await denied(bearer(await session(null, null)), 'ANONYMOUS');
+    // REAUTH_REQUIRED account session.
+    await denied(bearer(await session(a, 'REAUTH_REQUIRED')), 'REAUTH_REQUIRED');
+    // Expired access token without a refresh token → REAUTH_REQUIRED.
+    const sExpired = await session(a, 'ACTIVE');
+    await admin.query(`UPDATE customer_account_sessions SET access_expires_at=now()-interval '1 minute' WHERE store_id=$1 AND session_id=$2`, [storeId, sExpired]);
+    await denied(bearer(sExpired), 'REAUTH_REQUIRED');
+    // Revoked (logged out) account session → anonymous.
+    const sRevoked = await session(a, 'ACTIVE');
+    await admin.query(`UPDATE customer_account_sessions SET status='REVOKED' WHERE store_id=$1 AND session_id=$2`, [storeId, sRevoked]);
+    await denied(bearer(sRevoked), 'ANONYMOUS');
+    // Visitor session bound to another customer than the account session → anonymous.
+    const sMismatch = await session(a, 'ACTIVE');
+    await admin.query(`UPDATE visitor_sessions SET customer_id=$3 WHERE store_id=$1 AND session_id=$2`, [storeId, sMismatch, b]);
+    await denied(bearer(sMismatch), 'ANONYMOUS');
+    // Erased customer → anonymous, even with a still-ACTIVE account session row.
+    await admin.query(`UPDATE customers SET status='deleted', erased_at=now() WHERE store_id=$1 AND customer_id=$2`, [storeId, a]);
+    await denied(bearer(sA), 'ANONYMOUS');
+    // Overview degrades without credentials/key (fail closed, no private data).
+    expect(await controller.overview({}, bearer(sB))).toMatchObject({ state: 'NOT_CONFIGURED', customer: null });
   });
 });

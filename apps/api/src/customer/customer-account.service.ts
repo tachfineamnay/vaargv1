@@ -3,6 +3,11 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   AppError,
   accountAddressesResponseSchema,
+  accountExportResponseSchema,
+  accountMemoryDeleteResponseSchema,
+  accountMemoryMutationResponseSchema,
+  accountPersonalizationResponseSchema,
+  accountPrivacyRequestListResponseSchema,
   accountMemoryListResponseSchema,
   accountOrderDetailSchema,
   accountOrdersResponseSchema,
@@ -186,9 +191,11 @@ export class CustomerAccountService {
 
   async deleteMemory(tenant: Tenant, customer: VerifiedCustomer, memoryId: string) {
     try {
-      return await deleteCustomerMemory(this.context.pool(), tenant.storeId, customer.customerId, memoryId, {
-        cache: this.context.memoryCache(),
-      });
+      return accountMemoryDeleteResponseSchema.parse(
+        await deleteCustomerMemory(this.context.pool(), tenant.storeId, customer.customerId, memoryId, {
+          cache: this.context.memoryCache(),
+        }),
+      );
     } catch (error) {
       if (error instanceof CustomerMemoryError && error.code === 'MEMORY_NOT_FOUND') throw AppError.notFound('MEMORY_NOT_FOUND');
       throw error;
@@ -205,22 +212,31 @@ export class CustomerAccountService {
         throw error;
       }
       await this.context.memoryCache().invalidate(tenant.storeId, customer.customerId);
-      return { granted: true, removed: 0 };
+      return accountPersonalizationResponseSchema.parse({ granted: true, removed: 0 });
     }
     const result = await withdrawCustomerPersonalization(pool, tenant.storeId, customer.customerId, {
       client: this.context.cacheClient(),
     });
-    return { granted: false, removed: result.removed, memoryVersion: result.memoryVersion };
+    return accountPersonalizationResponseSchema.parse({ granted: false, removed: result.removed, memoryVersion: result.memoryVersion });
   }
 
   // ----------------------------------------------------------------- privacy
 
   async exportData(tenant: Tenant, customer: VerifiedCustomer) {
-    return exportCustomerData(this.context.pool(), tenant.storeId, customer.customerId);
+    return accountExportResponseSchema.parse(await exportCustomerData(this.context.pool(), tenant.storeId, customer.customerId));
   }
 
   async listPrivacyRequests(tenant: Tenant, customer: VerifiedCustomer) {
-    return listCustomerPrivacyRequests(this.context.pool(), tenant.storeId, customer.customerId);
+    const rows = await listCustomerPrivacyRequests(this.context.pool(), tenant.storeId, customer.customerId);
+    return accountPrivacyRequestListResponseSchema.parse({
+      requests: rows.map((r) => ({
+        requestId: r.request_id,
+        type: r.type,
+        status: r.status,
+        createdAt: r.created_at.toISOString(),
+        completedAt: r.completed_at ? r.completed_at.toISOString() : null,
+      })),
+    });
   }
 
   async requestPrivacyAction(
@@ -269,12 +285,12 @@ export class CustomerAccountService {
       const result = await declareCustomerMemory(this.context.pool(), tenant.storeId, customer.customerId, candidate, {
         cache: this.context.memoryCache(),
       });
-      return {
+      return accountMemoryMutationResponseSchema.parse({
         accepted: result.submitted.accepted,
         duplicates: result.submitted.duplicates,
         rejected: result.submitted.rejected.map((r) => r.reason),
         memoryVersion: result.consolidation?.memoryVersion ?? null,
-      };
+      });
     } catch (error) {
       if (error instanceof CustomerMemoryError) {
         throw error.code === 'MEMORY_NOT_FOUND' ? AppError.notFound(error.code) : AppError.conflict(error.code);

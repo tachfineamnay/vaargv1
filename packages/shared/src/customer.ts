@@ -494,7 +494,7 @@ export const accountLogoutResponseSchema = z.strictObject({
   endSessionUrl: z.url().nullable(),
 });
 export const accountLoginRequestSchema = z.strictObject({
-  returnPath: z.string().regex(/^\/[A-Za-z0-9/_-]{0,200}$/).optional(),
+  returnPath: z.string().regex(/^\/(?!\/)[A-Za-z0-9/_-]{0,200}$/).optional(),
 });
 export const accountOrdersQuerySchema = z.strictObject({ after: z.string().min(1).max(500).optional() });
 /** Numeric Shopify order id used in account URLs (GID is rebuilt server-side). */
@@ -584,6 +584,49 @@ export const accountCorrectMemoryRequestSchema = z.strictObject({
 
 export const accountPersonalizationRequestSchema = z.strictObject({ granted: z.boolean() });
 
+/** Same-origin relative return path (no scheme, no protocol-relative `//`). */
+export const accountReturnPathSchema = z.string().regex(/^\/(?!\/)[A-Za-z0-9/_-]{0,200}$/);
+
+export const accountCallbackResponseSchema = z.strictObject({
+  authenticated: z.literal(true),
+  returnPath: accountReturnPathSchema.nullable(),
+  linkedOrders: z.number().int().nonnegative(),
+});
+export type AccountCallbackResponse = z.infer<typeof accountCallbackResponseSchema>;
+
+export const accountMemoryMutationResponseSchema = z.strictObject({
+  accepted: z.number().int().nonnegative(),
+  duplicates: z.number().int().nonnegative(),
+  rejected: z.array(z.string().max(120)).max(50),
+  memoryVersion: z.number().int().nonnegative().nullable(),
+});
+export type AccountMemoryMutationResponse = z.infer<typeof accountMemoryMutationResponseSchema>;
+
+export const accountMemoryDeleteResponseSchema = z.strictObject({
+  memoryVersion: z.number().int().nonnegative(),
+});
+
+export const accountPersonalizationResponseSchema = z.strictObject({
+  granted: z.boolean(),
+  removed: z.number().int().nonnegative(),
+  memoryVersion: z.number().int().nonnegative().optional(),
+});
+
+export const accountPrivacyRequestListResponseSchema = z.strictObject({
+  requests: z
+    .array(
+      z.strictObject({
+        requestId: z.uuid(),
+        type: z.enum(['access', 'rectification', 'erasure', 'portability', 'objection']),
+        status: z.enum(['pending', 'in_progress', 'completed', 'denied']),
+        createdAt: z.iso.datetime(),
+        completedAt: z.iso.datetime().nullable(),
+      }),
+    )
+    .max(50),
+});
+export type AccountPrivacyRequestList = z.infer<typeof accountPrivacyRequestListResponseSchema>;
+
 export const accountPrivacyRequestSchema = z.strictObject({
   type: z.enum(['erasure', 'rectification', 'objection']),
   detail: z.string().max(1000).optional(),
@@ -593,6 +636,23 @@ export const accountPrivacyRequestResponseSchema = z.strictObject({
   type: z.enum(['access', 'rectification', 'erasure', 'portability', 'objection']),
   status: z.enum(['pending', 'in_progress', 'completed', 'denied']),
 });
+
+/**
+ * Customer data export (access/portability). The envelope is validated; the
+ * export body is the persistence-owned `vaarg-customer-export-v1` document,
+ * delivered to the authenticated customer only (downloaded, never cached).
+ */
+export const accountExportResponseSchema = z.object({
+  requestId: z.uuid(),
+  export: z
+    .object({
+      format: z.literal('vaarg-customer-export-v1'),
+      generatedAt: z.iso.datetime(),
+      storeId: z.uuid(),
+    })
+    .loose(),
+});
+export type AccountExportResponse = z.infer<typeof accountExportResponseSchema>;
 
 // ---------------------------------------------------------------------------
 // Shopify webhook topics and minimized payload contracts

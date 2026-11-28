@@ -50,7 +50,7 @@ export interface CustomerIdentityDeps {
   customerApi?: CustomerAccountApiClient;
 }
 
-const returnPathSchema = z.string().regex(/^\/[A-Za-z0-9/_-]{0,200}$/).catch('/account');
+const returnPathSchema = z.string().regex(/^\/(?!\/)[A-Za-z0-9/_-]{0,200}$/).catch('/account');
 
 function nowOf(deps: CustomerIdentityDeps): number {
   return deps.now ? deps.now() : Date.now();
@@ -326,7 +326,7 @@ export async function completeCustomerLogin(
     sessionToken: newToken,
     sessionExpiresAt,
     previousSessionId: input.sessionId,
-    returnPath: flow.returnPath,
+    returnPath: returnPathSchema.parse(flow.returnPath),
     profile,
     linkedOrders: bound.linked,
   };
@@ -369,24 +369,41 @@ export async function readAccountSessionState(
   storeId: string,
   sessionId: string,
 ): Promise<AccountSessionState> {
-  return scopedStoreTransaction(pool, storeId, async (client) => {
-    const row = await client.query<{ customer_id: string | null; account_session_id: string | null; status: string | null }>(
-      `SELECT v.customer_id, a.account_session_id, a.status
-       FROM visitor_sessions v
-       LEFT JOIN customer_account_sessions a ON a.store_id=v.store_id AND a.session_id=v.session_id
-         AND a.status IN ('ACTIVE','REAUTH_REQUIRED')
-       WHERE v.store_id=$1 AND v.session_id=$2 AND v.status='active' AND v.expires_at>now()
-       ORDER BY a.created_at DESC NULLS LAST LIMIT 1`,
-      [storeId, sessionId],
-    );
-    const r = row.rows[0];
-    if (!r || !r.customer_id || !r.account_session_id) return { state: 'ANONYMOUS', customerId: null, accountSessionId: null };
-    return {
-      state: r.status === 'ACTIVE' ? 'AUTHENTICATED' : 'REAUTH_REQUIRED',
-      customerId: r.customer_id,
-      accountSessionId: r.account_session_id,
-    };
-  });
+  return scopedStoreTransaction(pool, storeId, (client) => readAccountSessionStateTx(client, storeId, sessionId));
+}
+
+/**
+ * Authoritative account-session state for a visitor session. AUTHENTICATED
+ * requires an ACTIVE account session bound to the same customer as the
+ * visitor session, an active customer projection, and a usable credential
+ * (unexpired access token or a refresh token). Anything else is
+ * REAUTH_REQUIRED (credential no longer usable) or ANONYMOUS (revoked,
+ * erased, expired or never linked) — callers must not read private
+ * customer context in either case.
+ */
+export async function readAccountSessionStateTx(
+  client: PoolClient,
+  storeId: string,
+  sessionId: string,
+): Promise<AccountSessionState> {
+  const row = await client.query<{ customer_id: string | null; account_session_id: string | null; status: string | null; usable: boolean | null }>(
+    `SELECT v.customer_id, a.account_session_id, a.status,
+            (a.access_expires_at > now() OR a.refresh_ciphertext IS NOT NULL) AS usable
+     FROM visitor_sessions v
+     JOIN customers c ON c.store_id=v.store_id AND c.customer_id=v.customer_id AND c.status='active'
+     LEFT JOIN customer_account_sessions a ON a.store_id=v.store_id AND a.session_id=v.session_id
+       AND a.customer_id=v.customer_id AND a.status IN ('ACTIVE','REAUTH_REQUIRED')
+     WHERE v.store_id=$1 AND v.session_id=$2 AND v.status='active' AND v.expires_at>now()
+     ORDER BY a.created_at DESC NULLS LAST LIMIT 1`,
+    [storeId, sessionId],
+  );
+  const r = row.rows[0];
+  if (!r || !r.customer_id || !r.account_session_id) return { state: 'ANONYMOUS', customerId: null, accountSessionId: null };
+  return {
+    state: r.status === 'ACTIVE' && r.usable === true ? 'AUTHENTICATED' : 'REAUTH_REQUIRED',
+    customerId: r.customer_id,
+    accountSessionId: r.account_session_id,
+  };
 }
 
 /**

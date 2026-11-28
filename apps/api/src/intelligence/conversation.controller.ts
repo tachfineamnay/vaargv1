@@ -19,6 +19,8 @@ import {
   AppError,
   buildStoreMarketConcurrencyKey,
   operatorCatalogSyncRequestSchema,
+  operatorOrderHistorySyncRequestSchema,
+  buildCustomerSyncConcurrencyKey,
   uuidParamSchema,
   type ConsentState,
   type TenantContext,
@@ -315,6 +317,42 @@ export class ConversationController {
       maxPages: parsed.data.maxPages,
     });
 
+    return { execution };
+  }
+
+  /**
+   * FL09 operator entry point: bounded order-history sync (60-day default
+   * coverage; read_all_orders only when approved) plus the recovery sweep.
+   * Merchant owner/marketing only; provider reads only; idempotent per key.
+   */
+  @Post('workflows/order-history-sync')
+  @Header('Cache-Control', 'private, no-store')
+  async submitOperatorOrderHistorySync(@Body() body: unknown, @Req() request: FastifyRequest) {
+    const tenant = await this.tenants.resolve(request.headers.host, correlationIdOf(request));
+    const merchantCred = merchantCredential(request);
+    if (!merchantCred) {
+      throw new UnauthorizedException('Merchant authentication required');
+    }
+    if (merchantCred.via === 'cookie') {
+      assertSafeCookieMutation(request, tenant.host);
+    }
+    const principal = await this.merchantAuth.resolveIdentity(tenant, merchantCred.token);
+    if (!principal || !['owner', 'marketing'].includes(principal.role)) {
+      throw new ForbiddenException('Merchant owner or marketing role required');
+    }
+    const parsed = operatorOrderHistorySyncRequestSchema.safeParse(body);
+    if (!parsed.success) {
+      throw AppError.badRequest('Invalid order history sync workflow request');
+    }
+    const execution = await this.workflowOrchestration.submitWorkflow('vaarg.shopify.order_history_sync', {
+      storeId: tenant.storeId,
+      idempotencyKey: `operator:${parsed.data.idempotencyKey}`,
+      correlationId: tenant.correlationId,
+      concurrencyKey: buildCustomerSyncConcurrencyKey(tenant.storeId),
+      maxPages: parsed.data.maxPages,
+      restart: parsed.data.restart,
+      mode: 'FULL',
+    });
     return { execution };
   }
 

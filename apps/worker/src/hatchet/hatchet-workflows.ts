@@ -60,8 +60,8 @@ import {
   createShopifyAdminReadPort,
   CustomerMemoryCache,
   executeErasureRequest,
-  listDueWebhookEvents,
   processWebhookInboxEvent,
+  runCustomerRecoverySweep,
   PrivacyError,
   resolveAdminConfig,
   syncOrderHistory,
@@ -544,9 +544,12 @@ export async function runWebhookReconciliationWorkflowHandler(
       : result.status === 'ALREADY_DONE' ? 'DUPLICATE'
       : result.status === 'NOT_DUE' ? 'SKIPPED'
       : result.status === 'RETRY_SCHEDULED' ? 'RETRY_SCHEDULED'
+      : result.status === 'LEASE_LOST' ? 'SKIPPED'
       : 'FAILED';
-    // RETRY_SCHEDULED is durable in the inbox (next_attempt_at); the scheduled
-    // order_history_sync sweep re-drives due events, so Hatchet does not spin.
+    // RETRY_SCHEDULED is durable in the inbox (next_attempt_at); the worker's
+    // scheduled order_history_sync RECOVERY run re-drives due events (see
+    // customer-recovery-scheduler), so Hatchet does not spin. LEASE_LOST means
+    // another run holds the row (fenced; its result is authoritative).
     return shopifyWebhookReconciliationOutputSchema.parse({
       status,
       inboxStatus: result.status,
@@ -563,13 +566,20 @@ export async function runOrderHistorySyncWorkflowHandler(
   const input = parseOrNonRetryable(orderHistorySyncInputSchema, rawInput, 'INVALID_ORDER_HISTORY_SYNC_INPUT');
   return withLifecycle(deps.pool, input.storeId, execCtx, async () => {
     const admin = adminPortFor(deps, input.storeId);
-    // Out-of-order reconciliation: re-drive due inbox events first (bounded).
-    for (const inboxId of await listDueWebhookEvents(deps.pool, input.storeId, 50)) {
-      if (execCtx.cancelled?.()) break;
-      await processWebhookInboxEvent(deps.pool, input.storeId, inboxId, { admin, caches: erasureCaches(deps) });
+    // Bounded recovery first: due/stranded inbox rows (lease-fenced), pending
+    // erasures and stranded memory candidates. Provider reads only.
+    const recovery = await runCustomerRecoverySweep(deps.pool, input.storeId, input.idempotencyKey, {
+      admin,
+      cacheClient: deps.cacheClient ?? null,
+      ...(execCtx.cancelled ? { cancelled: execCtx.cancelled } : {}),
+    });
+    if (input.mode === 'RECOVERY') {
+      return orderHistorySyncOutputSchema.parse({
+        status: 'RECOVERY_ONLY', pagesProcessed: 0, ordersProjected: 0, windowDays: null, cursor: null, recovery,
+      });
     }
     const result = await syncOrderHistory(deps.pool, admin, input.storeId, { maxPages: input.maxPages, restart: input.restart });
-    return orderHistorySyncOutputSchema.parse(result);
+    return orderHistorySyncOutputSchema.parse({ ...result, recovery });
   });
 }
 

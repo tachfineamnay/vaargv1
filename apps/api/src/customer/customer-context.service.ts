@@ -1,8 +1,9 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { Pool } from 'pg';
 import {
   CustomerMemoryCache,
   createShopifyAdminReadPort,
+  diagnoseCustomerConfig,
   loadCustomerTokenVault,
   readAccountSessionState,
   resolveAdminConfig,
@@ -43,7 +44,13 @@ export class CustomerContextService {
     @Inject(SHOPIFY_FETCHER) private readonly fetcher: OidcFetcher,
   ) {
     this.vault = loadCustomerTokenVault(process.env);
+    // Codes only (no values): operators see why accounts are NOT_CONFIGURED.
+    for (const diagnostic of diagnoseCustomerConfig(this.bindings, process.env)) {
+      this.logger.log({ event: 'customer_integration_config', ...diagnostic });
+    }
   }
+
+  private readonly logger = new Logger(CustomerContextService.name);
 
   pool(): Pool {
     return this.database.getPool();

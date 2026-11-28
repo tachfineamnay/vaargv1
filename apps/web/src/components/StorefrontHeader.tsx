@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { CartTrigger } from './Cart';
 import { NAVIGATION, SITE_CONFIG } from '../lib/site';
 import { PersonalShopperTrigger } from './PersonalShopperDrawer';
+import { AccountNavLink } from './AccountNavLink';
 
 /** Storefront header: brand + primary navigation + Personal Shopper trigger. */
 export function StorefrontHeader(): ReactElement {
@@ -21,6 +22,7 @@ export function StorefrontHeader(): ReactElement {
             ))}
           </ul>
         </nav>
+        <AccountNavLink />
         <CartTrigger />
         <PersonalShopperTrigger />
       </div>

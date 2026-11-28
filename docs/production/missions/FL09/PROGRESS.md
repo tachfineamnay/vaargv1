@@ -46,3 +46,22 @@ Next exact action: task 10 — web account pages + BFF + i18n + OrderTracking re
 - Commit + push + PR to main (not merged).
 
 Next exact action: FL09 follow-up — build `apps/web/src/app/account/*` pages (callback POSTs {code,state} to `/api/account/callback`), add `nav.account` link, add web account tests; then run real Shopify dev-store gate when credentials exist.
+
+## FL09 final completion — entry (2026-11-28)
+
+- HEAD 6ed467687d213c5bf2468fc53f99dd3a918ae0ef on arena/ec9a4798-vaargv1, clean tree. PRD hash unchanged.
+- Fresh sandbox: pnpm 10.15.0 reinstalled, `pnpm install --frozen-lockfile` exit 0. Graphify 0.9.112 in /tmp/gfy, `graphify extract . --code-only` exit 0 (4119 nodes); query "account session customer callback cart rotation" OK.
+- Findings: (a) `loadExperienceContext` attaches the memory summary whenever `visitor_sessions.customer_id` is set, so a REAUTH_REQUIRED account session still receives it; (b) `webhook_inbox` rows claimed as `processing` have no lease, so a crashed worker strands them; (c) nothing schedules `order_history_sync` (the handler comment refers to a non-existent sweep) and it has no operator entry point; (d) re-submitting `webhook:{inboxId}` dedupes to the old execution, so retries only resume through a sweep; (e) pending erasures whose dispatch failed are never resumed.
+
+Next exact action: task 14 — gate ExperienceContext memory on an ACTIVE account session.
+
+### 2026-11-28 — tasks 14–16
+- 14 DONE: `readAccountSessionStateTx` requires ACTIVE account session + active customer + usable credential; ExperienceContext attaches `customerMemory` only when AUTHENTICATED for the same customer.
+- 15 DONE: migration 0028 (`lease_token`, `lease_expires_at`), lease-fenced projections (`LEASE_LOST`), `deadLetterExhaustedWebhookLeases`, `runCustomerRecoverySweep` (bounded webhooks/erasures/memory), `order_history_sync` mode FULL|RECOVERY, worker `customer-recovery-scheduler` (time-bucketed idempotency via orchestration port, `CUSTOMER_RECOVERY_INTERVAL_SECONDS`), merchant `POST /v1/workflows/order-history-sync` (owner/marketing).
+- 16 DONE: account response contracts (callback, memory mutation/delete, personalization, privacy list); returnPath rejects protocol-relative `//`.
+- Real PG: FL09 persistence suite 10/10 (2 new: lease recovery/fencing/dead letter; sweep + REAUTH/revoked/erased gating).
+- Next action: task 17 — web account client + pages.
+- 17 DONE: `lib/account-client.ts` (13 BFF endpoints, shared-contract parsing, condition mapping), `components/account/*` (Shell/Overview/Callback/Orders/Preferences/Privacy), 7 pages under `app/account/`, header `AccountNavLink`, 33 new EN/FR/DE keys; web vitest 82/82 (9 new account tests). Next action: task 18 runtime config.
+- 18 DONE: `.env.example` FL09 section, `docker-compose.prod.yml` least-privilege injection (api: all; worker: Admin token + recovery interval), `docs/production/CONFIGURATION.md`, `diagnoseCustomerConfig` + hardened `loadCustomerTokenVault`.
+- 19 DONE: see VALIDATION "Final completion". Added `/account/*` private HTTP headers after the smoke test showed the RSC payload echoes callback params.
+- 20: commit, push, PR (not merged). Next action after PR: real-shop activation (register callback/logout URIs and webhooks, set secrets), browser/a11y pass, live Hatchet run.
