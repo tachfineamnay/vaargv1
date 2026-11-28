@@ -1,0 +1,124 @@
+import {
+  customer360Schema,
+  customerDirectoryResponseSchema,
+  dashboardResponseSchema,
+  marketingAudienceSummarySchema,
+  merchantAuthResponseSchema,
+  merchantPolicyListResponseSchema,
+  merchantPolicySchema,
+  merchantSettingsResponseSchema,
+  merchantSupportCaseViewSchema,
+  merchantSupportInboxResponseSchema,
+  merchantTeamResponseSchema,
+  merchantWorkspaceSchema,
+  crmNoteSchema,
+  crmOrdersPageSchema,
+  segmentCreateResponseSchema,
+  segmentEvaluateResponseSchema,
+  segmentReviseResponseSchema,
+  segmentDetailSchema,
+  segmentListResponseSchema,
+  segmentPreviewResponseSchema,
+  type SegmentGroup,
+} from '@vaarg/shared';
+import { StorefrontError, storefrontErrorFromResponse } from './errors';
+
+/**
+ * Browser client for the FL10 merchant BFF (`/api/merchant/*`). Same-origin
+ * only; the HttpOnly merchant session cookie is the only credential. Every
+ * response is validated against the shared contract.
+ */
+export type MerchantCondition = 'UNAUTHENTICATED' | 'FORBIDDEN' | 'NOT_FOUND' | 'CONFLICT' | 'INVALID' | 'UNAVAILABLE' | 'ERROR';
+export type MerchantResult<T> = { ok: true; data: T } | { ok: false; condition: MerchantCondition; error: StorefrontError };
+
+export function merchantCondition(error: StorefrontError): MerchantCondition {
+  switch (error.status) {
+    case 401:
+      return 'UNAUTHENTICATED';
+    case 403:
+      return 'FORBIDDEN';
+    case 404:
+      return 'NOT_FOUND';
+    case 409:
+      return 'CONFLICT';
+    case 400:
+    case 422:
+      return 'INVALID';
+    case 503:
+      return 'UNAVAILABLE';
+    default:
+      return error.kind === 'network' || error.kind === 'timeout' ? 'UNAVAILABLE' : 'ERROR';
+  }
+}
+
+async function call<T>(path: string, init: RequestInit, parse: (raw: unknown) => T): Promise<MerchantResult<T>> {
+  const fail = (error: StorefrontError): MerchantResult<T> => ({ ok: false, error, condition: merchantCondition(error) });
+  let response: Response;
+  try {
+    response = await fetch(`/api/merchant/${path}`, { credentials: 'same-origin', cache: 'no-store', ...init });
+  } catch {
+    return fail(new StorefrontError('network', 'Merchant service unreachable'));
+  }
+  const text = await response.text().catch(() => '');
+  if (!response.ok) return fail(storefrontErrorFromResponse(response.status, text));
+  try {
+    return { ok: true, data: parse(text ? JSON.parse(text) : null) };
+  } catch {
+    return fail(new StorefrontError('invalid_response', 'Merchant response failed contract validation', { status: response.status }));
+  }
+}
+
+const get = <T>(path: string, parse: (raw: unknown) => T) => call(path, { headers: { accept: 'application/json' } }, parse);
+const post = <T>(path: string, body: unknown, parse: (raw: unknown) => T) =>
+  call(path, { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) }, parse);
+
+export function qs(params: Record<string, string | number | undefined | null>): string {
+  const search = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== '') search.set(k, String(v));
+  const s = search.toString();
+  return s ? `?${s}` : '';
+}
+
+/** Idempotency keys for create/reply actions (stable per user action). */
+export function newIdempotencyKey(prefix: string): string {
+  return `${prefix}-${globalThis.crypto.randomUUID()}`;
+}
+
+export const merchantLogin = (email: string, password: string) => post('auth/login', { email, password }, (raw) => merchantAuthResponseSchema.parse(raw));
+export const merchantLogout = () => call('auth/logout', { method: 'POST', headers: { accept: 'application/json' } }, () => true);
+export const getWorkspace = () => get('workspace', (raw) => merchantWorkspaceSchema.parse(raw));
+export const getDashboard = (params: { from?: string; to?: string; currency?: string }) => get(`dashboard${qs(params)}`, (raw) => dashboardResponseSchema.parse(raw));
+
+export const listCustomers = (params: Record<string, string | number | undefined>) => get(`customers${qs(params)}`, (raw) => customerDirectoryResponseSchema.parse(raw));
+export const getCustomer = (id: string) => get(`customers/${encodeURIComponent(id)}`, (raw) => customer360Schema.parse(raw));
+export const getCustomerOrders = (id: string, cursor: string) => get(`customers/${encodeURIComponent(id)}/orders${qs({ cursor })}`, (raw) => crmOrdersPageSchema.parse(raw));
+export const addCustomerNote = (id: string, category: 'COMMERCIAL' | 'SERVICE', body: string) =>
+  post(`customers/${encodeURIComponent(id)}/notes`, { category, body }, (raw) => crmNoteSchema.parse(raw));
+
+export const listSegments = () => get('segments', (raw) => segmentListResponseSchema.parse(raw));
+export const getSegment = (id: string) => get(`segments/${encodeURIComponent(id)}`, (raw) => segmentDetailSchema.parse(raw));
+export const previewSegment = (definition: SegmentGroup) => post('segments/preview', { definition }, (raw) => segmentPreviewResponseSchema.parse(raw));
+export const createSegment = (input: { name: string; description?: string; definition: SegmentGroup; idempotencyKey: string }) =>
+  post('segments', input, (raw) => segmentCreateResponseSchema.parse(raw));
+export const reviseSegment = (id: string, input: { name?: string; description?: string; definition: SegmentGroup; expectedRevision: number }) =>
+  post(`segments/${encodeURIComponent(id)}/revisions`, input, (raw) => segmentReviseResponseSchema.parse(raw));
+export const archiveSegment = (id: string, expectedRevision: number) => post(`segments/${encodeURIComponent(id)}/archive`, { expectedRevision }, (raw) => segmentDetailSchema.parse(raw));
+export const evaluateSegment = (id: string) => post(`segments/${encodeURIComponent(id)}/evaluate`, {}, (raw) => segmentEvaluateResponseSchema.parse(raw));
+export const getAudience = (id: string) => get(`segments/${encodeURIComponent(id)}/audience`, (raw) => marketingAudienceSummarySchema.parse(raw));
+
+export const listSupportCases = (params: Record<string, string | number | undefined>) => get(`support/cases${qs(params)}`, (raw) => merchantSupportInboxResponseSchema.parse(raw));
+export const getSupportCase = (id: string) => get(`support/cases/${encodeURIComponent(id)}`, (raw) => merchantSupportCaseViewSchema.parse(raw));
+const caseAction = (id: string, action: 'replies' | 'notes' | 'transition' | 'assign' | 'update', body: unknown) =>
+  post(`support/cases/${encodeURIComponent(id)}/${action}`, body, (raw) => merchantSupportCaseViewSchema.parse(raw));
+export const replySupportCase = (id: string, body: string) => caseAction(id, 'replies', { body, idempotencyKey: newIdempotencyKey('reply') });
+export const addSupportNote = (id: string, body: string) => caseAction(id, 'notes', { body, idempotencyKey: newIdempotencyKey('note') });
+export const transitionSupportCase = (id: string, to: string, expectedVersion: number) => caseAction(id, 'transition', { to, expectedVersion });
+export const assignSupportCase = (id: string, assigneeMerchantUserId: string | null, expectedVersion: number) => caseAction(id, 'assign', { assigneeMerchantUserId, expectedVersion });
+export const updateSupportCase = (id: string, patch: { priority?: string; category?: string }, expectedVersion: number) => caseAction(id, 'update', { ...patch, expectedVersion });
+
+export const getSettings = () => get('settings', (raw) => merchantSettingsResponseSchema.parse(raw));
+export const getTeam = () => get('settings/team', (raw) => merchantTeamResponseSchema.parse(raw));
+export const listPolicies = () => get('settings/policies', (raw) => merchantPolicyListResponseSchema.parse(raw));
+export const draftPolicy = (input: { kind: string; locale: string; title: string; body: string }) => post('settings/policies', input, (raw) => merchantPolicySchema.parse(raw));
+export const verifyPolicy = (id: string, expectedVersion: number) => post(`settings/policies/${encodeURIComponent(id)}/verify`, { expectedVersion }, (raw) => merchantPolicySchema.parse(raw));
+export const archivePolicy = (id: string) => post(`settings/policies/${encodeURIComponent(id)}/archive`, {}, (raw) => merchantPolicySchema.parse(raw));

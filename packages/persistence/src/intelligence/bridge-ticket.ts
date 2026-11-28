@@ -282,7 +282,7 @@ export function expectedHermesBinding(env: NodeJS.ProcessEnv): HermesRuntimeBind
     allowedTools: env.HERMES_EXPECTED_TOOL_ALLOWLIST?.split(',').map((tool) => tool.trim()),
     hermesVersion: '0.23.4',
     hermesCommit: '8fc0374447313e276f6b9a2764bfc750190c966a',
-    pluginVersion: '1.2.0',
+    pluginVersion: '1.3.0',
   });
   return binding.success ? binding.data : undefined;
 }

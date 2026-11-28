@@ -75,6 +75,7 @@ export function AccountNav(): ReactElement {
     { href: '/account/addresses', label: t('account.addresses') },
     { href: '/account/preferences', label: t('account.preferences') },
     { href: '/account/privacy', label: t('account.privacy') },
+    { href: '/account/support', label: t('merchant.nav.support') },
   ];
   return (
     <nav aria-label={t('account.title')} className="account-nav" data-testid="account-nav">

@@ -381,3 +381,78 @@ export function compileDeleteSurfaceMessage(
     },
   };
 }
+
+// ============================================================================
+// FL10 — SupportCard surfaces (server-authorized references only)
+// ============================================================================
+
+export interface SupportCardSpec {
+  /** Stable component id suffix (e.g. the case or proposal id). */
+  key: string;
+  caseReference: string | null;
+  caseNumber?: number;
+  caseStatus?: 'OPEN' | 'WAITING_CUSTOMER' | 'ESCALATED' | 'RESOLVED' | 'CLOSED';
+  proposalReference?: string | null;
+  escalationAvailable: boolean;
+  orderReference?: string | null;
+  topic?: 'ORDER_STATUS' | 'RETURN' | 'PRODUCT_QUESTION' | 'OTHER';
+}
+
+/**
+ * Compile up to 6 SupportCards into one validated shopper surface. Every case,
+ * proposal and order reference must be in the server-built authorized sets;
+ * otherwise compilation fails (no unauthorized card is ever emitted).
+ */
+export function compileSupportCardSurface(input: {
+  sessionId: string;
+  cards: readonly SupportCardSpec[];
+  authorizedSupportReferences: ReadonlySet<string>;
+  authorizedOrderReferences?: ReadonlySet<string>;
+  freshness?: string;
+}): { surfaceId: string; messages: A2UiAgentToRendererMessage[] } {
+  const surfaceId = buildVaargSurfaceId(input.sessionId, 'shopper', 'support');
+  const cards = input.cards.slice(0, 6);
+  const components: A2UiRawComponentWire[] = cards.map((card) => ({
+    id: `support-${card.key}`.slice(0, 96),
+    component: 'SupportCard',
+    caseReference: card.caseReference,
+    ...(card.caseNumber !== undefined ? { caseNumber: card.caseNumber } : {}),
+    ...(card.caseStatus ? { caseStatus: card.caseStatus } : {}),
+    ...(card.proposalReference !== undefined ? { proposalReference: card.proposalReference } : {}),
+    escalationAvailable: card.escalationAvailable,
+    ...(card.orderReference !== undefined ? { orderReference: card.orderReference } : {}),
+    ...(card.topic ? { topic: card.topic } : {}),
+  }));
+  const messages: A2UiAgentToRendererMessage[] = [
+    {
+      version: A2UI_PROTOCOL_VERSION,
+      createSurface: {
+        surfaceId,
+        catalogId: VAARG_A2UI_CATALOG_ID,
+        sendDataModel: false,
+        metadata: {
+          sessionId: input.sessionId,
+          contextVersion: 0,
+          experienceRevision: 0,
+          surfaceKind: 'shopper',
+          freshness: input.freshness ?? new Date().toISOString(),
+          personalizationApplied: false,
+        },
+      },
+    },
+    {
+      version: A2UI_PROTOCOL_VERSION,
+      updateComponents: {
+        surfaceId,
+        components: [{ id: 'root', component: 'AdaptiveBento', layout: 'stack', children: components.map((c) => c.id) }, ...components],
+      },
+    },
+  ];
+  const verified = applyAndValidateA2UiSurfaceMessages(messages, {
+    expectedSessionId: input.sessionId,
+    authorizedSupportReferences: input.authorizedSupportReferences,
+    ...(input.authorizedOrderReferences ? { authorizedOrderReferences: input.authorizedOrderReferences } : {}),
+  });
+  if (!verified.ok) throw new Error(`A2UI_COMPILE_VALIDATION_FAILED [${verified.code}]: ${verified.message}`);
+  return { surfaceId, messages };
+}

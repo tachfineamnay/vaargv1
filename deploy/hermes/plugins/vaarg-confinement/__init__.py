@@ -19,7 +19,7 @@ import urllib.request
 import uuid
 from typing import Any
 
-PLUGIN_VERSION = "1.2.0"
+PLUGIN_VERSION = "1.3.0"
 HERMES_PINNED_VERSION = "0.23.4"
 RUNTIME_INSTANCE_ID = str(uuid.uuid4())
 REGISTERED_HOOKS = (
@@ -239,6 +239,50 @@ VAARG_CAPABILITY_SPECS: list[tuple[str, str, dict[str, Any]]] = [
                 "orderRef": {"type": "string"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 5},
             },
+        },
+    ),
+    (
+        "get_merchant_policy",
+        "Read the merchant-VERIFIED return/refund/shipping/warranty policy text, or MISSING (then propose human escalation).",
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["kind"],
+            "properties": {"kind": {"type": "string", "enum": ["RETURN", "REFUND", "SHIPPING", "WARRANTY"]}},
+        },
+    ),
+    (
+        "get_support_case",
+        "Read-only status of the verified customer's own support cases (no messages or internal notes).",
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {"caseNumber": {"type": "integer", "minimum": 1}},
+        },
+    ),
+    (
+        "propose_support_request",
+        "Propose a support case for the verified customer; the customer must confirm before anything is created.",
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["category", "subject", "message"],
+            "properties": {
+                "category": {"type": "string", "enum": ["ORDER_STATUS", "DELIVERY", "RETURN", "REFUND", "PRODUCT", "ACCOUNT", "OTHER"]},
+                "subject": {"type": "string", "maxLength": 160},
+                "message": {"type": "string", "maxLength": 4000},
+                "orderRef": {"type": "string"},
+            },
+        },
+    ),
+    (
+        "propose_support_escalation",
+        "Propose human escalation of the verified customer's own case; requires explicit customer confirmation.",
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["caseNumber", "reason"],
+            "properties": {"caseNumber": {"type": "integer", "minimum": 1}, "reason": {"type": "string", "maxLength": 500}},
         },
     ),
 ]

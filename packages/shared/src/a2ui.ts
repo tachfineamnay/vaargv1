@@ -48,6 +48,7 @@ export const ACTIVE_VAARG_A2UI_COMPONENTS = [
   'EngravingConfigurator',
   'BundleBuilder',
   'OrderTracking',
+  'SupportCard',
 ] as const;
 export const activeVaargA2UiComponentNameSchema = z.enum(ACTIVE_VAARG_A2UI_COMPONENTS);
 export type ActiveVaargA2UiComponentName = z.infer<typeof activeVaargA2UiComponentNameSchema>;
@@ -56,9 +57,9 @@ export type ActiveVaargA2UiComponentName = z.infer<typeof activeVaargA2UiCompone
  * Future FL08–FL10 component contracts — typed for forward compatibility,
  * intentionally NOT registered as active renderable capabilities in FL07.
  */
-export const FUTURE_VAARG_A2UI_COMPONENTS = ['SupportCard'] as const;
-export const futureVaargA2UiComponentNameSchema = z.enum(FUTURE_VAARG_A2UI_COMPONENTS);
-export type FutureVaargA2UiComponentName = z.infer<typeof futureVaargA2UiComponentNameSchema>;
+/** FL10 activated SupportCard; no future component remains reserved. */
+export const FUTURE_VAARG_A2UI_COMPONENTS: readonly string[] = [];
+export type FutureVaargA2UiComponentName = never;
 
 export const a2uiComponentIdSchema = z
   .string()
@@ -381,6 +382,27 @@ export const resolvedOrderTrackingComponentSchema = z
 /** Backwards-compatible alias of the activated contract. */
 export const futureOrderTrackingContractSchema = resolvedOrderTrackingComponentSchema;
 
+/**
+ * FL10 SupportCard — active. Read-only case summary or a pending agent
+ * proposal the customer may confirm in the storefront. The validator only
+ * accepts case/proposal references the server authorized for this verified
+ * customer session (`authorizedSupportReferences`). No free text from the
+ * agent is rendered: status/topic are enums, labels are localized by the UI.
+ */
+export const resolvedSupportCardComponentSchema = z
+  .object({
+    ...baseResolvedComponentFields,
+    component: z.literal('SupportCard'),
+    caseReference: z.uuid().nullable(),
+    caseNumber: z.number().int().positive().optional(),
+    caseStatus: z.enum(['OPEN', 'WAITING_CUSTOMER', 'ESCALATED', 'RESOLVED', 'CLOSED']).optional(),
+    proposalReference: z.uuid().nullable().optional(),
+    escalationAvailable: z.boolean(),
+    orderReference: z.string().regex(/^gid:\/\/shopify\/Order\/\d+$/).nullable().optional(),
+    topic: z.enum(['ORDER_STATUS', 'RETURN', 'PRODUCT_QUESTION', 'OTHER']).optional(),
+  })
+  .strict();
+
 export const resolvedVaargA2UiComponentSchema = z.discriminatedUnion('component', [
   resolvedAdaptiveBentoComponentSchema,
   resolvedCategoryTileComponentSchema,
@@ -396,6 +418,7 @@ export const resolvedVaargA2UiComponentSchema = z.discriminatedUnion('component'
   futureBundleBuilderContractSchema,
   futureCartSummaryContractSchema,
   resolvedOrderTrackingComponentSchema,
+  resolvedSupportCardComponentSchema,
 ]);
 export type ResolvedVaargA2UiComponent = z.infer<typeof resolvedVaargA2UiComponentSchema>;
 
@@ -403,24 +426,9 @@ export type ResolvedVaargA2UiComponent = z.infer<typeof resolvedVaargA2UiCompone
 // Future FL08–FL10 Component Contracts (Typed Only — Not Registered as Active)
 // ============================================================================
 
-/**
- * SupportCard — prepared contract for FL10 (typed only, never renderable in
- * FL09). Read-only order context may be attached by reference only.
- */
-export const futureSupportCardContractSchema = z
-  .object({
-    ...baseResolvedComponentFields,
-    component: z.literal('SupportCard'),
-    caseReference: z.string().min(1).max(120).nullable(),
-    escalationAvailable: z.boolean(),
-    orderReference: z.string().regex(/^gid:\/\/shopify\/Order\/\d+$/).nullable().optional(),
-    topic: z.enum(['ORDER_STATUS', 'RETURN', 'PRODUCT_QUESTION', 'OTHER']).optional(),
-  })
-  .strict();
-
-export const FUTURE_A2UI_COMPONENT_CONTRACTS = Object.freeze({
-  SupportCard: { availableIn: 'FL10', schema: futureSupportCardContractSchema },
-});
+/** Backwards-compatible alias of the activated FL10 SupportCard contract. */
+export const futureSupportCardContractSchema = resolvedSupportCardComponentSchema;
+export const FUTURE_A2UI_COMPONENT_CONTRACTS = Object.freeze({});
 
 // ============================================================================
 // Official A2UI 1.0 Agent-to-Renderer & Renderer-to-Agent Wire Envelopes

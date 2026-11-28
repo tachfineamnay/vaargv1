@@ -44,7 +44,7 @@ describe('FL06 shared intelligence, specialist, ToolBroker, and workflow contrac
   });
 
   it('enforces explicit per-role ToolBroker capability allowlists and runtime tool denylist', () => {
-    expect(ACTIVE_TOOL_CAPABILITIES).toHaveLength(16);
+    expect(ACTIVE_TOOL_CAPABILITIES).toHaveLength(20);
     expect(getEffectiveCapabilitiesForRole('commerce', true)).toContain('propose_cart_change');
     expect(getEffectiveCapabilitiesForRole('commerce', false)).not.toContain('propose_cart_change');
     expect(ACTIVE_TOOL_CAPABILITIES).not.toContain('confirm_commercial_proposal');
@@ -192,6 +192,8 @@ describe('FL06 shared intelligence, specialist, ToolBroker, and workflow contrac
       'vaarg.shopify.order_history_sync',
       'vaarg.memory.consolidation',
       'vaarg.privacy.deletion_propagation',
+      'vaarg.cdp.customer_segmentation',
+      'vaarg.support.case_processing',
     ]);
 
     for (const name of IMPLEMENTED_WORKFLOW_NAMES) {

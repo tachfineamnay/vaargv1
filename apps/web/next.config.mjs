@@ -16,6 +16,8 @@ const nextConfig = {
     return [
       { source: '/account', headers: privateHeaders },
       { source: '/account/:path*', headers: privateHeaders },
+      { source: '/merchant', headers: privateHeaders },
+      { source: '/merchant/:path*', headers: privateHeaders },
     ];
   },
 };

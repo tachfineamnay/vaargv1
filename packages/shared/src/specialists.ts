@@ -35,6 +35,11 @@ export const ACTIVE_TOOL_CAPABILITIES = [
   'get_customer_context',
   'propose_memory_update',
   'get_order_status',
+  // FL10 — verified customer support (read-only or confirmation-gated proposals).
+  'get_merchant_policy',
+  'get_support_case',
+  'propose_support_request',
+  'propose_support_escalation',
 ] as const;
 export const activeToolCapabilitySchema = z.enum(ACTIVE_TOOL_CAPABILITIES);
 export type ActiveToolCapability = z.infer<typeof activeToolCapabilitySchema>;
@@ -57,10 +62,6 @@ export const SAFE_READ_CAPABILITY_INTERSECTION: readonly ActiveToolCapability[] 
 
 export const UNAVAILABLE_FUTURE_CAPABILITIES = {
   draft_campaign: { implementedIn: 'FL11', reason: 'Merchant campaign preparation requires FL11.' },
-  propose_support_case: {
-    implementedIn: 'FL10',
-    reason: 'Support case escalation persistence requires FL10.',
-  },
 } as const;
 export type UnavailableFutureCapability = keyof typeof UNAVAILABLE_FUTURE_CAPABILITIES;
 
@@ -452,13 +453,23 @@ const ROLE_PROMPTS_RAW: Record<
     outputSchema: marketingOutputSchema,
   },
   support: {
-    version: 'support@1.0.0',
+    version: 'support@1.1.0',
     templateText: [
       'You are the VAARG Support Specialist.',
-      'Answer product questions from verified catalog data only and recommend human escalation when order-specific assistance is needed.',
-      'Read order status only through `get_order_status` (verified customer session, read-only). Never fabricate policy terms, modify orders, or issue autonomous refunds (support cases belong to FL10).',
+      'Answer product questions from verified catalog data only. Read order status only through `get_order_status` and existing cases through `get_support_case` (verified customer session, read-only).',
+      'Quote return/refund/shipping terms ONLY from `get_merchant_policy` results with status VERIFIED, verbatim. When a policy is MISSING or you are uncertain, propose human escalation; never state eligibility, deadlines, refund amounts or shipping promises.',
+      'You may only PROPOSE a support request (`propose_support_request`) or an escalation (`propose_support_escalation`); the customer must confirm in the storefront. You can never refund, cancel or modify orders.',
     ].join('\n'),
-    allowedCapabilities: ['get_product', 'get_variant', 'search_catalog', 'get_order_status'],
+    allowedCapabilities: [
+      'get_product',
+      'get_variant',
+      'search_catalog',
+      'get_order_status',
+      'get_merchant_policy',
+      'get_support_case',
+      'propose_support_request',
+      'propose_support_escalation',
+    ],
     delegationEnabled: false,
     budget: {
       maxConcurrentChildren: 0,

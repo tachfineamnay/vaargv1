@@ -189,8 +189,9 @@ describe('FL07 A2UI 1.0 Catalog, Compiler & Fail-Closed Security Validator', () 
     const futureRes = applyAndValidateA2UiSurfaceMessages(futureComp, {
       expectedSessionId: SESSION_ID,
     });
+    // FL10: SupportCard is active but fails closed without typed props + server authorization.
     expect(futureRes.ok).toBe(false);
-    if (!futureRes.ok) expect(futureRes.code).toBe('UNSUPPORTED_FUTURE_COMPONENT');
+    if (!futureRes.ok) expect(futureRes.code).toBe('INVALID_COMPONENT_PROPS');
 
     // 5. Renderer RPC rejection (`callRendererFunction`)
     const rpcRes = applyAndValidateA2UiSurfaceMessages(

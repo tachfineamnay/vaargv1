@@ -149,3 +149,19 @@ The customer account frontend is wired. Seven `/account/*` pages call all 13 BFF
 **Gates:** local PG = PASS_REAL (FL09 10/10, API 3/3, FL08 8/8, FL05 3/3). Affected build, typecheck, lint and tests pass. Shopify = SIMULATED; real browser/a11y and live Hatchet = NOT_RUN; Hermes stays disabled. See [FL09 validation](missions/FL09/VALIDATION.md).
 
 Final-completion delivery: code `ddc4e070fc04dc0a9a98fcc3c833e438b27bf817`, [PR #17](https://github.com/tachfineamnay/vaargv1/pull/17) open against main, not merged.
+
+## FL10 merchant CRM, customer intelligence and support (2026-11-28; source 2866cd7) — source COMPLETE / real gates pending
+
+FL10 delivers the following:
+- **Merchant workspace** at `/merchant`, with `customers`, `customers/[id]`, `segments`, `support`, `support/[id]` and `settings`. Owner, marketing and support are separate roles: each role's permissions are limited by the data purposes it may use, enforced by the API guard and re-checked in persistence.
+- **Customer 360** built on FL09 CDP projections, with minimum-necessary sections, provenance-only memory, consent gating and gift intent kept separate.
+- **Business dashboard.** Each metric has a definition, window, currency and coverage; metrics are strictly per currency and refund-adjusted. Checkout preparation is never counted as a sale, and checkout→sale conversion is NOT_AVAILABLE.
+- **Segmentation engine.** Typed bounded rules, immutable revisions, deterministic recomputation via Hatchet, trigger-based invalidation, erasure-safe fencing, a separate eligible marketing audience, and the FL11 `MarketingAudiencePort`.
+- **Support/SAV.** Customer and merchant sides, verified-identity order association, idempotent cases, a strict lifecycle, internal notes isolated in their own table, append-only audit, verified merchant policies with automatic human escalation, and retention.
+- **Support agent.** ToolBroker capabilities that only read or propose; proposals require customer confirmation. SupportCard A2UI is activated.
+- **Privacy.** Erasure now covers CRM, segments and support.
+- **Schema.** Forward migration 0029 adds FORCE RLS, composite tenant keys and durable commerce counters.
+
+**Gates:** local PG = PASS_REAL (FL10 persistence 6/6, FL10 API HTTP 3/3 with simulated Valkey, FL09 10/10 + 3/3, FL08 8/8, FL05 3/3). Affected build, typecheck, lint and unit suites pass. Real Shopify data, real browser/a11y and the live Hatchet engine = NOT_RUN; Hermes stays disabled; no campaigns or emails (FL11). See [FL10 validation](missions/FL10/VALIDATION.md).
+
+FL10 delivery: code `6bdc3bd289a2c7255885ed2638d3562ea057c68f`, [PR #18](https://github.com/tachfineamnay/vaargv1/pull/18) open against main, not merged.

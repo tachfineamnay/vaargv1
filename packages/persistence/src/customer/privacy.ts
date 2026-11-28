@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 import { scopedStoreTransaction } from '../commerce/scope.js';
+import { eraseMerchantCustomerDataTx } from '../merchant/crm.js';
 import { experienceCacheKey, type ExperienceCacheClient } from '../experience/experience-context.js';
 import { sha256Hex, subjectHash } from './config.js';
 import { customerMemoryCacheKey, purgeConsentGatedMemoryTx } from './memory.js';
@@ -260,6 +261,11 @@ async function eraseCustomerRowsTx(
   const timeline = await client.query(`DELETE FROM customer_timeline WHERE store_id=$1 AND customer_id=$2`, [storeId, customerId]);
   const profile = await client.query(`DELETE FROM customer_profiles WHERE store_id=$1 AND customer_id=$2`, [storeId, customerId]);
   await recordStep(client, storeId, requestId, 'CDP_PROJECTIONS_ERASED', 'COMPLETED', (metrics.rowCount ?? 0) + (timeline.rowCount ?? 0) + (profile.rowCount ?? 0));
+
+  // 3b. FL10 merchant data: CRM notes, segment memberships, support cases (anonymized), audit refs.
+  const merchant = await eraseMerchantCustomerDataTx(client, storeId, customerId);
+  await recordStep(client, storeId, requestId, 'CRM_SEGMENTS_SUPPORT_ERASED', 'COMPLETED', merchant.notes + merchant.memberships + merchant.cases,
+    `notes=${merchant.notes};memberships=${merchant.memberships};support_cases_anonymized=${merchant.cases};audit_redacted=${merchant.audit}`);
 
   // 4. Orders: legally retained transaction records, de-linked + redacted.
   const orders = await client.query(
