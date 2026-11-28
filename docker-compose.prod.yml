@@ -91,7 +91,7 @@ services:
       retries: 4
       start_period: 20s
     expose: ['4111']
-    networks: [private, edge]
+    networks: [private, edge, hermes-boundary]
     stop_grace_period: 30s
 
   worker:
@@ -174,8 +174,6 @@ services:
       API_SERVER_KEY: ${HERMES_API_SERVER_KEY:-}
       VAARG_INTERNAL_API_URL: http://api:4111
       HERMES_TOOL_BRIDGE_SECRET: ${HERMES_TOOL_BRIDGE_SECRET:-}
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
     depends_on:
       api: { condition: service_healthy }
     healthcheck:
@@ -185,12 +183,18 @@ services:
       retries: 4
       start_period: 20s
     expose: ['8642']
-    networks: [private, edge]
+    networks: [hermes-boundary]
     stop_grace_period: 30s
 
 networks:
   private:
     internal: true
+  hermes-boundary:
+    driver: bridge
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.gateway_mode_ipv6: isolated
   edge:
 
 volumes:

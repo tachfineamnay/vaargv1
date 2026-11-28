@@ -87,6 +87,7 @@ export async function claimWorkflowSubmissionRecord(
         record.status === 'submitted' ||
         record.status === 'running' ||
         record.status === 'continuation_required' ||
+        record.status === 'authorization_expired' ||
         record.status === 'completed' ||
         record.status === 'cancelled'
       ) {
@@ -181,6 +182,7 @@ export async function markWorkflowSubmittedRecord(
     executionId: string;
     hatchetWorkflowRunId: string;
     outboxEventId?: string | null;
+    observedInput?: { workflowName: WorkflowName; payload: Record<string, unknown> };
   },
 ): Promise<WorkflowExecutionRecord> {
   return scopedStoreTransaction(pool, params.storeId, async (client) => {
@@ -195,21 +197,28 @@ export async function markWorkflowSubmittedRecord(
               last_error = NULL,
               updated_at = now()
         WHERE store_id = $1 AND execution_id = $2
+          AND (hatchet_workflow_run_id IS NULL OR hatchet_workflow_run_id = $3)
+          AND ($4::text IS NULL OR (workflow_name = $4 AND payload_hash = $5))
         RETURNING *`,
-      [params.storeId, params.executionId, params.hatchetWorkflowRunId],
+      [
+        params.storeId, params.executionId, params.hatchetWorkflowRunId,
+        params.observedInput?.workflowName ?? null,
+        params.observedInput ? hashPayloadSha256(params.observedInput.payload) : null,
+      ],
     );
-    if (params.outboxEventId) {
+    const row = rows[0] as Record<string, unknown> | undefined;
+    if (!row) throw AppError.conflict('WORKFLOW_RUN_BINDING_MISMATCH');
+    const outboxEventId = params.outboxEventId ?? row.outbox_event_id;
+    if (outboxEventId) {
       await client.query(
         `UPDATE outbox_events
             SET status = 'dispatched',
                 dispatched_at = now(),
                 attempts = attempts + 1
-          WHERE store_id = $1 AND event_id = $2`,
-        [params.storeId, params.outboxEventId],
+          WHERE store_id = $1 AND event_id = $2 AND status <> 'dispatched'`,
+        [params.storeId, outboxEventId],
       );
     }
-    const row = rows[0] as Record<string, unknown> | undefined;
-    if (!row) throw AppError.notFound('Workflow execution record not found');
     return mapWorkflowExecutionRow(row);
   });
 }
@@ -225,8 +234,8 @@ export async function markWorkflowSubmissionUnknownRecord(
   return scopedStoreTransaction(pool, params.storeId, async (client) => {
     const { rows } = await client.query(
       `UPDATE workflow_executions
-          SET status = 'submission_unknown',
-              last_error = $3,
+          SET status = CASE WHEN hatchet_workflow_run_id IS NULL THEN 'submission_unknown' ELSE status END,
+              last_error = CASE WHEN hatchet_workflow_run_id IS NULL THEN $3 ELSE last_error END,
               updated_at = now()
         WHERE store_id = $1 AND execution_id = $2
         RETURNING *`,

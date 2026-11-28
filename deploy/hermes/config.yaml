@@ -67,7 +67,8 @@ gateway:
         direct_model_requests: true
 
 plugins:
-  enabled: true
+  enabled:
+    - vaarg-confinement
   entries:
     vaarg-confinement:
       enabled: true

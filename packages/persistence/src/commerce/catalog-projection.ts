@@ -191,5 +191,13 @@ export async function reconcileCatalogGeneration(client: PoolClient, scope: Mark
   await client.query('UPDATE catalog_collections SET visible=false WHERE store_id=$1 AND country=$2 AND language=$3 AND generation<>$4', args);
   await client.query('UPDATE catalog_search_documents SET visible=false WHERE store_id=$1 AND country=$2 AND language=$3 AND generation<>$4', args);
   await client.query(`DELETE FROM catalog_collection_members WHERE store_id=$1 AND country=$2 AND language=$3 AND generation<>$4`, args);
-  await client.query(`DELETE FROM catalog_collection_members WHERE store_id=$1 AND country=$2 AND language=$3 AND collection_gid IN (SELECT collection_gid FROM catalog_collections WHERE store_id=$1 AND country=$2 AND language=$3 AND visible=false)`, args);
+  await client.query(
+    `DELETE FROM catalog_collection_members
+      WHERE store_id=$1 AND country=$2 AND language=$3
+        AND collection_gid IN (
+          SELECT collection_gid FROM catalog_collections
+          WHERE store_id=$1 AND country=$2 AND language=$3 AND visible=false
+        )`,
+    [scope.storeId, scope.country, scope.language],
+  );
 }

@@ -17,6 +17,7 @@ import {
   embeddingRefreshWorkflowOutputSchema,
   retentionCleanupWorkflowInputSchema,
   retentionCleanupWorkflowOutputSchema,
+  uuidParamSchema,
   type CatalogSyncWorkflowInput,
   type CatalogSyncWorkflowOutput,
   type EmbeddingRefreshWorkflowInput,
@@ -33,6 +34,7 @@ import {
   getCatalogGeneration,
   loadGeminiEmbeddingConfig,
   markWorkflowLifecycleStatus,
+  markWorkflowSubmittedRecord,
   purgeExpiredExperience,
   purgeExpiredIntelligenceData,
   resolveMerchantSessionId,
@@ -75,6 +77,29 @@ export interface WorkflowTaskExecutionContext {
   workflowRunId?: string;
   signal?: AbortSignal;
   cancelled?: () => boolean;
+}
+
+async function bindTaskExecution<T extends { storeId: string }>(
+  pool: Pool, workflowName: ImplementedWorkflowName, input: T, ctx?: Context<T>,
+): Promise<WorkflowTaskExecutionContext> {
+  if (!ctx) return {};
+  const workflowRunId = ctx.workflowRunId();
+  const executionId = uuidParamSchema.safeParse(ctx.additionalMetadata().vaargExecutionId);
+  if (!executionId.success) throw new NonRetryableError('WORKFLOW_EXECUTION_ID_MISSING');
+  // A worker can receive the task before the SDK acknowledges submission.
+  const bound = await markWorkflowSubmittedRecord(pool, {
+    storeId: input.storeId,
+    executionId: executionId.data,
+    hatchetWorkflowRunId: workflowRunId,
+    observedInput: { workflowName, payload: input },
+  }).catch((error: unknown) => {
+    if (error instanceof Error && error.message === 'WORKFLOW_RUN_BINDING_MISMATCH') {
+      throw new NonRetryableError(error.message);
+    }
+    throw error;
+  });
+  if (bound.status === 'cancelled') throw new NonRetryableError('WORKFLOW_CANCELLED');
+  return { workflowRunId, signal: ctx.abortController.signal, cancelled: () => ctx.cancelled };
 }
 
 async function persistLifecycle(pool: Pool, params: Parameters<typeof markWorkflowLifecycleStatus>[1]) {
@@ -460,11 +485,10 @@ export function buildRegisteredHatchetWorkflows(
       },
       fn: async (input: CatalogSyncWorkflowInput, ctx?: Context<CatalogSyncWorkflowInput>) => {
         try {
-          return await runCatalogSyncWorkflowHandler(deps, input, {
-            ...(ctx ? { workflowRunId: ctx.workflowRunId() } : {}),
-            ...(ctx ? { signal: ctx.abortController.signal } : {}),
-            ...(ctx ? { cancelled: () => ctx.cancelled } : {}),
-          });
+          const execution = await bindTaskExecution(
+            deps.pool, 'vaarg.catalog.sync', catalogSyncWorkflowInputSchema.parse(input), ctx,
+          );
+          return await runCatalogSyncWorkflowHandler(deps, input, execution);
         } catch (err) {
           ctx?.rethrowIfCancelled(err);
           throw err;
@@ -501,11 +525,10 @@ export function buildRegisteredHatchetWorkflows(
         ctx?: Context<EmbeddingRefreshWorkflowInput>,
       ) => {
         try {
-          return await runEmbeddingRefreshWorkflowHandler(deps, input, {
-            ...(ctx ? { workflowRunId: ctx.workflowRunId() } : {}),
-            ...(ctx ? { signal: ctx.abortController.signal } : {}),
-            ...(ctx ? { cancelled: () => ctx.cancelled } : {}),
-          });
+          const execution = await bindTaskExecution(
+            deps.pool, 'vaarg.embeddings.refresh', embeddingRefreshWorkflowInputSchema.parse(input), ctx,
+          );
+          return await runEmbeddingRefreshWorkflowHandler(deps, input, execution);
         } catch (err) {
           ctx?.rethrowIfCancelled(err);
           throw err;
@@ -542,11 +565,10 @@ export function buildRegisteredHatchetWorkflows(
         ctx?: Context<RetentionCleanupWorkflowInput>,
       ) => {
         try {
-          return await runRetentionCleanupWorkflowHandler(deps, input, {
-            ...(ctx ? { workflowRunId: ctx.workflowRunId() } : {}),
-            ...(ctx ? { signal: ctx.abortController.signal } : {}),
-            ...(ctx ? { cancelled: () => ctx.cancelled } : {}),
-          });
+          const execution = await bindTaskExecution(
+            deps.pool, 'vaarg.experience.retention_cleanup', retentionCleanupWorkflowInputSchema.parse(input), ctx,
+          );
+          return await runRetentionCleanupWorkflowHandler(deps, input, execution);
         } catch (err) {
           ctx?.rethrowIfCancelled(err);
           throw err;

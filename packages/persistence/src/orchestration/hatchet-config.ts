@@ -56,7 +56,7 @@ export function resolveHatchetSdkConfig(
     enabled,
     token: rawToken,
     hostPort: derivedHostPort,
-    apiUrl: rawUrl,
+    apiUrl: env.HATCHET_CLIENT_API_URL?.trim() || rawUrl,
     tlsStrategy: rawTls,
     namespace: env.HATCHET_CLIENT_NAMESPACE?.trim() ?? '',
     workerName: env.HATCHET_WORKER_NAME?.trim() || 'vaarg-worker',
@@ -101,7 +101,7 @@ export function createHatchetSdkClient(config: ValidatedHatchetSdkConfig): Hatch
   return HatchetClient.init({
     token: config.token,
     host_port: config.hostPort,
-    api_url: config.apiUrl ?? `http://${config.hostPort}`,
+    ...(config.apiUrl ? { api_url: config.apiUrl } : {}),
     namespace: config.namespace,
     tls_config: {
       tls_strategy: config.tlsStrategy,

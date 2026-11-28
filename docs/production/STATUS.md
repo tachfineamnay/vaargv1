@@ -85,3 +85,7 @@ Implemented from `206c9aff23b0fa714b583ef18ea62a64e02104cf` (`main`) on `arena/a
 ## FL07 final local consolidation (2026-11-28)
 
 Local main includes the targeted FL07 execution-path corrections from base `9aaafa6f36bb10e290b36c09d0ef27f8e28ad9a9`. Concurrent HTTP publication, durable SSE replay, browser session rotation, anonymous withdrawal, provider holds, catalog generation and atomic abuse admission were tested locally. Hermes inference and delegation remain disabled because the pinned provider and child hooks cannot enforce admission. Live Hermes and Hatchet gates remain pending. FL08 remains gated. See [FL07-FIX-FINAL](missions/FL07-FIX-FINAL/VALIDATION.md).
+
+## FL07 runtime unlock (2026-11-28)
+
+Official Hatchet Lite execution was exercised with its TypeScript SDK, a real worker, PostgreSQL and a synthetic Shopify port. Hermes has a dedicated isolated bridge and receives no provider credentials. Inference and delegation remain fail-closed while the authenticated provider boundary and pre-child budget admission are incomplete. FL08 remains gated. See [FL07-RUNTIME](missions/FL07-RUNTIME/VALIDATION.md).

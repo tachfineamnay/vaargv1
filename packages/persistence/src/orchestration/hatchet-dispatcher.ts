@@ -224,11 +224,12 @@ export class HatchetWorkflowDispatcher implements WorkflowOrchestrationPort {
       }
 
       const message = err instanceof Error ? err.message : 'Unknown Hatchet submission failure';
-      await markWorkflowSubmissionUnknownRecord(this.pool, {
+      const recorded = await markWorkflowSubmissionUnknownRecord(this.pool, {
         storeId: input.storeId,
         executionId: execution.executionId,
         errorMessage: message,
       });
+      if (recorded.hatchetWorkflowRunId) return recorded;
       throw AppError.unavailable(`HATCHET_SUBMISSION_FAILED: ${message}`);
     }
   }
