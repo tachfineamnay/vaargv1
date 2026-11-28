@@ -116,3 +116,43 @@ it('constrains change, refresh, checkout and commercial confirmation routes', as
   expect(stub.requests.at(-1)?.path).toBe('/v1/cart/checkout');
   expect((await confirm(request('confirm-proposal', { confirmed: false }))).status).toBe(400);
 });
+
+it('constrains verified-configuration options and explicit confirmation to fixed same-origin endpoints', async () => {
+  const { POST: options } = await import('../src/app/api/cart/configuration-options/route');
+  const { POST: configure } = await import('../src/app/api/cart/configure/route');
+  const request = (body: unknown, origin = 'https://synthetic.example') =>
+    new Request('https://synthetic.example/api/cart/configure', {
+      method: 'POST',
+      headers: {
+        host: 'synthetic.example',
+        origin,
+        cookie: `vaarg_visitor_session=${'x'.repeat(43)}`,
+        'idempotency-key': 'configure-key',
+      },
+      body: JSON.stringify(body),
+    });
+  const base = {
+    productId: 'gid://shopify/Product/1',
+    variantId: 'gid://shopify/ProductVariant/1',
+  };
+  const configuration = {
+    ruleId: 'synthetic',
+    revision: 'r1',
+    definition: 'a'.repeat(64),
+    expectedVersion: 1,
+    base: { ...base, quantity: 1, expectedPrice: { amount: '12.00', currencyCode: 'EUR' } },
+    selections: [{ slotId: 'service', variantId: 'gid://shopify/ProductVariant/2' }],
+  };
+  expect((await configure(request({ confirmed: false, configuration }))).status).toBe(400);
+  expect(
+    (await configure(request({ confirmed: true, configuration }, 'https://evil.example'))).status,
+  ).toBe(403);
+  expect((await options(request({ ...base, storeId: 'forged' }))).status).toBe(400);
+  expect((await options(request(base))).status).toBe(200);
+  expect(stub.requests.at(-1)?.path).toBe('/v1/cart/configuration-options');
+  expect((await configure(request({ confirmed: true, configuration }))).status).toBe(200);
+  expect(stub.requests.at(-1)).toMatchObject({
+    path: '/v1/cart/configure',
+    idempotencyKey: 'configure-key',
+  });
+});

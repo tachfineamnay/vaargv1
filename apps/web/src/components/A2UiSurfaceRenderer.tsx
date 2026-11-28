@@ -17,6 +17,11 @@ import { CollectionGrid } from './CollectionCard';
 import { ProductCard, ProductGrid } from './ProductCard';
 import { ProductComparator } from './ProductComparator';
 import { ProductGallery } from './ProductGallery';
+import {
+  BundleBuilder,
+  CompatibleAccessories,
+  EngravingConfigurator,
+} from './CommerceConfigurator';
 import { CartSurfaceSummary } from './Cart';
 import { Recommendations } from './Recommendations';
 
@@ -65,17 +70,27 @@ function renderComponentNode(
       return <CartSurfaceSummary key={node.id} revision={node.revision} />;
     case 'EngravingConfigurator':
       return (
-        <section key={node.id}>
-          <h3>Engraving</h3>
-          <p role="status">ENGRAVING_UNAVAILABLE</p>
-        </section>
+        <EngravingConfigurator
+          key={node.id}
+          productId={node.productId}
+          variantId={node.variantId}
+          surface={{ surfaceId: surface.surfaceId, componentId: node.id }}
+        />
       );
     case 'BundleBuilder':
       return (
-        <section key={node.id}>
-          <h3>Compatible bundles</h3>
-          <p role="status">Compatibility UNKNOWN — no commercial proposal available.</p>
-        </section>
+        <div key={node.id}>
+          <BundleBuilder
+            productId={node.productId ?? node.slotProductIds[0]!}
+            variantId={node.variantId}
+            surface={{ surfaceId: surface.surfaceId, componentId: node.id }}
+          />
+          <CompatibleAccessories
+            productId={node.productId ?? node.slotProductIds[0]!}
+            variantId={node.variantId}
+            surface={{ surfaceId: surface.surfaceId, componentId: node.id }}
+          />
+        </div>
       );
 
     case 'AdaptiveBento': {

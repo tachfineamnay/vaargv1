@@ -1,4 +1,5 @@
 'use client';
+import { CommerceConfigurator } from './CommerceConfigurator';
 
 import { useState, type ReactElement } from 'react';
 import { useRouter } from 'next/navigation';
@@ -101,6 +102,9 @@ export function VariantSelector({
           }
           disabled={!selectedVariant?.availableForSale}
         />
+      ) : null}
+      {productId && selectedVariant?.availableForSale ? (
+        <CommerceConfigurator productId={productId} variantId={selectedVariant.id} />
       ) : null}
       <div className="variant-selector__summary">
         {selectedVariant ? (

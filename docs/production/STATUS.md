@@ -108,3 +108,17 @@ Required recovered source `8cb956b4704e6438000a23ad922b2a0566ae1b48` was fetched
 Local build/typecheck/lint and synthetic tests pass; PostgreSQL/migration/rotation gates and real Shopify are NOT_RUN on this revision. Graphify command absent, with owner-authorized temporary direct source navigation recorded. See [FL08 tasks](missions/FL08/TASKS.md) and [validation](missions/FL08/VALIDATION.md). No purchases, Docker deployment, CI, FL09 or comprehensive certification performed.
 
 FL08 delivery reference: [cumulative PR #14](https://github.com/tachfineamnay/vaargv1/pull/14), not merged. Code commit `4c0ab1f7608edd28b60ca1a74be1a1d00acc867d` passed forced zero-cache build/typecheck/lint/tests (272 passed, 74 skipped); final follow-up is documentation-only. Partial source gaps and NOT_RUN gates above remain unchanged.
+
+## FL08 final missing features (2026-11-28; source 01e47a1)
+
+Supersedes the missing-source-feature notes above (PR #14 was merged into the required
+source). Versioned store-scoped operator verification, paid engraving service attributes,
+compatible accessories/independent bundle lines, ledger-backed configured execution,
+group reads/update/remove/checkout/UNKNOWN reconciliation, conventional + A2UI explicit
+review/confirmation, ToolBroker CONFIGURE proposals with exact persisted quotes and
+EN/FR/DE commercial dictionaries are wired. No merchant configuration is shipped or
+fabricated. Missing/unverified/expired rules remain unavailable. Hermes remains disabled.
+Affected builds/typechecks and changed-path lint pass; 55 focused tests pass. Real merchant fulfillment/Shopify,
+PostgreSQL/rotation integration, real browser/a11y and deployment gates remain NOT_RUN.
+See [activation gates](missions/FL08/CONFIGURATION.md) and current five FL08 checkpoints.
+This is source completion, not real-commerce certification or authorization to purchase.

@@ -1,9 +1,11 @@
+import { CartService } from '../cart/cart.service.js';
+import { confirmedConfigurationSchema } from '@vaarg/shared';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { ServerResponse } from 'node:http';
 import { EventEncoder } from '@ag-ui/encoder';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   AG_UI_PROTOCOL_VERSION,
   AppError,
@@ -145,6 +147,7 @@ export class ConversationService {
     @Inject(PROVIDER_POLICY_REGISTRY) private readonly providerPolicies: ProviderPolicyRegistry,
     @Inject(HERMES_BRIDGE_SECRET_TOKEN) private readonly bridgeSecret: string | undefined,
     @Inject(AbuseLimitService) private readonly abuseLimit: AbuseLimitService,
+    @Optional() @Inject(CartService) private readonly cart?: CartService,
   ) {}
 
   async createConversation(
@@ -860,7 +863,7 @@ export class ConversationService {
     }
 
     const replayKey = headerIdempotencyKey
-      ? `${tenant.storeId}:${session.sessionId}:${headerIdempotencyKey}`
+      ? `${tenant.storeId}:${session.sessionId}:${tenant.country}:${tenant.language}:${tenant.currency}:${headerIdempotencyKey}`
       : null;
     const bodyHash = createHash('sha256').update(JSON.stringify(rawBody), 'utf8').digest('hex');
 
@@ -915,6 +918,7 @@ export class ConversationService {
       `${validated.surfaceId}:${validated.sourceComponentId}:${validated.name}:${validated.timestamp}`;
     const eventId = deterministicUuid(session.sessionId, eventSeed);
 
+    let cartResult: Awaited<ReturnType<CartService['configure']>> | undefined;
     let navigationHref: string | null = null;
     let compareProductIds: string[] | undefined;
     let submittedMessageId: string | null | undefined = null;
@@ -923,6 +927,16 @@ export class ConversationService {
     let experienceRevision = 0;
 
     switch (validated.name) {
+      case 'configure_merchandise': {
+        if (!this.cart) throw AppError.unavailable('COMMERCE_NOT_CONFIGURED');
+        const input = confirmedConfigurationSchema.parse(validated.context);
+        cartResult = await this.cart.configure(tenant, session, `ui-config:${eventId}`, input);
+        const current = await this.experience.getContext(tenant, session, consent);
+        contextVersion = current.contextVersion;
+        experienceRevision = current.experienceRevision;
+        break;
+      }
+
       case 'view_product': {
         const ctx = validated.context as { handle: string; productId?: string };
         const detail = await getCatalogProductV1(pool, marketScope, ctx.handle);
@@ -1119,6 +1133,7 @@ export class ConversationService {
     }
 
     const response = agentUiActionResponseSchema.parse({
+      ...(cartResult ? { cartResult } : {}),
       status: 'APPLIED',
       actionName: validated.name,
       navigationHref,

@@ -1,3 +1,4 @@
+import { configurationRequestSchema } from './commerce-configuration.js';
 import { z } from 'zod';
 
 export const cartCreateRequestSchema = z.strictObject({});
@@ -28,6 +29,16 @@ const line = z.strictObject({
   available: z.boolean(),
   unitPrice: money,
   total: money,
+  configuration: z
+    .strictObject({
+      ruleId: z.string(),
+      revision: z.string(),
+      title: z.string(),
+      role: z.string(),
+      valid: z.boolean(),
+      processingDays: z.strictObject({ minimum: z.number(), maximum: z.number() }),
+    })
+    .optional(),
 });
 const ready = z
   .strictObject({
@@ -107,6 +118,7 @@ export const checkoutResultSchema = z.discriminatedUnion('status', [
 
 /** Proposals carry exact commercial terms, never provider cart/line authority. */
 export const cartProposalCommandSchema = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('CONFIGURE'), input: configurationRequestSchema }),
   z.strictObject({ type: z.literal('ADD'), input: cartAddRequestSchema }),
   z.strictObject({ type: z.literal('CHANGE'), input: cartChangeRequestSchema }),
   z.strictObject({ type: z.literal('CHECKOUT'), input: checkoutRequestSchema }),
@@ -124,7 +136,27 @@ export const cartProposalCommandSchema = z.discriminatedUnion('type', [
       .max(8),
   }),
 ]);
+export const configurationQuoteSchema = z.strictObject({
+  title: z.string().min(1).max(200),
+  processingDays: z.strictObject({
+    minimum: z.number().int().nonnegative(),
+    maximum: z.number().int().nonnegative(),
+  }),
+  expiresAt: z.iso.datetime(),
+  parts: z
+    .array(
+      z.strictObject({
+        label: z.string().min(1).max(200),
+        variantId: z.string().regex(/^gid:\/\/shopify\/ProductVariant\/\d+$/),
+        quantity: z.number().int().positive(),
+        unitPrice: money,
+      }),
+    )
+    .min(2)
+    .max(9),
+});
 export const cartProposalPayloadSchema = z.strictObject({
+  configurationQuote: configurationQuoteSchema.optional(),
   expectedVersion,
   country: z.string().regex(/^[A-Z]{2}$/),
   language: z.string().regex(/^[A-Z]{2,3}$/),

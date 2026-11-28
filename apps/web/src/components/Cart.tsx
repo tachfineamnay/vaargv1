@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactElement } from 'react';
 import Link from 'next/link';
 import type { CartAddRequest } from '@vaarg/shared';
 import { useOptionalCart } from './CartProvider';
-import { formatMoney, t } from '../lib/i18n';
+import { useCommerceI18n } from './useCommerceI18n';
 
 export function AddToCart({
   input,
@@ -13,6 +13,7 @@ export function AddToCart({
   input: CartAddRequest | null;
   disabled?: boolean;
 }): ReactElement {
+  const { t, statusText } = useCommerceI18n();
   const cart = useOptionalCart();
   const [quantity, setQuantity] = useState(1);
   return (
@@ -48,13 +49,14 @@ export function AddToCart({
       {cart?.cart.status === 'READY' ? (
         <Link href="/cart">{t('cart.view')}</Link>
       ) : cart && !['EMPTY', 'NOT_CONFIGURED'].includes(cart.cart.status) ? (
-        <p role="status">{cart.cart.status}</p>
+        <p role="status">{statusText(cart.cart.status)}</p>
       ) : null}
     </div>
   );
 }
 
 export function CartContents(): ReactElement {
+  const { t, formatMoney, statusText } = useCommerceI18n();
   const context = useOptionalCart();
   const [checkout, setCheckout] = useState<{
     url: string;
@@ -76,7 +78,7 @@ export function CartContents(): ReactElement {
       {context.error ? <p role="alert">{t('cart.network')}</p> : null}
       {context.canRetry ? (
         <button disabled={busy} onClick={() => void context.retry()}>
-          {t('common.retry')}
+          {t('cart.retry')}
         </button>
       ) : null}
       <button
@@ -100,7 +102,7 @@ export function CartContents(): ReactElement {
         <p>{t('cart.empty')}</p>
       ) : null}
       {cart.status !== 'READY' && cart.status !== 'EMPTY' ? (
-        <p role="status">{cart.status}</p>
+        <p role="status">{statusText(cart.status)}</p>
       ) : null}
       {cart.status === 'READY' ? (
         <>
@@ -115,12 +117,25 @@ export function CartContents(): ReactElement {
                 <p>
                   {formatMoney(line.unitPrice)} × {line.quantity} = {formatMoney(line.total)}
                 </p>
+                {line.configuration ? (
+                  <p>
+                    {line.configuration.valid
+                      ? `${line.configuration.title} · ${t('config.processing', { min: line.configuration.processingDays.minimum, max: line.configuration.processingDays.maximum })}`
+                      : t('config.invalid')}
+                  </p>
+                ) : null}
                 {!line.available ? <p role="alert">{t('cart.stock')}</p> : null}
                 <label>
                   {t('cart.quantity')}{' '}
                   <select
                     aria-label={`${t('cart.quantity')}: ${line.title}`}
-                    disabled={busy}
+                    disabled={
+                      busy ||
+                      Boolean(
+                        line.configuration &&
+                        (!line.configuration.valid || line.configuration.role !== 'base'),
+                      )
+                    }
                     value={line.quantity}
                     onChange={(e) => {
                       setCheckout(null);
@@ -151,7 +166,7 @@ export function CartContents(): ReactElement {
                     });
                   }}
                 >
-                  {t('cart.remove')}
+                  {line.configuration ? t('config.remove') : t('cart.remove')}
                 </button>
               </li>
             ))}
@@ -194,7 +209,7 @@ export function CartContents(): ReactElement {
                     identity: context.identity,
                   });
                   setCheckoutStatus('');
-                } else setCheckoutStatus(result?.status ?? t('cart.network'));
+                } else setCheckoutStatus(result ? statusText(result.status) : t('cart.network'));
               });
             }}
           >
@@ -222,6 +237,7 @@ export function CartContents(): ReactElement {
 }
 
 export function CartTrigger(): ReactElement | null {
+  const { t } = useCommerceI18n();
   const context = useOptionalCart();
   const dialog = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -274,6 +290,7 @@ export function CartTrigger(): ReactElement | null {
 
 /** Adaptive content can show a verified revision, never own or replace cart state. */
 export function CartSurfaceSummary({ revision }: { revision: number }): ReactElement {
+  const { t, formatMoney } = useCommerceI18n();
   const context = useOptionalCart();
   const cart = context?.cart;
   return (

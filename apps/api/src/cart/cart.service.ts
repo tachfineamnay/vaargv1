@@ -1,5 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  configurationOptionsSchema,
+  confirmedConfigurationSchema,
+  configurationQuoteSchema,
   cartViewSchema,
   cartProposalRequestSchema,
   cartProposalResultSchema,
@@ -11,6 +14,9 @@ import {
   type VisitorSession,
 } from '@vaarg/shared';
 import {
+  loadMerchantConfiguration,
+  resolveConfiguration,
+  normalizeCartAmount,
   confirmCommercialProposal,
   listCommercialProposals,
   recordActionProposalRecord,
@@ -74,6 +80,10 @@ export class CartService {
       cipher: createCartReferenceCipher(version, key),
       lineKey: key,
       checkoutHosts: binding.checkoutHosts ?? [],
+      merchantConfiguration: loadMerchantConfiguration(
+        process.env.MERCHANT_COMMERCE_CONFIG_JSON,
+        tenant.storeId,
+      ),
     });
   }
   async get(tenant: TenantContext, session: Pick<VisitorSession, 'sessionId'>) {
@@ -200,6 +210,46 @@ export class CartService {
     );
   }
 
+  async configurationOptions(
+    tenant: TenantContext,
+    session: Pick<VisitorSession, 'sessionId'>,
+    input: unknown,
+  ) {
+    const app = this.application(tenant);
+    if (!app) return configurationOptionsSchema.parse({ rules: [] });
+    return app.configurationOptions(
+      {
+        storeId: tenant.storeId,
+        sessionId: session.sessionId,
+        country: tenant.country,
+        language: tenant.language,
+        currency: tenant.currency,
+      },
+      input,
+    );
+  }
+  async configure(
+    tenant: TenantContext,
+    session: Pick<VisitorSession, 'sessionId'>,
+    key: string,
+    input: unknown,
+  ) {
+    const app = this.application(tenant);
+    if (!app) return cartViewSchema.parse({ status: 'NOT_CONFIGURED' });
+    return cartViewSchema.parse(
+      await app.configure(
+        {
+          storeId: tenant.storeId,
+          sessionId: session.sessionId,
+          country: tenant.country,
+          language: tenant.language,
+          currency: tenant.currency,
+        },
+        key,
+        confirmedConfigurationSchema.parse(input),
+      ),
+    );
+  }
   async propose(tenant: TenantContext, ctx: AuthenticatedToolInvocationContext, raw: unknown) {
     const input = cartProposalRequestSchema.parse(raw);
     if (input.command.type === 'ENGRAVING')
@@ -218,11 +268,78 @@ export class CartService {
         input.command.input.expectedVersion !== view.version)
     )
       return cartProposalResultSchema.parse({ status: 'STALE' });
+    let configurationQuote: ReturnType<typeof configurationQuoteSchema.parse> | undefined;
+    if (input.command.type === 'CONFIGURE') {
+      const configuration = input.command.input;
+      try {
+        resolveConfiguration(
+          loadMerchantConfiguration(process.env.MERCHANT_COMMERCE_CONFIG_JSON, tenant.storeId),
+          {
+            storeId: tenant.storeId,
+            country: tenant.country,
+            language: tenant.language,
+            currency: tenant.currency,
+          },
+          configuration,
+        );
+      } catch {
+        return cartProposalResultSchema.parse({ status: 'ENGRAVING_UNAVAILABLE' });
+      }
+      const options = await this.configurationOptions(
+        tenant,
+        { sessionId: ctx.sessionId },
+        { productId: configuration.base.productId, variantId: configuration.base.variantId },
+      );
+      if (
+        !options.rules.some(
+          (r) =>
+            r.id === configuration.ruleId &&
+            r.revision === configuration.revision &&
+            r.definition === configuration.definition,
+        )
+      )
+        return cartProposalResultSchema.parse({ status: 'ENGRAVING_UNAVAILABLE' });
+      const rule = options.rules.find((r) => r.id === configuration.ruleId)!;
+      if (
+        !options.base ||
+        normalizeCartAmount(options.base.price.amount) !==
+          normalizeCartAmount(configuration.base.expectedPrice.amount)
+      )
+        return cartProposalResultSchema.parse({ status: 'STALE' });
+      const parts = [
+        {
+          label: rule.title,
+          variantId: configuration.base.variantId,
+          quantity: configuration.base.quantity,
+          unitPrice: options.base.price,
+        },
+      ];
+      for (const selection of configuration.selections) {
+        const choice = rule.slots
+          .find((s) => s.id === selection.slotId)
+          ?.choices.find((c) => c.variantId === selection.variantId);
+        if (!choice) return cartProposalResultSchema.parse({ status: 'COMPATIBILITY_UNKNOWN' });
+        parts.push({
+          label: choice.label,
+          variantId: choice.variantId,
+          quantity: choice.units * configuration.base.quantity,
+          unitPrice: choice.price,
+        });
+      }
+      configurationQuote = configurationQuoteSchema.parse({
+        title: rule.title,
+        processingDays: rule.processingDays,
+        expiresAt: rule.verification.expiresAt,
+        parts,
+      });
+      // Full configuration validation is repeated by the application at execution.
+    }
     const command =
       input.command.type === 'ADD'
         ? { ...input.command, input: { ...input.command.input, expectedVersion: view.version } }
         : input.command;
     const payload = {
+      ...(configurationQuote ? { configurationQuote } : {}),
       expectedVersion: view.version,
       country: tenant.country,
       language: tenant.language,
@@ -274,6 +391,11 @@ export class CartService {
     );
     if (!payload) return { status: 'STALE' as const };
     const proposalId = (raw as { proposalId: string }).proposalId;
+    if (payload.command.type === 'CONFIGURE')
+      return this.configure(tenant, session, `proposal:${proposalId}`, {
+        confirmed: true,
+        configuration: payload.command.input,
+      });
     if (payload.command.type === 'ADD')
       return this.add(tenant, session, `proposal:${proposalId}`, {
         ...payload.command.input,

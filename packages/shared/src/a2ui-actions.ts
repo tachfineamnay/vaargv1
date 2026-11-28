@@ -1,3 +1,5 @@
+import { confirmedConfigurationSchema } from './commerce-configuration.js';
+import { cartViewSchema } from './cart.js';
 import { z } from 'zod';
 import { explorationCriteriaSchema } from './experience.js';
 
@@ -11,6 +13,7 @@ import { explorationCriteriaSchema } from './experience.js';
  */
 
 export const ALLOWED_A2UI_ACTION_NAMES = [
+  'configure_merchandise',
   'view_product',
   'view_collection',
   'refine_search',
@@ -37,7 +40,10 @@ export const futureUnavailableA2UiActionNameSchema = z.enum(FUTURE_UNAVAILABLE_A
 export type FutureUnavailableA2UiActionName = z.infer<typeof futureUnavailableA2UiActionNameSchema>;
 
 export const FUTURE_ACTION_PHASE_MAP: Readonly<
-  Record<FutureUnavailableA2UiActionName, { availableIn: 'FL08' | 'FL09' | 'FL10' | 'FL11'; proposalType: string }>
+  Record<
+    FutureUnavailableA2UiActionName,
+    { availableIn: 'FL08' | 'FL09' | 'FL10' | 'FL11'; proposalType: string }
+  >
 > = Object.freeze({
   add_to_cart: { availableIn: 'FL08', proposalType: 'cart_change' },
   update_cart: { availableIn: 'FL08', proposalType: 'cart_change' },
@@ -66,9 +72,21 @@ export const partialCriteriaPatchSchema = z
     productType: z.string().max(200).nullable().optional(),
     vendor: z.string().max(200).nullable().optional(),
     collection: z.string().max(300).nullable().optional(),
-    priceMin: z.string().regex(/^\d{1,12}(\.\d{1,6})?$/).nullable().optional(),
-    priceMax: z.string().regex(/^\d{1,12}(\.\d{1,6})?$/).nullable().optional(),
-    currency: z.string().regex(/^[A-Z]{3}$/).nullable().optional(),
+    priceMin: z
+      .string()
+      .regex(/^\d{1,12}(\.\d{1,6})?$/)
+      .nullable()
+      .optional(),
+    priceMax: z
+      .string()
+      .regex(/^\d{1,12}(\.\d{1,6})?$/)
+      .nullable()
+      .optional(),
+    currency: z
+      .string()
+      .regex(/^[A-Z]{3}$/)
+      .nullable()
+      .optional(),
     attributes: explorationCriteriaSchema.shape.attributes.optional(),
   })
   .strict();
@@ -110,8 +128,16 @@ export const compareProductsActionContextSchema = z
 
 export const answerGuidedQuestionActionContextSchema = z
   .object({
-    questionId: z.string().min(1).max(80).regex(/^[a-z0-9][a-z0-9_-]*$/i),
-    optionId: z.string().min(1).max(80).regex(/^[a-z0-9][a-z0-9_-]*$/i),
+    questionId: z
+      .string()
+      .min(1)
+      .max(80)
+      .regex(/^[a-z0-9][a-z0-9_-]*$/i),
+    optionId: z
+      .string()
+      .min(1)
+      .max(80)
+      .regex(/^[a-z0-9][a-z0-9_-]*$/i),
     label: z.string().trim().min(1).max(160),
     conversationId: z.string().uuid().optional(),
     criteriaPatch: partialCriteriaPatchSchema.optional(),
@@ -149,6 +175,7 @@ export const futureProposalOnlyActionContextSchema = z
 export const CONTROLLED_ACTION_CONTEXT_SCHEMAS: Readonly<
   Record<AllowedA2UiActionName, z.ZodTypeAny>
 > = {
+  configure_merchandise: confirmedConfigurationSchema,
   view_product: viewProductActionContextSchema,
   view_collection: viewCollectionActionContextSchema,
   refine_search: refineSearchActionContextSchema,
@@ -187,6 +214,7 @@ export type ValidatedControlledUiAction =
       sourceComponentId: string;
       timestamp: string;
       context:
+        | z.infer<typeof confirmedConfigurationSchema>
         | z.infer<typeof viewProductActionContextSchema>
         | z.infer<typeof viewCollectionActionContextSchema>
         | z.infer<typeof refineSearchActionContextSchema>
@@ -239,7 +267,10 @@ export function validateControlledUiAction(raw: unknown): ValidatedControlledUiA
       surfaceId,
       sourceComponentId,
       timestamp,
-      context: ctxParsed.data as Extract<ValidatedControlledUiAction, { kind: 'allowed' }>['context'],
+      context: ctxParsed.data as Extract<
+        ValidatedControlledUiAction,
+        { kind: 'allowed' }
+      >['context'],
     };
   }
 
@@ -269,6 +300,7 @@ export const agentUiActionResponseSchema = z.discriminatedUnion('status', [
   z.object({
     status: z.literal('APPLIED'),
     actionName: allowedA2UiActionNameSchema,
+    cartResult: cartViewSchema.optional(),
     navigationHref: z.string().nullable(),
     contextVersion: z.number().int().nonnegative(),
     experienceRevision: z.number().int().nonnegative(),

@@ -12,6 +12,8 @@ import {
 } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import {
+  confirmedConfigurationSchema,
+  configurationOptionsRequestSchema,
   cartProposalConfirmationSchema,
   cartChangeRequestSchema,
   checkoutRequestSchema,
@@ -167,5 +169,36 @@ export class CartController {
     if (visitorCredential(request)?.via === 'cookie')
       assertSafeCookieMutation(request, tenant.host);
     return this.cart.confirmProposal(tenant, session, input.data);
+  }
+  @Post('configuration-options')
+  @Header('Cache-Control', 'private, no-store')
+  async configurationOptions(
+    @Body() body: unknown,
+    @Query() query: Record<string, unknown>,
+    @Req() request: FastifyRequest,
+  ) {
+    const input = configurationOptionsRequestSchema.safeParse(body);
+    if (!input.success || Object.keys(query ?? {}).length)
+      throw new BadRequestException('Invalid configuration lookup');
+    const { tenant, session } = await this.viewer(request);
+    if (visitorCredential(request)?.via === 'cookie')
+      assertSafeCookieMutation(request, tenant.host);
+    return this.cart.configurationOptions(tenant, session, input.data);
+  }
+  @Post('configure')
+  @Header('Cache-Control', 'private, no-store')
+  async configure(
+    @Body() body: unknown,
+    @Query() query: Record<string, unknown>,
+    @Req() request: FastifyRequest,
+  ) {
+    const input = confirmedConfigurationSchema.safeParse(body);
+    const key = cartIdempotencyKeySchema.safeParse(request.headers['idempotency-key']);
+    if (!input.success || !key.success || Object.keys(query ?? {}).length)
+      throw new BadRequestException('Explicit configuration confirmation required');
+    const { tenant, session } = await this.viewer(request);
+    if (visitorCredential(request)?.via === 'cookie')
+      assertSafeCookieMutation(request, tenant.host);
+    return this.cart.configure(tenant, session, key.data, input.data);
   }
 }

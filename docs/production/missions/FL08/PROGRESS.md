@@ -41,3 +41,25 @@ Completion slice 3: compiler/validator/renderer activate constrained cart summar
 Pre-delivery hardening: commerce expiry cleanup was moved into the existing purgeExpiredExperience boundary, so both the existing Hatchet retention workflow and operator CLI reach it (not a CLI-only disconnected helper). Restricted store transaction deletes expired checkout attempts and terminal operations; unresolved operations are retained until their owning cart link expires. Persistence build/typecheck/lint pass; Hatchet workflow synthetic suite 4 passes; focused cart application/proposal 14 passes, PG 8 skipped. Final source checks follow on the recorded commit. All 33 recovered paths remain present; no historical migration modified. PRD SHA-256 reconfirmed unchanged.
 
 Delivery checkpoint: code committed as 4c0ab1f7608edd28b60ca1a74be1a1d00acc867d. Fresh forced build (5 tasks), typecheck (7), lint (5), tests (272 passed / 74 skipped) all exit 0, zero cache reuse. Current Arena branch pushed; cumulative PR https://github.com/tachfineamnay/vaargv1/pull/14 opened targeting main, including required recovered 8cb956b. No merge. Final follow-up is documentation-only. Mission remains PARTIAL (not a fully completed FL08): verified engraving and compatible bundle/accessory execution/configuration, richer inline controlled configurators and additional locale dictionaries remain source gaps. Exact next action: implement the verified rule/configuration execution paths without inventing merchant mechanisms; supply authorized merchant rule provenance and a dedicated local PostgreSQL environment, then execute 0026 upgrade/rotation/RLS/recovery/retention gates and authorized synthetic/provider checks. Do not start FL09 or unlock Hermes.
+
+Final-feature entry: clean required HEAD 01e47a174b23e5507a4016160780648c41078f51 confirmed on fixed new Arena branch. Read AGENTS and FL08 checkpoints. Code-only `graphify extract . --code-only` exit 127 (not installed); apply owner's preauthorized direct source navigation. Next: add strict versioned store/market-scoped configured-vs-verified rules and independent-line service mechanism, then connect existing application/confirmation paths. Prior test evidence is historical, not rerun evidence.
+
+Final-feature implementation checkpoint (2026-11-28, source 01e47a1; uncommitted working tree): F1–F4 source wired. Strict operator manifest and full-definition hashes; Shopify-supported signed independent line groups, paid service attributes, aggregate stock/quantity checks, group update/removal, read/checkout/reconciliation; conventional and A2UI explicit-review forms; CONFIGURE through existing ToolBroker proposal/persisted exact confirmation; EN/FR/DE from verified session tenant language. Synthetic application tests (actual Shopify HTTP adapter + memory ledger), broker/controller and DOM/BFF focused tests currently pass. Review caught and fixed accidental runtime session inclusion in group-proof binding; authorized same-cart rotation regression now passes. Earlier TS/fixture syntax failures corrected. Graphify remains absent (previous exit 127); authorized direct-navigation bypass, no graph result claimed. Next exact task F5: operator/gate docs, focused final lint/build/typecheck/tests, then commit/push this branch and open one unmerged PR.
+
+F5 validation checkpoint: affected builds and typechecks pass; explicit test-inclusive
+API/persistence overrides pass; changed-path ESLint passes. Focused 55 tests pass (shared 6,
+persistence 24, API 16, web 9). Read-only existing ToolBroker compatible-options now discovers
+public verified variant rules so CONFIGURE proposals are not dependent on guessed hashes;
+actual broker discovery→proposal is tested. Added pre-dispatch and second-read checkout
+expiry rechecks, configured quantity cap, market-scoped controlled-action replay cache and
+options-refresh form invalidation. Operator CONFIGURATION.md documents trust boundary and
+all real gates NOT_RUN. No production merchant config, migration, paid/provider purchase,
+Docker/CI, FL09 or Hermes unlock. Next exact action: final post-edit build/focused reruns,
+remove temporary check configs, commit/push only arena/cde59a7c-vaargv1 and open one PR to
+main without merging; record returned PR and delivery SHA in final response.
+
+Final post-edit rerun: all four affected builds and typechecks, explicit test-inclusive
+persistence/API typechecks, and all selected 55 tests exit 0. Temporary typecheck configs
+removed. Next exact action is publication only: stage this mission's files, commit,
+push current branch, open one unmerged PR. No implementation task or real integration
+is claimed blocked by the unavailable merchant configuration; safe disabled behavior ships.
