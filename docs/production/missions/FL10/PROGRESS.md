@@ -22,5 +22,5 @@
 ## Tasks 8–10
 - 8 DONE: web merchant BFF (`lib/merchant-bff.ts` allowlist, merchant cookie only) + support BFF; `components/merchant/*` (shell/login/nav, dashboard, directory, Customer 360, segment editor/preview/audience, support inbox/case, settings/policies) and `components/account/AccountSupport.tsx`; 9 pages; 226 EN/FR/DE keys; renderer SupportCard.
 - 9 DONE: see VALIDATION. Test-only Valkey via fakeredis (with INFO shim) for the HTTP gate.
-- 10: commit/push/PR (not merged). Next action after PR: real-merchant activation (provision merchant users/roles, verify policies), real browser/a11y pass, live Hatchet run, FL11 campaigns on `MarketingAudiencePort`.
+- 10 DONE: code 6bdc3bd, PR #18 (not merged). Next action after PR: real-merchant activation (provision merchant users/roles, verify policies), real browser/a11y pass, live Hatchet run, FL11 campaigns on `MarketingAudiencePort`.
 - Graphify: `graphify update .` exit 0 after tasks.

@@ -163,3 +163,5 @@ FL10 delivers the following:
 - **Schema.** Forward migration 0029 adds FORCE RLS, composite tenant keys and durable commerce counters.
 
 **Gates:** local PG = PASS_REAL (FL10 persistence 6/6, FL10 API HTTP 3/3 with simulated Valkey, FL09 10/10 + 3/3, FL08 8/8, FL05 3/3). Affected build, typecheck, lint and unit suites pass. Real Shopify data, real browser/a11y and the live Hatchet engine = NOT_RUN; Hermes stays disabled; no campaigns or emails (FL11). See [FL10 validation](missions/FL10/VALIDATION.md).
+
+FL10 delivery: code `6bdc3bd289a2c7255885ed2638d3562ea057c68f`, [PR #18](https://github.com/tachfineamnay/vaargv1/pull/18) open against main, not merged.
