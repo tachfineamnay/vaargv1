@@ -1,37 +1,19 @@
+import { commercialEn, commercialFr, commercialDe } from './commerce-i18n';
 /**
  * Translation architecture (FL04): typed message keys, an English baseline
  * dictionary, and a `t()` with fallback — prepared so additional locales only
  * need a dictionary entry, without translating the whole application now.
  */
-export type Locale = 'en';
+export type Locale = 'en' | 'fr' | 'de';
+export function resolveLocale(language?: string): Locale {
+  const locale = language?.toLowerCase().split('-')[0];
+  return locale === 'fr' || locale === 'de' ? locale : 'en';
+}
 
 export const DEFAULT_LOCALE: Locale = 'en';
 
 const en = {
-  'cart.title': 'Cart',
-  'cart.add': 'Add to cart',
-  'cart.quantity': 'Quantity',
-  'cart.view': 'View cart',
-  'cart.close': 'Close cart',
-  'cart.empty': 'Your cart is empty.',
-  'cart.unavailable': 'Cart unavailable.',
-  'cart.network': 'Connection interrupted. Refresh or retry the same operation safely.',
-  'cart.refresh': 'Refresh authoritative cart',
-  'cart.remove': 'Remove',
-  'cart.clear': 'Clear cart',
-  'cart.subtotal': 'Subtotal',
-  'cart.total': 'Total',
-  'cart.stock': 'Stock changed. Review your quantities.',
-  'cart.price': 'Price changed. Review the current price.',
-  'cart.warning': 'Shopify adjusted your cart. Review before checkout.',
-  'cart.unknown':
-    'A cart operation is unresolved. Refresh to check Shopify; do not repeat the purchase action.',
-  'cart.recoverCreation': 'Abandon an unresolved empty cart creation (if applicable)',
-  'cart.prepareCheckout': 'Prepare official Shopify checkout',
-  'cart.continueCheckout': 'Continue to Shopify checkout',
-  'cart.checkoutNote':
-    'Shipping, taxes and final availability are confirmed at Shopify checkout. A redirect is not an order or payment.',
-
+  ...commercialEn,
   'nav.collections': 'Collections',
   'nav.products': 'Products',
   'nav.search': 'Search',
@@ -204,10 +186,18 @@ const en = {
 
 export type MessageKey = keyof typeof en;
 
-const dictionaries: Record<Locale, Partial<Record<MessageKey, string>>> = { en };
+const dictionaries: Record<Locale, Partial<Record<MessageKey, string>>> = {
+  en,
+  fr: commercialFr,
+  de: commercialDe,
+};
 
-export function t(key: MessageKey, params?: Record<string, string | number>): string {
-  let text: string = dictionaries[DEFAULT_LOCALE][key] ?? key;
+export function t(
+  key: MessageKey,
+  params?: Record<string, string | number>,
+  locale: Locale = DEFAULT_LOCALE,
+): string {
+  let text: string = dictionaries[locale][key] ?? en[key] ?? key;
   if (params) {
     for (const [name, value] of Object.entries(params)) {
       text = text.split(`{${name}}`).join(String(value));
@@ -217,11 +207,14 @@ export function t(key: MessageKey, params?: Record<string, string | number>): st
 }
 
 /** Locale-aware money formatting driven by the verified price currency. */
-export function formatMoney(price: { amount: string; currencyCode: string }): string {
+export function formatMoney(
+  price: { amount: string; currencyCode: string },
+  locale: Locale = DEFAULT_LOCALE,
+): string {
   const value = Number(price.amount);
   if (!Number.isFinite(value)) return `${price.amount} ${price.currencyCode}`;
   try {
-    return new Intl.NumberFormat(DEFAULT_LOCALE, {
+    return new Intl.NumberFormat(locale, {
       style: 'currency',
       currency: price.currencyCode,
     }).format(value);

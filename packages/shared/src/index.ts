@@ -23,3 +23,5 @@ export * from './a2ui-validator.js';
 export * from './a2ui-compiler.js';
 export * from './ag-ui.js';
 export * from './cart.js';
+
+export * from './commerce-configuration.js';

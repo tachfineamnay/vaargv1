@@ -150,7 +150,9 @@ export class ExperienceController {
               cartId: session.sessionId,
               revision: cart.version,
               lineCount: cart.lines.length,
-              ...(cart.lines[0] ? { productId: cart.lines[0].productId } : {}),
+              ...(cart.lines[0]
+                ? { productId: cart.lines[0].productId, variantId: cart.lines[0].variantId }
+                : {}),
             },
           }
         : {}),

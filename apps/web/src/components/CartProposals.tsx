@@ -1,17 +1,15 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { cartProposalViewSchema, cartViewSchema, checkoutResultSchema } from '@vaarg/shared';
-import { useSession } from './SessionProvider';
 import { useOptionalCart } from './CartProvider';
-import { t } from '../lib/i18n';
+import { useCommerceI18n } from './useCommerceI18n';
 
 type Proposal = ReturnType<typeof cartProposalViewSchema.parse>;
 /** Server-persisted proposals only; rendering a proposal never executes it. */
 export function CartProposals() {
-  const session = useSession();
+  const { t, formatMoney, statusText } = useCommerceI18n();
   const cart = useOptionalCart();
-  const identity =
-    session.view === 'active' ? `${session.tenant?.storeId}:${session.session?.sessionId}` : '';
+  const identity = cart?.identity ?? '';
   const owner = useRef(identity);
   owner.current = identity;
   const abort = useRef<AbortController | null>(null);
@@ -97,7 +95,10 @@ export function CartProposals() {
           version: prepared.data.version,
           expires: Date.now() + 240000,
         });
-      else setStatus(prepared.success ? prepared.data.status : cartViewSchema.parse(raw).status);
+      else
+        setStatus(
+          statusText(prepared.success ? prepared.data.status : cartViewSchema.parse(raw).status),
+        );
       await cart?.refresh();
     } catch {
       if (owner.current === identity && !controller.signal.aborted) setStatus(t('cart.network'));
@@ -109,19 +110,38 @@ export function CartProposals() {
     }
   }
   return (
-    <section aria-label="Commercial proposals">
-      <h2>Commercial proposals</h2>
+    <section aria-label={t('cart.proposals')}>
+      <h2>{t('cart.proposals')}</h2>
       <button disabled={busy || !identity} onClick={() => void load()}>
-        Load proposals
+        {t('cart.loadProposals')}
       </button>
       {state.identity === identity
         ? state.proposals.map((proposal) => (
             <article key={proposal.proposalId}>
               <h3>{proposal.payload.command.type}</h3>
+              {proposal.payload.configurationQuote ? (
+                <div>
+                  <h4>{proposal.payload.configurationQuote.title}</h4>
+                  <p>{t('config.independent')}</p>
+                  <p>
+                    {t('config.processing', {
+                      min: proposal.payload.configurationQuote.processingDays.minimum,
+                      max: proposal.payload.configurationQuote.processingDays.maximum,
+                    })}
+                  </p>
+                  <ul>
+                    {proposal.payload.configurationQuote.parts.map((part, i) => (
+                      <li key={i}>
+                        {part.label}: {part.quantity} × {formatMoney(part.unitPrice)}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
               <pre>{JSON.stringify(proposal.payload.command, null, 2)}</pre>
               <p>
-                Cart revision {proposal.payload.expectedVersion} · {proposal.payload.country} /{' '}
-                {proposal.payload.currency} · Expires {proposal.expiresAt}
+                {t('cart.revision')} {proposal.payload.expectedVersion} · {proposal.payload.country}{' '}
+                / {proposal.payload.currency} · {t('cart.expires')} {proposal.expiresAt}
               </p>
               <button
                 disabled={
@@ -132,7 +152,7 @@ export function CartProposals() {
                 }
                 onClick={() => void confirm(proposal)}
               >
-                I confirm these exact commercial terms
+                {t('cart.confirm')}
               </button>
             </article>
           ))

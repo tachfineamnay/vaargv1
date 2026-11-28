@@ -59,3 +59,61 @@ Tested code commit: **4c0ab1f7608edd28b60ca1a74be1a1d00acc867d** (clean committe
 Breakdown: shared 52; persistence 107 passed / 58 skipped; API 30 / 11; web 69; worker 14 / 5. Provider/application/DOM scenarios are PASS_SIMULATED. No new real PostgreSQL, Shopify, migration, rotation, restart-fencing or browser certification evidence.
 
 Delivery: pushed only `arena/a1f689e2-vaargv1`; cumulative PR **https://github.com/tachfineamnay/vaargv1/pull/14** targets main and includes required recovered commit 8cb956b. No merge. Subsequent checkpoint commit is documentation-only; it does not change the tested code. Verified rule/configurator gaps remain PARTIAL and gates remain NOT_RUN as enumerated above.
+
+## Final feature mission entry
+
+Required HEAD 01e47a174b23e5507a4016160780648c41078f51 verified, clean worktree. Graphify code-only attempt exit 127; authorized fallback recorded. New checks initially NOT_RUN. Existing evidence above is historical.
+
+## Final missing-feature checks — 2026-11-28 (source 01e47a1)
+
+Working-tree code tests, not the historical PR #14 results. Node/pnpm sandbox; synthetic
+fixtures only. No merchant data, credentials, provider purchases or external CI.
+
+- PASS_LOCAL_SOURCE: `pnpm --filter @vaarg/shared build`, persistence build, API build,
+  web build (Next production compilation and route generation) all exit 0.
+- PASS_LOCAL_SOURCE: affected shared/persistence/API/web `typecheck` exit 0. Because
+  inherited API/persistence test configs exclude `test`, additionally ran temporary
+  `tsconfig.fl08-check.json` overrides (extends test config, excludes only dist/node_modules,
+  includes src + configured-cart/support/cart-application/cart-proposals or
+  configuration-proposals/cart-personalization/cart tests); explicit `tsc -p ... --noEmit`
+  exit 0. Temporary files removed after checks, no repository test-config scope expansion.
+- PASS_LOCAL_SOURCE: `pnpm exec eslint` on changed/new TS/TSX paths exit 0; `git diff --check`
+  exit 0. New/touched source formatted; unrelated conversation/SSE formatting retained.
+- PASS_SIMULATED: shared `vitest run test/fl07-a2ui-agui.test.ts`: 6 pass.
+- PASS_SIMULATED: persistence `vitest run test/configured-cart.test.ts
+  test/cart-application.test.ts test/cart-proposals.test.ts`: 24 pass. Nine new application
+  cases exercise actual application + Shopify HTTP adapter with synthetic transport and
+  memory ledger port: all three configuration kinds, paid engraving attributes, options,
+  checkout, group quantity/removal, stable-key retry, negative config/expiry/store/market/
+  selection/characters/definition, stock/price, unknown full/partial effects, tampering,
+  missing service, rotation-proof scope and loader failure. Exact-payload confirmation
+  tests include configuration terms/quote tampering. **Not PostgreSQL proof.**
+- PASS_SIMULATED: API `vitest run test/configuration-proposals.test.ts
+  test/cart-personalization.test.ts test/cart.test.ts test/agentic-fl07.test.ts
+  test/intelligence-fl06.test.ts`: 16 pass. Actual ToolBroker invocation discovers public
+  verified rules and proposes CONFIGURE through CartService without execution; persisted
+  quote/exact confirmation calls the common application method with stable key. Controller
+  and controlled A2UI tests reject forged tenants, CSRF, wrong sessions and no confirmation.
+  Database/merchant loader seams are mocked; no real Hermes run or merchant approval.
+- PASS_SIMULATED: web `vitest run test/cart-bff.test.ts test/cart-shopper.test.tsx
+  test/configurator.test.tsx`: 9 pass. Synthetic DOM forms require loaded options, required
+  choice, review and explicit confirmation; conventional/A2UI dispatch, BFF constraints,
+  legacy cart flow, EN/FR/DE selection/currency formatting. **Not real browser/a11y proof.**
+- Total focused tests: **55 passed**, no skipped tests in these selected files. No full
+  suite, general audit or full certification performed.
+- Corrected intermediate failures: stale dependency declarations; TypeScript narrowing/
+  fixture tenant fields; fixture syntax/surface constructor usage. Focused reruns pass.
+  Review additionally fixed runtime session pollution of HMAC binding (rotation regression),
+  expiry crossing network verification, configured quantity upper bound and missing agent
+  rule discovery. No tests were relaxed to enable production fallback.
+- GRAPHIFY_BLOCKED: code-only extraction command absent, exit 127 at entry; owner-authorized
+  direct navigation used. No paid remediation/cloud graph or fabricated graph result.
+- NOT_RUN: real merchant approval/fulfillment evidence, real Shopify options/mutations/
+  checkout, PostgreSQL/RLS/fencing/rotation integration, real browser/a11y, migrations,
+  deployment, external CI, actual purchases and full certification. Hermes inference/
+  delegation remains disabled. See CONFIGURATION.md for activation checklist.
+
+Delivery evidence: tested code committed as `9031c1dbbd59dc226cf6a7e2a4445e29b5466bcc`,
+pushed to the fixed working branch; PR [#15](https://github.com/tachfineamnay/vaargv1/pull/15)
+opened against main, **not merged**. Final checkpoint follow-up is documentation-only;
+all source/build/test claims above refer to that code tree. No additional live gates run.

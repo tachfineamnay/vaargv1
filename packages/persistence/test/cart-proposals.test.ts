@@ -104,3 +104,71 @@ it('allows a confirmed retry to reach the same application ledger key after its 
   db.version = 8;
   expect(await confirmCommercialProposal({} as Pool, scope, request())).toEqual(payload);
 });
+
+it('binds CONFIGURE definition, engraving, selected merchandise and quoted terms to exact explicit confirmation', async () => {
+  const configuration = {
+    ruleId: 'synthetic',
+    revision: 'r1',
+    definition: 'a'.repeat(64),
+    expectedVersion: 7,
+    base: {
+      productId: 'gid://shopify/Product/1',
+      variantId: 'gid://shopify/ProductVariant/1',
+      quantity: 1,
+      expectedPrice: { amount: '12.00', currencyCode: 'EUR' },
+    },
+    selections: [{ slotId: 'service', variantId: 'gid://shopify/ProductVariant/2' }],
+    engraving: { text: 'ABC', font: 'Synthetic', position: 'Back' },
+  };
+  const configured = {
+    ...payload,
+    command: { type: 'CONFIGURE' as const, input: configuration },
+    configurationQuote: {
+      title: 'Synthetic service',
+      processingDays: { minimum: 2, maximum: 4 },
+      expiresAt: '2999-01-01T00:00:00Z',
+      parts: [
+        {
+          label: 'Base',
+          variantId: configuration.base.variantId,
+          quantity: 1,
+          unitPrice: configuration.base.expectedPrice,
+        },
+        {
+          label: 'Service',
+          variantId: 'gid://shopify/ProductVariant/2',
+          quantity: 1,
+          unitPrice: configuration.base.expectedPrice,
+        },
+      ],
+    },
+  };
+  db.payload = structuredClone(configured);
+  for (const changed of [
+    {
+      ...configured,
+      command: { ...configured.command, input: { ...configuration, definition: 'b'.repeat(64) } },
+    },
+    {
+      ...configured,
+      command: {
+        ...configured.command,
+        input: { ...configuration, engraving: { ...configuration.engraving, text: 'BCA' } },
+      },
+    },
+    {
+      ...configured,
+      configurationQuote: {
+        ...configured.configurationQuote,
+        processingDays: { minimum: 0, maximum: 0 },
+      },
+    },
+  ])
+    expect(
+      await confirmCommercialProposal({} as Pool, scope, { ...request(), payload: changed }),
+    ).toBeNull();
+  expect(db.confirmed).toBe(false);
+  expect(
+    await confirmCommercialProposal({} as Pool, scope, { ...request(), payload: configured }),
+  ).toEqual(configured);
+});

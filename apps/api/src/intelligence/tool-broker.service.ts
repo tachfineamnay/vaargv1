@@ -380,9 +380,21 @@ export class ToolBrokerService {
       case 'get_compatible_options': {
         const input = data as BrokerGetCompatibleOptionsInput;
         const detail = await getCompatibleOptions(pool, marketScope, refStringFromLookup(input));
+        let verifiedConfiguration;
+        if ('variantGid' in input && this.cart) {
+          const tenant = await this.cart.tenantForHost(binding.host, ctx.correlationId);
+          verifiedConfiguration = await this.cart.configurationOptions(
+            tenant,
+            { sessionId: ctx.sessionId },
+            { productId: input.shopifyGid, variantId: input.variantGid },
+          );
+        }
         return {
-          found: detail !== null,
-          compatibility: 'UNKNOWN' as const,
+          found: detail !== null || Boolean(verifiedConfiguration?.rules.length),
+          compatibility: verifiedConfiguration?.rules.length
+            ? ('VERIFIED' as const)
+            : ('UNKNOWN' as const),
+          ...(verifiedConfiguration ? { verifiedConfiguration } : {}),
           detail,
         };
       }

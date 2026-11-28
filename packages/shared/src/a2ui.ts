@@ -320,7 +320,11 @@ export const futureEngravingConfiguratorContractSchema = z
     ...baseResolvedComponentFields,
     component: z.literal('EngravingConfigurator'),
     productId: z.string().startsWith('gid://shopify/Product/'),
-    availability: z.literal('ENGRAVING_UNAVAILABLE'),
+    variantId: z
+      .string()
+      .regex(/^gid:\/\/shopify\/ProductVariant\/\d+$/)
+      .optional(),
+    availability: z.enum(['ENGRAVING_UNAVAILABLE', 'LOOKUP_REQUIRED']),
     proposalOnly: z.literal(true),
   })
   .strict();
@@ -329,7 +333,15 @@ export const futureBundleBuilderContractSchema = z
   .object({
     ...baseResolvedComponentFields,
     component: z.literal('BundleBuilder'),
-    compatibility: z.literal('UNKNOWN'),
+    productId: z
+      .string()
+      .regex(/^gid:\/\/shopify\/Product\/\d+$/)
+      .optional(),
+    variantId: z
+      .string()
+      .regex(/^gid:\/\/shopify\/ProductVariant\/\d+$/)
+      .optional(),
+    compatibility: z.enum(['UNKNOWN', 'LOOKUP_REQUIRED']),
     bundleKey: z.string().min(1).max(80),
     slotProductIds: z.array(z.string().startsWith('gid://shopify/Product/')).min(1).max(8),
     proposalOnly: z.literal(true),

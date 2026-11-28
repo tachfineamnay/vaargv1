@@ -1,3 +1,4 @@
+import { configurationOptionsSchema } from './commerce-configuration.js';
 import { cartViewSchema, cartProposalRequestSchema, cartProposalResultSchema } from './cart.js';
 import { z } from 'zod';
 import { capabilityCompositionInputSchema, capabilityCriteriaInputSchema } from './capabilities.js';
@@ -157,7 +158,10 @@ export const brokerCompareProductsInputSchema = z
   .strict();
 export type BrokerCompareProductsInput = z.infer<typeof brokerCompareProductsInputSchema>;
 
-export const brokerGetCompatibleOptionsInputSchema = productLookupRefSchema;
+export const brokerGetCompatibleOptionsInputSchema = z.union([
+  z.strictObject({ shopifyGid: shopifyProductGidSchema, variantGid: shopifyVariantGidSchema }),
+  productLookupRefSchema,
+]);
 export type BrokerGetCompatibleOptionsInput = z.infer<typeof brokerGetCompatibleOptionsInputSchema>;
 
 export const brokerGetRelatedProductsInputSchema = z
@@ -213,7 +217,8 @@ export const compareProductsOutputSchema = catalogV1ComparisonSchema;
 
 export const compatibleOptionsOutputSchema = z.strictObject({
   found: z.boolean(),
-  compatibility: z.literal('UNKNOWN'),
+  compatibility: z.enum(['UNKNOWN', 'VERIFIED']),
+  verifiedConfiguration: configurationOptionsSchema.optional(),
   detail: catalogV1CompatibleOptionsSchema.nullable(),
 });
 
@@ -397,7 +402,7 @@ export function getToolJsonSchemasForAdvertisedCapabilities(
     get_variant: 'Retrieve a verified Shopify product variant by ProductVariant GID.',
     compare_products: 'Compare 2 to 4 verified catalog products side by side.',
     get_compatible_options:
-      'Inspect declared options and available variants for a product (compatibility is UNKNOWN unless declared).',
+      'Inspect catalog options. Supply exact shopifyGid and variantGid to discover live verifiedConfiguration rules, definition hashes, service/component prices and engraving constraints for CONFIGURE proposals. VERIFIED applies only to these explicit rules; other compatibility remains UNKNOWN.',
     get_related_products: 'Find verified products in the same collection or product type.',
     get_experience_context: 'Read the active visitor session ExperienceContext and contextVersion.',
     get_recommendations: 'Retrieve consent-aware, market-scoped product recommendations.',

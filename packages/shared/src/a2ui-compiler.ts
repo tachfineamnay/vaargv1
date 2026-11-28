@@ -50,7 +50,13 @@ export interface CompileA2UiSurfaceInput {
   comparisonDetail?: CatalogV1Comparison;
   guidedQuestions?: GuidedQuestionSpec[];
   galleries?: VerifiedGalleryEnrichment[];
-  commerce?: { cartId: string; revision: number; lineCount: number; productId?: string };
+  commerce?: {
+    cartId: string;
+    revision: number;
+    lineCount: number;
+    variantId?: string;
+    productId?: string;
+  };
   verifiedProductIds?: ReadonlySet<string>;
   verifiedCollectionHandles?: ReadonlySet<string>;
 }
@@ -277,15 +283,18 @@ export function compileCompositionToA2UiMessages(
         id: 'commerce-engraving',
         component: 'EngravingConfigurator',
         productId: commerce.productId,
-        availability: 'ENGRAVING_UNAVAILABLE',
+        ...(commerce.variantId ? { variantId: commerce.variantId } : {}),
+        availability: commerce.variantId ? 'LOOKUP_REQUIRED' : 'ENGRAVING_UNAVAILABLE',
         proposalOnly: true,
       });
       components.push({
         id: 'commerce-bundle',
         component: 'BundleBuilder',
-        bundleKey: 'unverified',
+        productId: commerce.productId,
+        ...(commerce.variantId ? { variantId: commerce.variantId } : {}),
+        bundleKey: 'verified-lookup',
         slotProductIds: [commerce.productId],
-        compatibility: 'UNKNOWN',
+        compatibility: commerce.variantId ? 'LOOKUP_REQUIRED' : 'UNKNOWN',
         proposalOnly: true,
       });
     }
