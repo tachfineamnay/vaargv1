@@ -147,3 +147,5 @@ The customer account frontend is wired. Seven `/account/*` pages call all 13 BFF
 - **Runtime config:** `.env.example`, least-privilege production Compose and [CONFIGURATION.md](CONFIGURATION.md) are in place. Missing config fails closed.
 
 **Gates:** local PG = PASS_REAL (FL09 10/10, API 3/3, FL08 8/8, FL05 3/3). Affected build, typecheck, lint and tests pass. Shopify = SIMULATED; real browser/a11y and live Hatchet = NOT_RUN; Hermes stays disabled. See [FL09 validation](missions/FL09/VALIDATION.md).
+
+Final-completion delivery: code `ddc4e070fc04dc0a9a98fcc3c833e438b27bf817`, [PR #17](https://github.com/tachfineamnay/vaargv1/pull/17) open against main, not merged.

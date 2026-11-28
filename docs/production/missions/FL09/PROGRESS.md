@@ -64,4 +64,4 @@ Next exact action: task 14 — gate ExperienceContext memory on an ACTIVE accoun
 - 17 DONE: `lib/account-client.ts` (13 BFF endpoints, shared-contract parsing, condition mapping), `components/account/*` (Shell/Overview/Callback/Orders/Preferences/Privacy), 7 pages under `app/account/`, header `AccountNavLink`, 33 new EN/FR/DE keys; web vitest 82/82 (9 new account tests). Next action: task 18 runtime config.
 - 18 DONE: `.env.example` FL09 section, `docker-compose.prod.yml` least-privilege injection (api: all; worker: Admin token + recovery interval), `docs/production/CONFIGURATION.md`, `diagnoseCustomerConfig` + hardened `loadCustomerTokenVault`.
 - 19 DONE: see VALIDATION "Final completion". Added `/account/*` private HTTP headers after the smoke test showed the RSC payload echoes callback params.
-- 20: commit, push, PR (not merged). Next action after PR: real-shop activation (register callback/logout URIs and webhooks, set secrets), browser/a11y pass, live Hatchet run.
+- 20 DONE: code ddc4e07, PR #17 (not merged). Next action after PR: real-shop activation (register callback/logout URIs and webhooks, set secrets), browser/a11y pass, live Hatchet run.
