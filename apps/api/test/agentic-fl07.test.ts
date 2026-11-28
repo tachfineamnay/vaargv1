@@ -31,6 +31,7 @@ const persistenceMocks = vi.hoisted(() => ({
   getOwnedAgentRun: vi.fn(),
   getConversationWithBoundedHistory: vi.fn(),
   listActionProposalsForRun: vi.fn(),
+  publishActionProposalAtomic: vi.fn(),
   updateActionProposalResolution: vi.fn(),
   finalizeMasterRunAndAcceptMessage: vi.fn(),
   markRunPublishedExperienceRevision: vi.fn(async () => undefined),
@@ -49,6 +50,7 @@ vi.mock('@vaarg/persistence', async (original) => ({
   getOwnedAgentRun: persistenceMocks.getOwnedAgentRun,
   getConversationWithBoundedHistory: persistenceMocks.getConversationWithBoundedHistory,
   listActionProposalsForRun: persistenceMocks.listActionProposalsForRun,
+  publishActionProposalAtomic: persistenceMocks.publishActionProposalAtomic,
   updateActionProposalResolution: persistenceMocks.updateActionProposalResolution,
   finalizeMasterRunAndAcceptMessage: persistenceMocks.finalizeMasterRunAndAcceptMessage,
   markRunPublishedExperienceRevision: persistenceMocks.markRunPublishedExperienceRevision,
@@ -200,6 +202,39 @@ describe('FL07 API — Non-Mutating GET, Confinement Attestation, Non-Gemini Del
       } as unknown as FastifyRequest),
     ).rejects.toThrow();
     expect(fakeConvService.publishRunComposition).not.toHaveBeenCalled();
+  });
+
+  it('uses the publication header key on the explicit POST execution path', async () => {
+    persistenceMocks.getOwnedAgentRun.mockResolvedValue(baseRun);
+    persistenceMocks.getConversationWithBoundedHistory.mockResolvedValue({ messages: [] });
+    persistenceMocks.listActionProposalsForRun.mockResolvedValue([{
+      proposalId, proposalType: 'experience_composition', status: 'proposed',
+      payload: {
+        sessionId, contextVersion: 2, experienceRevision: 1, mode: 'baseline',
+        adaptationReason: 'baseline', freshness: '2026-11-27T12:00:00Z', sections: [],
+      },
+    }]);
+    persistenceMocks.publishActionProposalAtomic.mockImplementation(async (_pool, args) => {
+      if (args.idempotencyKey !== 'publication-from-header') throw new Error('Missing header key');
+      return { kind: 'replayed', published: true, runId, proposalId, contextVersion: 2, experienceRevision: 8 };
+    });
+    const service = new ConversationService(
+      { getPool: () => ({}) } as unknown as DatabaseClient,
+      { getContext: async () => sampleContext } as unknown as ExperienceService,
+      {} as AgentPort, ProviderPolicyRegistry.fromEnv({}), undefined, abuseLimitStub,
+    );
+    const controller = new ConversationController(
+      service, { resolve: async () => tenant } as never, [],
+      { current: async () => activeSession } as never,
+      { get: async () => ({ consents: emptyConsentState() }) } as never,
+      {} as never, {} as WorkflowOrchestrationPort,
+    );
+    await expect(controller.publishRunComposition(runId, {}, { headers: {
+      host: tenant.host, origin: `https://${tenant.host}`, cookie: 'vaarg_visitor_session=abc',
+      'idempotency-key': 'publication-from-header',
+    } } as unknown as FastifyRequest)).resolves.toMatchObject({
+      published: true, replayed: true, experienceRevision: 8,
+    });
   });
 
   it('verifies HMAC runtime attestation and enforces non-Gemini specialist provider policy on subagent-start', async () => {
