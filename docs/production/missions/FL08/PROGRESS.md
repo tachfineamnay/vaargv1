@@ -63,3 +63,11 @@ persistence/API typechecks, and all selected 55 tests exit 0. Temporary typechec
 removed. Next exact action is publication only: stage this mission's files, commit,
 push current branch, open one unmerged PR. No implementation task or real integration
 is claimed blocked by the unavailable merchant configuration; safe disabled behavior ships.
+
+Publication complete: code commit `9031c1dbbd59dc226cf6a7e2a4445e29b5466bcc` pushed only to
+`arena/cde59a7c-vaargv1`. One PR opened against main:
+https://github.com/tachfineamnay/vaargv1/pull/15 (OPEN, do not merge). This final follow-up
+changes documentation only. F1–F5 delivered as source/local synthetic validation; no
+merchant/provider gate promoted to PASS_REAL. Next exact action: owner review of PR #15,
+then separately authorized local merchant/Shopify/storage/browser activation gates in
+CONFIGURATION.md. No further implementation, merge or deployment authorized here.

@@ -112,3 +112,8 @@ fixtures only. No merchant data, credentials, provider purchases or external CI.
   checkout, PostgreSQL/RLS/fencing/rotation integration, real browser/a11y, migrations,
   deployment, external CI, actual purchases and full certification. Hermes inference/
   delegation remains disabled. See CONFIGURATION.md for activation checklist.
+
+Delivery evidence: tested code committed as `9031c1dbbd59dc226cf6a7e2a4445e29b5466bcc`,
+pushed to the fixed working branch; PR [#15](https://github.com/tachfineamnay/vaargv1/pull/15)
+opened against main, **not merged**. Final checkpoint follow-up is documentation-only;
+all source/build/test claims above refer to that code tree. No additional live gates run.

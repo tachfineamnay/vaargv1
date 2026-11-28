@@ -122,3 +122,7 @@ Affected builds/typechecks and changed-path lint pass; 55 focused tests pass. Re
 PostgreSQL/rotation integration, real browser/a11y and deployment gates remain NOT_RUN.
 See [activation gates](missions/FL08/CONFIGURATION.md) and current five FL08 checkpoints.
 This is source completion, not real-commerce certification or authorization to purchase.
+
+Final-feature delivery: code `9031c1dbbd59dc226cf6a7e2a4445e29b5466bcc`,
+[PR #15](https://github.com/tachfineamnay/vaargv1/pull/15) open against main, not merged.
+55 focused tests and affected local build/typecheck/lint pass; activation gates unchanged.

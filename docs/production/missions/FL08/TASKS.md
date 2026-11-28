@@ -21,4 +21,4 @@ F1 IMPLEMENTED / PASS_SIMULATED — configured/verified contract, expiry/provena
 F2 IMPLEMENTED / PASS_SIMULATED — signed supported line groups, service merchandise, compatibility, quantity/price/stock checks through existing ledger; read/mutate/checkout/reconcile.
 F3 IMPLEMENTED / PASS_SIMULATED — conventional and A2UI configurators with explicit confirmation, existing ToolBroker proposals.
 F4 IMPLEMENTED / PASS_SIMULATED — EN/FR/DE commercial dictionaries selected by verified session storefront language.
-F5 IMPLEMENTED / LOCAL CHECKS PASS — affected builds/typechecks, changed-path ESLint and 55 focused tests pass; checkpoints/operator gates updated. Single-branch commit/push/PR publication is next; real merchant/provider gates remain NOT_RUN.
+F5 IMPLEMENTED / LOCAL CHECKS PASS — affected builds/typechecks, changed-path ESLint and 55 focused tests pass; checkpoints/operator gates updated. Code committed/pushed as 9031c1d; PR #15 open against main, unmerged; real merchant/provider gates remain NOT_RUN.
