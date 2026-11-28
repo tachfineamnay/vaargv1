@@ -44,3 +44,18 @@
 - New DOM suite: conventional add/edit/remove/clear/checkout preparation and explicit link without Hermes; separate double-click/stable-key retry/stale-abort/session clearing test. Same-origin BFF tests cover new fixed paths, malformed provider refs, missing revision and explicit confirmation boundary. DOM tests are not real-browser accessibility certification.
 - PostgreSQL/Valkey, forward migration 0026, actual rotation/cascade/retention/fencing and live Shopify: NOT_RUN. No FL08_TEST_DATABASE_URL or provider authorization supplied. Added restricted-role PG recovery regression is present but skipped. Historical Codex PG evidence above is **not** represented as execution on this revision.
 - All 33 recovered paths verified present; `git diff --check` exit 0. Migrations 0021–0025 unchanged; only new 0026 added. No secrets, provider GIDs or raw logs committed. No Docker, deployment, external CI, purchase, inference/delegation unlock, FL09 or comprehensive certification.
+
+### Commit-bound final local checks
+
+Tested code commit: **4c0ab1f7608edd28b60ca1a74be1a1d00acc867d** (clean committed source before this documentation-only checkpoint). All four commands executed with `TURBO_FORCE=true`; **zero cache reuse**:
+
+| Command          | Exit | Result                            |
+| ---------------- | ---- | --------------------------------- |
+| `pnpm build`     | 0    | 5/5 tasks                         |
+| `pnpm typecheck` | 0    | 7/7 tasks                         |
+| `pnpm lint`      | 0    | 5/5 tasks                         |
+| `pnpm test`      | 0    | 272 passed, 74 skipped; 7/7 tasks |
+
+Breakdown: shared 52; persistence 107 passed / 58 skipped; API 30 / 11; web 69; worker 14 / 5. Provider/application/DOM scenarios are PASS_SIMULATED. No new real PostgreSQL, Shopify, migration, rotation, restart-fencing or browser certification evidence.
+
+Delivery: pushed only `arena/a1f689e2-vaargv1`; cumulative PR **https://github.com/tachfineamnay/vaargv1/pull/14** targets main and includes required recovered commit 8cb956b. No merge. Subsequent checkpoint commit is documentation-only; it does not change the tested code. Verified rule/configurator gaps remain PARTIAL and gates remain NOT_RUN as enumerated above.
