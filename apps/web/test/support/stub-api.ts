@@ -12,6 +12,7 @@ export interface StubRecordedRequest {
   host: string | null;
   origin: string | null;
   cookie: string | null;
+  idempotencyKey: string | null;
   body: string;
 }
 
@@ -142,6 +143,7 @@ export async function startStubApi(handler: StubHandler = defaultHandler): Promi
         host: typeof req.headers.host === 'string' ? req.headers.host : null,
         origin: typeof req.headers.origin === 'string' ? req.headers.origin : null,
         cookie: typeof req.headers.cookie === 'string' ? req.headers.cookie : null,
+        idempotencyKey: typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'] : null,
         body: Buffer.concat(chunks).toString('utf8'),
       };
       requests.push(record);

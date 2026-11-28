@@ -20,6 +20,9 @@ export * from './services/audit.js';
 export * from './validation/schemas.js';
 
 export * from './commerce/shopify.js';
+export * from './commerce/shopify-cart.js';
+export * from './commerce/cart-reference.js';
+export * from './commerce/cart-application.js';
 export * from './commerce/import.js';
 export * from './commerce/webhook.js';
 export * from './commerce/store-config.js';

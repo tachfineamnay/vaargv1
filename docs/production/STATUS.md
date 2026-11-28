@@ -89,3 +89,6 @@ Local main includes the targeted FL07 execution-path corrections from base `9aaa
 ## FL07 runtime unlock (2026-11-28)
 
 Official Hatchet Lite execution was exercised with its TypeScript SDK, a real worker, PostgreSQL and a synthetic Shopify port. Hermes has a dedicated isolated bridge and receives no provider credentials. Inference and delegation remain fail-closed while the authenticated provider boundary and pre-child budget admission are incomplete. FL08 remains gated. See [FL07-RUNTIME](missions/FL07-RUNTIME/VALIDATION.md).
+
+## FL08 work in progress (2026-11-28)
+Draft create/read cart source is connected to the API and BFF with synthetic Shopify and local PostgreSQL tests; line mutations, checkout, UX, agent proposals and full integration remain incomplete. No live Shopify gate passed. See missions/FL08/.
