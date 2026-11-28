@@ -1,0 +1,99 @@
+import type { Logger } from 'pino';
+import { buildCustomerSyncConcurrencyKey, type WorkflowOrchestrationPort } from '@vaarg/shared';
+
+/**
+ * FL09 bounded scheduled recovery. Each tick submits one
+ * `vaarg.shopify.order_history_sync` RECOVERY run per configured store
+ * through the durable orchestration port. The idempotency key is
+ * time-bucketed (`recovery:{storeId}:{bucket}`), so several worker replicas
+ * produce at most one run per store per interval (workflow_executions dedup)
+ * and Hatchet owns execution, retries and per-store concurrency.
+ *
+ * Fail closed: without a READY orchestration port nothing is scheduled and
+ * the condition is logged (codes only). A failed submission is retried at
+ * the next tick; the work itself stays durable in PostgreSQL.
+ */
+
+export const DEFAULT_RECOVERY_INTERVAL_SECONDS = 300;
+const MIN_RECOVERY_INTERVAL_SECONDS = 60;
+const MAX_RECOVERY_INTERVAL_SECONDS = 3600;
+
+export interface CustomerRecoveryScheduler {
+  readonly intervalMs: number | null;
+  start(): void;
+  stop(): void;
+  /** One bounded scheduling pass (exposed for tests and operational CLIs). */
+  tick(): Promise<{ submitted: number; failed: number }>;
+}
+
+/** CUSTOMER_RECOVERY_INTERVAL_SECONDS: 0 disables; otherwise clamped to [60, 3600]; default 300. */
+export function resolveRecoveryIntervalMs(env: NodeJS.ProcessEnv): number | null {
+  const raw = env.CUSTOMER_RECOVERY_INTERVAL_SECONDS?.trim();
+  if (raw === undefined || raw === '') return DEFAULT_RECOVERY_INTERVAL_SECONDS * 1000;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 0) throw new Error('INVALID_CUSTOMER_RECOVERY_INTERVAL_SECONDS');
+  if (value === 0) return null;
+  return Math.min(Math.max(value, MIN_RECOVERY_INTERVAL_SECONDS), MAX_RECOVERY_INTERVAL_SECONDS) * 1000;
+}
+
+export function createCustomerRecoveryScheduler(options: {
+  storeIds: readonly string[];
+  orchestration: WorkflowOrchestrationPort;
+  intervalMs: number | null;
+  logger: Pick<Logger, 'info' | 'warn'>;
+  now?: () => number;
+}): CustomerRecoveryScheduler {
+  const storeIds = [...new Set(options.storeIds)];
+  const now = options.now ?? Date.now;
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let running = false;
+
+  const tick = async () => {
+    const counts = { submitted: 0, failed: 0 };
+    if (!options.intervalMs || running) return counts;
+    if (options.orchestration.readiness().status !== 'READY') {
+      options.logger.warn({ event: 'customer_recovery_not_scheduled', reason: 'ORCHESTRATION_NOT_READY' });
+      return counts;
+    }
+    running = true;
+    try {
+      const bucket = Math.floor(now() / options.intervalMs);
+      for (const storeId of storeIds) {
+        try {
+          await options.orchestration.submitWorkflow('vaarg.shopify.order_history_sync', {
+            storeId,
+            idempotencyKey: `recovery:${storeId}:${bucket}`,
+            correlationId: `customer-recovery-${bucket}`,
+            concurrencyKey: buildCustomerSyncConcurrencyKey(storeId),
+            mode: 'RECOVERY',
+            maxPages: 1,
+            restart: false,
+          });
+          counts.submitted += 1;
+        } catch {
+          counts.failed += 1;
+          options.logger.warn({ event: 'customer_recovery_submit_failed', storeId });
+        }
+      }
+    } finally {
+      running = false;
+    }
+    return counts;
+  };
+
+  return {
+    intervalMs: options.intervalMs,
+    tick,
+    start() {
+      if (timer || !options.intervalMs || storeIds.length === 0) return;
+      void tick();
+      timer = setInterval(() => void tick(), options.intervalMs);
+      timer.unref?.();
+      options.logger.info({ event: 'customer_recovery_scheduled', stores: storeIds.length, intervalMs: options.intervalMs });
+    },
+    stop() {
+      if (timer) clearInterval(timer);
+      timer = null;
+    },
+  };
+}

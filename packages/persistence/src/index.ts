@@ -63,3 +63,4 @@ export * from './customer/memory.js';
 export * from './customer/privacy.js';
 export * from './customer/webhooks.js';
 export * from './customer/account.js';
+export * from './customer/recovery.js';

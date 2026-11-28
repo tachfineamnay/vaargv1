@@ -155,9 +155,49 @@ export function loadCustomerTokenVault(env: NodeJS.ProcessEnv = process.env): Cu
   const raw = env.CUSTOMER_TOKEN_KEY?.trim();
   const version = env.CUSTOMER_TOKEN_KEY_VERSION?.trim();
   if (!raw || !version) return null;
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(version) || !/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) return null;
   const key = Buffer.from(raw, 'base64');
   if (key.length !== 32) return null;
   return createCustomerTokenVault(version, key);
+}
+
+/**
+ * Operator diagnostics (codes only, never values): why each bound store's
+ * customer integrations are or are not READY. Missing/malformed config
+ * always degrades to NOT_CONFIGURED; it never crashes the storefront.
+ */
+export interface CustomerConfigDiagnostic {
+  storeId: string;
+  tokenKey: 'READY' | 'MISSING' | 'INVALID';
+  customerAccount: 'READY' | string;
+  admin: 'READY' | string;
+  webhooks: 'READY' | 'NOT_BOUND' | 'SECRET_MISSING';
+}
+
+export function diagnoseCustomerConfig(
+  bindings: readonly StorefrontBinding[],
+  env: NodeJS.ProcessEnv = process.env,
+): CustomerConfigDiagnostic[] {
+  const tokenKey: CustomerConfigDiagnostic['tokenKey'] =
+    !env.CUSTOMER_TOKEN_KEY?.trim() || !env.CUSTOMER_TOKEN_KEY_VERSION?.trim()
+      ? 'MISSING'
+      : loadCustomerTokenVault(env) ? 'READY' : 'INVALID';
+  const seen = new Set<string>();
+  const out: CustomerConfigDiagnostic[] = [];
+  for (const binding of bindings) {
+    if (seen.has(binding.storeId)) continue;
+    seen.add(binding.storeId);
+    const account = resolveCustomerAccountConfig(binding, env);
+    const admin = resolveAdminConfig(binding, env);
+    out.push({
+      storeId: binding.storeId,
+      tokenKey,
+      customerAccount: account.status === 'READY' ? (tokenKey === 'READY' ? 'READY' : 'CUSTOMER_TOKEN_KEY_' + tokenKey) : account.reason,
+      admin: admin.status === 'READY' ? 'READY' : admin.reason,
+      webhooks: !binding.admin ? 'NOT_BOUND' : resolveWebhookSecret(binding, env) ? 'READY' : 'SECRET_MISSING',
+    });
+  }
+  return out;
 }
 
 export function sha256Hex(value: string): string {

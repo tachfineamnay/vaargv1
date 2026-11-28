@@ -16,6 +16,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import {
   AppError,
   accountCallbackRequestSchema,
+  accountCallbackResponseSchema,
   accountCorrectMemoryRequestSchema,
   accountDeclarePreferenceRequestSchema,
   accountLoginRequestSchema,
@@ -104,7 +105,7 @@ export class CustomerAccountController {
     const done = await this.account.completeLogin(ctx.tenant, session.sessionId, parsed.data.code, parsed.data.state);
     if (ctx.credential) await this.sessions.forget(ctx.tenant, ctx.credential.token);
     setSessionCookie(reply, VISITOR_SESSION_COOKIE, done.sessionToken, Math.max(1000, done.sessionExpiresAt.getTime() - Date.now()));
-    return { authenticated: true as const, returnPath: done.returnPath, linkedOrders: done.linkedOrders };
+    return accountCallbackResponseSchema.parse({ authenticated: true, returnPath: done.returnPath, linkedOrders: done.linkedOrders });
   }
 
   @Post('logout')
@@ -205,7 +206,7 @@ export class CustomerAccountController {
   async privacyRequests(@Query() query: Record<string, unknown>, @Req() request: FastifyRequest) {
     rejectQuery(query);
     const ctx = await this.resolve(request);
-    return { requests: await this.account.listPrivacyRequests(ctx.tenant, await this.requireCustomer(ctx)) };
+    return this.account.listPrivacyRequests(ctx.tenant, await this.requireCustomer(ctx));
   }
 
   @Post('privacy-requests')

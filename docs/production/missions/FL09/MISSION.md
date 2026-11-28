@@ -37,3 +37,15 @@ No paid APIs, external CI, Docker/Coolify deployment, real customer data, real p
 destructive Shopify mutations, Hermes inference/delegation unlock, FL10 dashboard, FL11
 campaigns, final design, comprehensive certification or historical migration edits.
 Simulated provider evidence is never labelled PASS_REAL.
+
+## FL09 final completion (2026-11-28)
+
+Source SHA: 6ed467687d213c5bf2468fc53f99dd3a918ae0ef (main; PR #16 merged). Branch: arena/ec9a4798-vaargv1.
+PRD SHA-256 unchanged (7e49d941…f8596). Finish the existing implementation only, without rebuilding
+the OIDC, CDP, memory, privacy, PostgreSQL or FL08 foundations:
+customer account frontend (7 pages connected to the 13 BFF routes, EN/FR/DE, all degraded
+states), OAuth callback/session lifecycle (duplicate prevention, history scrubbing, rotated
+cookie, provider refresh, private-state reset), runtime configuration (.env.example, prod
+Compose, operator docs, fail-closed), durable workflow completion (operator order-history
+entry point, bounded scheduled recovery, inbox leases/fencing, resumable dispatch/erasure),
+focused validation. No real Shopify, paid APIs, CI, deployment, Hermes unlock or FL10.

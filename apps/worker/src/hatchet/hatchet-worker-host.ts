@@ -7,6 +7,7 @@ import {
   createRealHatchetSdkDriver,
   resolveHatchetSdkConfig,
 } from '@vaarg/persistence';
+import { createCustomerRecoveryScheduler, resolveRecoveryIntervalMs } from './customer-recovery-scheduler.js';
 import {
   buildRegisteredHatchetWorkflows,
   type HatchetWorkflowRuntimeDeps,
@@ -53,6 +54,13 @@ export function createHatchetWorkerHost(
   );
   let hatchetWorker: Worker | null = null;
   let runLoopPromise: Promise<void> | null = null;
+  // FL09: bounded scheduled recovery through the durable orchestration port.
+  const recovery = createCustomerRecoveryScheduler({
+    storeIds: deps.bindings.map((binding) => binding.storeId),
+    orchestration: continuationDispatcher,
+    intervalMs: resolveRecoveryIntervalMs(deps.env),
+    logger,
+  });
 
   return {
     get status() {
@@ -71,6 +79,7 @@ export function createHatchetWorkerHost(
       });
       await hatchetWorker.waitUntilReady(15_000);
       currentStatus = 'RUNNING';
+      recovery.start();
       logger.info(
         {
           workerName: resolved.config.workerName,
@@ -80,6 +89,7 @@ export function createHatchetWorkerHost(
       );
     },
     async stop() {
+      recovery.stop();
       if (!hatchetWorker || currentStatus === 'STOPPED') {
         currentStatus = 'STOPPED';
         return;

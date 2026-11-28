@@ -741,3 +741,15 @@ section.page-head h1 { margin-bottom: 0.25rem; }
   gap: 0.5rem;
 }
 
+
+/* FL09 customer account (functional layout only; final design is out of scope) */
+.site-header__account { font-size: 0.9rem; }
+.account-nav ul { list-style: none; display: flex; flex-wrap: wrap; gap: 0.75rem; padding: 0; margin: 0 0 1.25rem; }
+.account-nav a[aria-current='page'] { font-weight: 600; text-decoration: underline; }
+.account-form { display: grid; gap: 0.6rem; margin-top: 1rem; }
+.account-form label { display: grid; gap: 0.25rem; font-size: 0.85rem; }
+.account-form input,
+.account-form select,
+.account-form textarea { font: inherit; padding: 0.4rem 0.5rem; border: 1px solid var(--border); border-radius: 8px; }
+.account-form--inline { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0; width: 100%; }
+.account-form__check { display: flex !important; align-items: center; gap: 0.5rem; }

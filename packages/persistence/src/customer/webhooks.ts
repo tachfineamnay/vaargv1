@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import {
   minimizedWebhookPayloadSchema,
@@ -35,6 +35,12 @@ import { buildCustomerDataExportTx, createPrivacyRequestTx, executeErasureReques
 
 export const MAX_WEBHOOK_BODY_BYTES = 1_000_000;
 export const MAX_WEBHOOK_ATTEMPTS = 5;
+/**
+ * Processing lease. Must exceed the `webhook_reconciliation` execution
+ * timeout (2m) so a live run is never preempted; an interrupted worker's
+ * lease expires and the row becomes reclaimable by the recovery sweep.
+ */
+export const WEBHOOK_LEASE_MS = 5 * 60 * 1000;
 export const SHOPIFY_WEBHOOK_PROVIDER = 'shopify';
 
 export type WebhookIngestResult =
@@ -146,9 +152,19 @@ export type WebhookProcessOutcome =
   | { status: 'PROCESSED'; outcome: string; affectedCustomerIds: string[] }
   | { status: 'ALREADY_DONE' | 'NOT_DUE'; outcome: string | null; affectedCustomerIds: [] }
   | { status: 'RETRY_SCHEDULED'; outcome: string; attempts: number; affectedCustomerIds: [] }
-  | { status: 'DEAD_LETTER' | 'REJECTED'; outcome: string; affectedCustomerIds: [] };
+  | { status: 'DEAD_LETTER' | 'REJECTED'; outcome: string; affectedCustomerIds: [] }
+  /** Another worker reclaimed the expired lease; this run's result is discarded (fenced). */
+  | { status: 'LEASE_LOST'; outcome: string; affectedCustomerIds: [] };
 
 class NonRetryable extends Error {}
+class LeaseLost extends Error {}
+
+/** Rows claimable now: due received/failed rows, or processing rows whose lease expired (interrupted worker). */
+function claimableSql(maxAttempts: string, now: string): string {
+  return `attempts < ${maxAttempts} AND (
+  (status IN ('received','failed') AND (next_attempt_at IS NULL OR next_attempt_at <= ${now}))
+  OR (status = 'processing' AND (lease_expires_at IS NULL OR lease_expires_at <= ${now})))`;
+}
 
 function backoffMs(attempts: number): number {
   return Math.min(30_000 * 2 ** Math.max(0, attempts - 1), 60 * 60 * 1000);
@@ -163,12 +179,12 @@ export async function processWebhookInboxEvent(
 ): Promise<WebhookProcessOutcome> {
   const now = deps.now?.() ?? new Date();
   const claimed = await scopedStoreTransaction(pool, storeId, async (client) => {
-    const r = await client.query<{ event_type: string; payload: string; attempts: number }>(
-      `UPDATE webhook_inbox SET status='processing', attempts=attempts+1, next_attempt_at=NULL
-       WHERE store_id=$1 AND inbox_id=$2 AND provider=$3 AND status IN ('received','failed') AND attempts < $4
-         AND (next_attempt_at IS NULL OR next_attempt_at <= $5)
-       RETURNING event_type, payload, attempts`,
-      [storeId, inboxId, SHOPIFY_WEBHOOK_PROVIDER, MAX_WEBHOOK_ATTEMPTS, now],
+    const r = await client.query<{ event_type: string; payload: string; attempts: number; lease_token: string }>(
+      `UPDATE webhook_inbox SET status='processing', attempts=attempts+1, next_attempt_at=NULL,
+         lease_token=gen_random_uuid(), lease_expires_at=$6
+       WHERE store_id=$1 AND inbox_id=$2 AND provider=$3 AND ${claimableSql('$4', '$5')}
+       RETURNING event_type, payload, attempts, lease_token`,
+      [storeId, inboxId, SHOPIFY_WEBHOOK_PROVIDER, MAX_WEBHOOK_ATTEMPTS, now, new Date(now.getTime() + WEBHOOK_LEASE_MS)],
     );
     if (r.rows[0]) return { claimed: true as const, ...r.rows[0] };
     const current = await client.query<{ status: string; outcome: string | null }>(
@@ -183,39 +199,51 @@ export async function processWebhookInboxEvent(
     }
     return { status: 'NOT_DUE', outcome: claimed.outcome, affectedCustomerIds: [] };
   }
-  const finish = async (status: 'processed' | 'failed', outcome: string, lastError: string | null, nextAttemptAt: Date | null, terminal = false) => {
-    await scopedStoreTransaction(pool, storeId, async (client) => {
+  const leaseToken = claimed.lease_token;
+  const lost = (): WebhookProcessOutcome => ({ status: 'LEASE_LOST', outcome: 'LEASE_LOST', affectedCustomerIds: [] });
+  /** Fencing: projection writes commit only while this run still holds the lease (row lock until commit). */
+  const fence = async (client: PoolClient) => {
+    const held = await client.query(
+      `SELECT 1 FROM webhook_inbox WHERE store_id=$1 AND inbox_id=$2 AND status='processing' AND lease_token=$3 FOR UPDATE`,
+      [storeId, inboxId, leaseToken],
+    );
+    if (!held.rowCount) throw new LeaseLost('LEASE_LOST');
+  };
+  const finish = async (status: 'processed' | 'failed', outcome: string, lastError: string | null, nextAttemptAt: Date | null, terminal = false) =>
+    scopedStoreTransaction(pool, storeId, async (client) => {
       // Terminal failures are parked (attempts = max) so sweeps never re-run them.
-      await client.query(
+      const r = await client.query(
         `UPDATE webhook_inbox SET status=$3::webhook_status, outcome=$4, last_error=$5, next_attempt_at=$6,
            attempts=CASE WHEN $7 THEN GREATEST(attempts, $8) ELSE attempts END,
-           processed_at=CASE WHEN $3='processed' THEN now() ELSE processed_at END
-         WHERE store_id=$1 AND inbox_id=$2`,
-        [storeId, inboxId, status, outcome.slice(0, 120), lastError?.slice(0, 200) ?? null, nextAttemptAt, terminal, MAX_WEBHOOK_ATTEMPTS],
+           processed_at=CASE WHEN $3='processed' THEN now() ELSE processed_at END,
+           lease_token=NULL, lease_expires_at=NULL
+         WHERE store_id=$1 AND inbox_id=$2 AND status='processing' AND lease_token=$9`,
+        [storeId, inboxId, status, outcome.slice(0, 120), lastError?.slice(0, 200) ?? null, nextAttemptAt, terminal, MAX_WEBHOOK_ATTEMPTS, leaseToken],
       );
+      return (r.rowCount ?? 0) > 0;
     });
-  };
   try {
     const payload = minimizedWebhookPayloadSchema.safeParse(JSON.parse(claimed.payload));
     if (!payload.success) throw new NonRetryable('INVALID_STORED_PAYLOAD');
-    const result = await applyMinimizedEvent(pool, storeId, inboxId, payload.data, deps, now);
-    await finish('processed', result.outcome, null, null);
+    const result = await applyMinimizedEvent(pool, storeId, inboxId, payload.data, deps, now, fence);
+    if (!(await finish('processed', result.outcome, null, null))) return lost();
     return { status: 'PROCESSED', outcome: result.outcome, affectedCustomerIds: result.affected };
   } catch (error) {
+    if (error instanceof LeaseLost) return lost();
     const code =
       error instanceof AdminApiError ? `ADMIN_${error.code}` : error instanceof NonRetryable ? error.message : error instanceof Error ? error.message.slice(0, 80) : 'UNKNOWN';
     // Only codes are persisted (no payloads, tokens or PII in logs).
     const safeCode = /^[A-Z0-9_:]{1,80}$/.test(code) ? code : 'PROCESSING_ERROR';
     const retryable = error instanceof AdminApiError ? error.retryable : !(error instanceof NonRetryable);
     if (!retryable) {
-      await finish('failed', `REJECTED:${safeCode}`, safeCode, null, true);
+      if (!(await finish('failed', `REJECTED:${safeCode}`, safeCode, null, true))) return lost();
       return { status: 'REJECTED', outcome: safeCode, affectedCustomerIds: [] };
     }
     if (claimed.attempts >= MAX_WEBHOOK_ATTEMPTS) {
-      await finish('failed', 'DEAD_LETTER', safeCode, null, true);
+      if (!(await finish('failed', 'DEAD_LETTER', safeCode, null, true))) return lost();
       return { status: 'DEAD_LETTER', outcome: safeCode, affectedCustomerIds: [] };
     }
-    await finish('failed', 'RETRY_SCHEDULED', safeCode, new Date(now.getTime() + backoffMs(claimed.attempts)));
+    if (!(await finish('failed', 'RETRY_SCHEDULED', safeCode, new Date(now.getTime() + backoffMs(claimed.attempts))))) return lost();
     return { status: 'RETRY_SCHEDULED', outcome: safeCode, attempts: claimed.attempts, affectedCustomerIds: [] };
   }
 }
@@ -227,6 +255,7 @@ async function applyMinimizedEvent(
   event: MinimizedWebhookPayload,
   deps: WebhookProcessingDeps,
   now: Date,
+  fence: (client: PoolClient) => Promise<void>,
 ): Promise<{ outcome: string; affected: string[] }> {
   switch (event.kind) {
     case 'ORDER':
@@ -238,6 +267,7 @@ async function applyMinimizedEvent(
       const order = await deps.admin.readOrder(event.orderGid, scopes);
       if (!order) return { outcome: 'PROVIDER_ORDER_NOT_VISIBLE', affected: [] };
       return scopedStoreTransaction(pool, storeId, async (client) => {
+        await fence(client);
         const projected = await projectProviderOrder(client, storeId, order, 'ADMIN_API');
         if (projected.status === 'SKIPPED_SHOP_REDACTED') return { outcome: 'SKIPPED_SHOP_REDACTED', affected: [] };
         if (projected.customerId) await recomputeCustomerMetrics(client, storeId, projected.customerId, now);
@@ -251,6 +281,7 @@ async function applyMinimizedEvent(
       const snapshot = event.deleted || !deps.admin ? null : await deps.admin.readCustomer(event.customerGid);
       if (!event.deleted && !deps.admin) return { outcome: 'SKIPPED_ADMIN_NOT_CONFIGURED', affected: [] };
       return scopedStoreTransaction(pool, storeId, async (client) => {
+        await fence(client);
         if (await isShopRedacted(client, storeId)) return { outcome: 'SKIPPED_SHOP_REDACTED', affected: [] };
         const r = await projectCustomerSnapshot(client, storeId, snapshot, event.customerGid, event.deleted);
         return { outcome: `CUSTOMER_${r}`, affected: [] };
@@ -258,6 +289,7 @@ async function applyMinimizedEvent(
     }
     case 'DATA_REQUEST': {
       return scopedStoreTransaction(pool, storeId, async (client) => {
+        await fence(client);
         const req = await createPrivacyRequestTx(client, {
           storeId, type: 'access', origin: 'SHOPIFY_WEBHOOK', shopifyCustomerGid: event.customerGid,
           dedupeKey: `shopify:data_request:${event.providerRequestId}`, detail: `inbox:${inboxId}`,
@@ -281,38 +313,62 @@ async function applyMinimizedEvent(
       });
     }
     case 'CUSTOMER_REDACT': {
-      const req = await scopedStoreTransaction(pool, storeId, (client) =>
-        createPrivacyRequestTx(client, {
+      const req = await scopedStoreTransaction(pool, storeId, async (client) => {
+        await fence(client);
+        return createPrivacyRequestTx(client, {
           storeId, type: 'erasure', origin: 'SHOPIFY_WEBHOOK', shopifyCustomerGid: event.customerGid,
           dedupeKey: `shopify:customers_redact:${sha256Hex(event.customerGid)}`, detail: `inbox:${inboxId}`,
-        }),
-      );
+        });
+      });
       const result = await executeErasureRequest(pool, storeId, req.requestId, deps.caches, {
         orderGids: event.orderGids, shopifyCustomerGid: event.customerGid,
       });
       return { outcome: `ERASURE_${result.status.toUpperCase()}`, affected: [] };
     }
     case 'SHOP_REDACT': {
-      const req = await scopedStoreTransaction(pool, storeId, (client) =>
-        createPrivacyRequestTx(client, {
+      const req = await scopedStoreTransaction(pool, storeId, async (client) => {
+        await fence(client);
+        return createPrivacyRequestTx(client, {
           storeId, type: 'erasure', origin: 'SHOPIFY_WEBHOOK', subjectScope: 'SHOP',
           dedupeKey: `shopify:shop_redact:${event.shopId}`, detail: `inbox:${inboxId}`,
-        }),
-      );
+        });
+      });
       const result = await executeErasureRequest(pool, storeId, req.requestId, deps.caches);
       return { outcome: `SHOP_ERASURE_${result.status.toUpperCase()}`, affected: [] };
     }
   }
 }
 
-/** Due inbox events for reconciliation sweeps (bounded). */
+/**
+ * Due inbox events for reconciliation sweeps (bounded): never-dispatched or
+ * retry-due rows plus rows stranded in `processing` by an interrupted worker
+ * (expired lease).
+ */
 export async function listDueWebhookEvents(pool: Pool, storeId: string, limit = 50, now: Date = new Date()): Promise<string[]> {
   return scopedStoreTransaction(pool, storeId, async (client) => {
     const r = await client.query<{ inbox_id: string }>(
-      `SELECT inbox_id FROM webhook_inbox WHERE store_id=$1 AND provider=$2 AND status IN ('received','failed') AND attempts < $3
-         AND (next_attempt_at IS NULL OR next_attempt_at <= $4) ORDER BY received_at LIMIT $5`,
+      `SELECT inbox_id FROM webhook_inbox WHERE store_id=$1 AND provider=$2 AND ${claimableSql('$3', '$4')}
+       ORDER BY received_at LIMIT $5`,
       [storeId, SHOPIFY_WEBHOOK_PROVIDER, MAX_WEBHOOK_ATTEMPTS, now, Math.min(Math.max(limit, 1), 200)],
     );
     return r.rows.map((x) => x.inbox_id);
+  });
+}
+
+/**
+ * Park rows whose lease expired after the final allowed attempt: they can no
+ * longer be claimed, so they become an explicit dead letter instead of
+ * staying invisible in `processing`.
+ */
+export async function deadLetterExhaustedWebhookLeases(pool: Pool, storeId: string, now: Date = new Date()): Promise<number> {
+  return scopedStoreTransaction(pool, storeId, async (client) => {
+    const r = await client.query(
+      `UPDATE webhook_inbox SET status='failed', outcome='DEAD_LETTER', last_error='LEASE_EXPIRED_AFTER_MAX_ATTEMPTS',
+         next_attempt_at=NULL, lease_token=NULL, lease_expires_at=NULL
+       WHERE store_id=$1 AND provider=$2 AND status='processing' AND attempts >= $3
+         AND (lease_expires_at IS NULL OR lease_expires_at <= $4)`,
+      [storeId, SHOPIFY_WEBHOOK_PROVIDER, MAX_WEBHOOK_ATTEMPTS, now],
+    );
+    return r.rowCount ?? 0;
   });
 }

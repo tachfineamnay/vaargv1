@@ -734,4 +734,69 @@ describe('FL06 API: ToolBrokerService, HermesBridgeController (HTTP+MCP), Conver
       else process.env.CATALOG_JOB_SIGNING_SECRET = prevSecret;
     }
   });
+
+  it('FL09: order-history-sync operator entry point requires merchant owner/marketing and submits a bounded FULL run', async () => {
+    const submittedPayloads: Array<{ name: string; input: Record<string, unknown> }> = [];
+    const workflowPort = {
+      isConfigured: () => true,
+      submitWorkflow: vi.fn(async (name: string, input: Record<string, unknown>) => {
+        submittedPayloads.push({ name, input });
+        return { executionId: '00000000-0000-4000-8000-000000000098', storeId, workflowName: name, status: 'queued' };
+      }),
+      getWorkflowStatus: vi.fn(),
+      cancelWorkflow: vi.fn(),
+    } as unknown as WorkflowOrchestrationPort;
+    const resolveIdentitySpy = vi.fn();
+    const controller = new ConversationController(
+      {} as ConversationService,
+      { resolve: vi.fn(async () => tenant) } as unknown as TenantContextResolver,
+      [binding],
+      {} as VisitorSessionService,
+      consentsMock,
+      { resolveIdentity: resolveIdentitySpy } as unknown as MerchantAuthService,
+      workflowPort,
+    );
+    const req = (headers: Record<string, string>) =>
+      ({ headers: { host: 'industrial.example', 'x-correlation-id': 'corr-ohs-1', ...headers } }) as unknown as FastifyRequest;
+    const bearer = { authorization: `Bearer ${'M'.repeat(43)}` };
+    const principal = (role: string) => ({
+      merchantUserId: '00000000-0000-4000-8000-000000000051',
+      sessionId: '00000000-0000-4000-8000-000000000052',
+      storeId,
+      role,
+    });
+
+    // No merchant credential (e.g. a storefront visitor) -> 401; visitor sessions never authorize.
+    await expect(controller.submitOperatorOrderHistorySync({ idempotencyKey: 'ohs-1' }, req({}))).rejects.toMatchObject({ status: 401 });
+    // Invalid/expired merchant token -> 403.
+    resolveIdentitySpy.mockResolvedValueOnce(null);
+    await expect(controller.submitOperatorOrderHistorySync({ idempotencyKey: 'ohs-1' }, req(bearer))).rejects.toThrow(/owner or marketing/i);
+    // Support role -> 403.
+    resolveIdentitySpy.mockResolvedValueOnce(principal('support'));
+    await expect(controller.submitOperatorOrderHistorySync({ idempotencyKey: 'ohs-1' }, req(bearer))).rejects.toThrow(/owner or marketing/i);
+    // Unbounded / unknown fields rejected before submission.
+    resolveIdentitySpy.mockResolvedValueOnce(principal('owner'));
+    await expect(controller.submitOperatorOrderHistorySync({ idempotencyKey: 'ohs-1', maxPages: 500 }, req(bearer))).rejects.toMatchObject({ status: 400 });
+    resolveIdentitySpy.mockResolvedValueOnce(principal('owner'));
+    await expect(controller.submitOperatorOrderHistorySync({ idempotencyKey: 'ohs-1', storeId: 'x' }, req(bearer))).rejects.toMatchObject({ status: 400 });
+    expect(submittedPayloads).toHaveLength(0);
+
+    resolveIdentitySpy.mockResolvedValueOnce(principal('marketing'));
+    const res = await controller.submitOperatorOrderHistorySync({ idempotencyKey: 'ohs-1', maxPages: 5 }, req(bearer));
+    expect(res.execution).toMatchObject({ workflowName: 'vaarg.shopify.order_history_sync' });
+    expect(submittedPayloads).toEqual([
+      {
+        name: 'vaarg.shopify.order_history_sync',
+        input: {
+          storeId,
+          idempotencyKey: 'operator:ohs-1',
+          correlationId: tenant.correlationId,
+          concurrencyKey: `store:${storeId}:customer-sync`,
+          maxPages: 5,
+          restart: false,
+          mode: 'FULL',
+        },
+      },
+    ]);
+  });
 });

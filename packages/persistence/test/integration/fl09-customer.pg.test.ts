@@ -32,6 +32,10 @@ import {
 import { grantCustomerPersonalization, withdrawCustomerPersonalization, exportCustomerData, createPrivacyRequest, executeErasureRequest } from '../../src/customer/privacy.js';
 import { ingestShopifyWebhook, processWebhookInboxEvent } from '../../src/customer/webhooks.js';
 import { listAccountOrders, readAccountOrder, readAccountOverview, readVerifiedOrderStatus, AccountReadError } from '../../src/customer/account.js';
+import { listDueWebhookEvents } from '../../src/customer/webhooks.js';
+import { runCustomerRecoverySweep } from '../../src/customer/recovery.js';
+import { readAccountSessionState } from '../../src/customer/identity.js';
+import { loadExperienceContext } from '../../src/experience/experience-context.js';
 import { SyntheticShopify, type SyntheticCustomer } from '../support/synthetic-shopify.js';
 
 /**
@@ -538,5 +542,105 @@ run('FL09 customer identity, CDP, memory and privacy (real PostgreSQL)', () => {
     } finally {
       client.release();
     }
+  });
+
+  it('recovers inbox rows stranded by an interrupted worker through expired leases, fences the stale holder and dead-letters exhausted leases', async () => {
+    const order = { id: 'gid://shopify/Order/8201', name: '#8201', customerGid: null, currency: 'EUR', total: '40.00', refunded: '0.00', processedAt: '2026-11-20T10:00:00Z', updatedAt: '2026-11-20T10:00:00Z', refunds: [] };
+    shop.putOrder(order);
+    const port = createShopifyAdminReadPort(adminConfig, shop.fetch);
+    const hook = await ingestShopifyWebhook(app, [binding], signedWebhook('orders/create', { id: 8201, admin_graphql_api_id: order.id, updated_at: order.updatedAt }), env);
+    if (hook.status !== 'ACCEPTED') throw new Error('ingest');
+
+    // Worker interrupted after claiming: row is `processing` with a LIVE lease → not reclaimable yet.
+    await admin.query(`UPDATE webhook_inbox SET status='processing', attempts=1, lease_token=gen_random_uuid(), lease_expires_at=now()+interval '5 minutes' WHERE store_id=$1 AND inbox_id=$2`, [storeId, hook.inboxId]);
+    expect(await listDueWebhookEvents(app, storeId)).not.toContain(hook.inboxId);
+    expect((await processWebhookInboxEvent(app, storeId, hook.inboxId, { admin: port, caches: cache })).status).toBe('NOT_DUE');
+    // Lease expires (worker never came back) → the recovery sweep reclaims and finishes it.
+    await admin.query(`UPDATE webhook_inbox SET lease_expires_at=now()-interval '1 second' WHERE store_id=$1 AND inbox_id=$2`, [storeId, hook.inboxId]);
+    expect(await listDueWebhookEvents(app, storeId)).toContain(hook.inboxId);
+    const sweep = await runCustomerRecoverySweep(app, storeId, 'test-sweep-1', { admin: port, cacheClient: null });
+    expect(sweep.webhooks).toMatchObject({ attempted: 1, processed: 1 });
+    const row = await admin.query(`SELECT status::text, attempts, lease_token, lease_expires_at, outcome FROM webhook_inbox WHERE store_id=$1 AND inbox_id=$2`, [storeId, hook.inboxId]);
+    expect(row.rows[0]).toMatchObject({ status: 'processed', attempts: 2, lease_token: null, lease_expires_at: null, outcome: 'PROJECTED_UNASSOCIATED' });
+
+    // Fencing: a slow holder whose lease expired cannot commit after another worker reclaimed the row.
+    const order2 = { ...order, id: 'gid://shopify/Order/8202', name: '#8202' };
+    shop.putOrder(order2);
+    const hook2 = await ingestShopifyWebhook(app, [binding], signedWebhook('orders/create', { id: 8202, admin_graphql_api_id: order2.id, updated_at: order2.updatedAt }), env);
+    if (hook2.status !== 'ACCEPTED') throw new Error('ingest');
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let entered!: () => void;
+    const reached = new Promise<void>((resolve) => { entered = resolve; });
+    const slowPort = { ...port, readOrder: async (...args: Parameters<typeof port.readOrder>) => { entered(); await gate; return port.readOrder(...args); } };
+    const slow = processWebhookInboxEvent(app, storeId, hook2.inboxId, { admin: slowPort, caches: cache });
+    await reached;
+    await admin.query(`UPDATE webhook_inbox SET lease_expires_at=now()-interval '1 second' WHERE store_id=$1 AND inbox_id=$2`, [storeId, hook2.inboxId]);
+    expect((await processWebhookInboxEvent(app, storeId, hook2.inboxId, { admin: port, caches: cache })).status).toBe('PROCESSED');
+    release();
+    expect((await slow).status).toBe('LEASE_LOST');
+    expect((await admin.query(`SELECT count(*)::int AS n FROM customer_orders WHERE store_id=$1 AND shopify_order_gid=$2`, [storeId, order2.id])).rows[0].n).toBe(1);
+    expect((await admin.query(`SELECT status::text FROM webhook_inbox WHERE store_id=$1 AND inbox_id=$2`, [storeId, hook2.inboxId])).rows[0].status).toBe('processed');
+
+    // A lease that expires after the final allowed attempt becomes an explicit dead letter.
+    const hook3 = await ingestShopifyWebhook(app, [binding], signedWebhook('orders/create', { id: 8203, admin_graphql_api_id: 'gid://shopify/Order/8203', updated_at: order.updatedAt }), env);
+    if (hook3.status !== 'ACCEPTED') throw new Error('ingest');
+    await admin.query(`UPDATE webhook_inbox SET status='processing', attempts=5, lease_token=gen_random_uuid(), lease_expires_at=now()-interval '1 second' WHERE store_id=$1 AND inbox_id=$2`, [storeId, hook3.inboxId]);
+    const sweep2 = await runCustomerRecoverySweep(app, storeId, 'test-sweep-2', { admin: port, cacheClient: null });
+    expect(sweep2.leasesDeadLettered).toBe(1);
+    expect((await admin.query(`SELECT status::text, outcome, lease_token FROM webhook_inbox WHERE store_id=$1 AND inbox_id=$2`, [storeId, hook3.inboxId])).rows[0]).toMatchObject({ status: 'failed', outcome: 'DEAD_LETTER', lease_token: null });
+    // Never-dispatched rows (API dispatch failed) are also re-driven by the sweep.
+    const hook4 = await ingestShopifyWebhook(app, [binding], signedWebhook('orders/create', { id: 8201, admin_graphql_api_id: order.id, updated_at: order.updatedAt }), env);
+    if (hook4.status !== 'ACCEPTED') throw new Error('ingest');
+    expect((await runCustomerRecoverySweep(app, storeId, 'test-sweep-3', { admin: port, cacheClient: null })).webhooks.processed).toBe(1);
+  });
+
+  it('resumes stranded memory consolidation and pending erasures; REAUTH_REQUIRED, revoked and erased sessions get no private context', async () => {
+    const customer = shop.addCustomer(12);
+    const done = await login(customer);
+    const cid = done.customerId;
+    const scope = { storeId, country: 'FR', language: 'FR', currency: 'EUR' };
+    const binding1 = { sessionId: done.sessionId, status: 'active' as const, customerId: cid };
+    await declareCustomerMemory(app, storeId, cid, { key: 'color', value: 'navy', scope: 'PREFERENCE', subject: 'SELF', polarity: 'POSITIVE', provenance: 'DECLARED', confidence: 1, observedAt: new Date().toISOString(), evidence: { kind: 'ACCOUNT_FORM', ref: 'form-12', excerpt: null } });
+    expect((await readAccountSessionState(app, storeId, done.sessionId)).state).toBe('AUTHENTICATED');
+    expect((await loadExperienceContext(app, scope, binding1)).customerMemory?.declared.map((d) => d.value)).toEqual(['navy']);
+
+    // REAUTH_REQUIRED (access token expired, no refresh token): no private context anywhere.
+    await admin.query(`UPDATE customer_account_sessions SET access_expires_at=now()-interval '1 minute', refresh_ciphertext=NULL, refresh_nonce=NULL, refresh_tag=NULL WHERE store_id=$1 AND session_id=$2`, [storeId, done.sessionId]);
+    expect((await readAccountSessionState(app, storeId, done.sessionId)).state).toBe('REAUTH_REQUIRED');
+    expect((await loadExperienceContext(app, scope, binding1)).customerMemory).toBeUndefined();
+    await admin.query(`UPDATE customer_account_sessions SET status='REAUTH_REQUIRED', access_expires_at=now()+interval '1 hour' WHERE store_id=$1 AND session_id=$2`, [storeId, done.sessionId]);
+    expect((await readAccountSessionState(app, storeId, done.sessionId)).state).toBe('REAUTH_REQUIRED');
+    expect((await loadExperienceContext(app, scope, binding1)).customerMemory).toBeUndefined();
+
+    // Stranded memory candidates (consolidation dispatch failed) are consolidated by the sweep.
+    await grantCustomerPersonalization(app, storeId, cid);
+    await submitMemoryCandidates(app, storeId, cid, 'AGENT_PROPOSAL', [
+      { key: 'fit', value: 'relaxed', scope: 'STYLE', subject: 'SELF', polarity: 'POSITIVE', provenance: 'INFERRED', confidence: 0.7, observedAt: new Date().toISOString(), evidence: { kind: 'CONVERSATION', ref: 'msg:recovery', excerpt: null } },
+    ]);
+    expect((await runCustomerRecoverySweep(app, storeId, 'test-sweep-mem-0', { admin: null, cacheClient: null })).memory.customers).toBe(0); // within grace
+    await admin.query(`UPDATE customer_memory_candidates SET created_at=now()-interval '10 minutes' WHERE store_id=$1 AND customer_id=$2 AND status='PENDING'`, [storeId, cid]);
+    const memSweep = await runCustomerRecoverySweep(app, storeId, 'test-sweep-mem-1', { admin: null, cacheClient: null });
+    expect(memSweep.memory).toEqual({ customers: 1, consolidated: 1 });
+    expect((await admin.query(`SELECT count(*)::int AS n FROM customer_memory_candidates WHERE store_id=$1 AND customer_id=$2 AND status='PENDING'`, [storeId, cid])).rows[0].n).toBe(0);
+
+    // Revoked (logout): anonymous everywhere.
+    const other = await login(shop.addCustomer(13));
+    await logoutCustomer(app, deps, { storeId, sessionId: other.sessionId, postLogoutRedirectUri: `https://${shop.storefrontHost}/` });
+    expect((await readAccountSessionState(app, storeId, other.sessionId)).state).toBe('ANONYMOUS');
+
+    // Customer erasure whose workflow dispatch failed stays `pending`; the sweep resumes it.
+    const req = await createPrivacyRequest(app, { storeId, type: 'erasure', origin: 'CUSTOMER', customerId: cid, dedupeKey: `customer:${cid}:erasure:recovery` });
+    await admin.query(`UPDATE privacy_requests SET updated_at=now()-interval '10 minutes' WHERE store_id=$1 AND request_id=$2`, [storeId, req.requestId]);
+    const deletedKeys: string[] = [];
+    const cacheClient = { eval: async () => 0, get: async () => null, set: async () => 'OK', del: async (key: string) => { deletedKeys.push(key); return 1; } };
+    const erasureSweep = await runCustomerRecoverySweep(app, storeId, 'test-sweep-erasure', { admin: null, cacheClient });
+    expect(erasureSweep.erasures).toMatchObject({ attempted: 1, completed: 1 });
+    expect((await admin.query(`SELECT status::text FROM privacy_requests WHERE store_id=$1 AND request_id=$2`, [storeId, req.requestId])).rows[0].status).toBe('completed');
+    expect(deletedKeys.length).toBeGreaterThan(0);
+    expect((await readAccountSessionState(app, storeId, done.sessionId)).state).toBe('ANONYMOUS');
+    expect((await readCustomerMemorySummary(app, storeId, cid))).toBeNull();
+    // Already-completed requests are not swept again.
+    expect((await runCustomerRecoverySweep(app, storeId, 'test-sweep-erasure-2', { admin: null, cacheClient })).erasures.attempted).toBe(0);
   });
 });

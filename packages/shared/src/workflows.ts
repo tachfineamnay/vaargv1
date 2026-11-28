@@ -150,14 +150,41 @@ export const orderHistorySyncInputSchema = z
     /** Bounded pages per run; resumes from persisted cursor. */
     maxPages: z.number().int().min(1).max(50).default(10),
     restart: z.boolean().default(false),
+    /**
+     * FULL = bounded recovery sweep + Admin order-history page sync (operator).
+     * RECOVERY = bounded recovery sweep only (worker schedule): due/stranded
+     * webhook inbox rows, pending erasures, stranded memory candidates.
+     */
+    mode: z.enum(['FULL', 'RECOVERY']).default('FULL'),
   })
   .strict();
+const recoveryCounterSchema = z.number().int().nonnegative();
+export const customerRecoverySummarySchema = z.object({
+  leasesDeadLettered: recoveryCounterSchema,
+  webhooks: z.object({
+    attempted: recoveryCounterSchema,
+    processed: recoveryCounterSchema,
+    retryScheduled: recoveryCounterSchema,
+    deadLettered: recoveryCounterSchema,
+    rejected: recoveryCounterSchema,
+    skipped: recoveryCounterSchema,
+  }),
+  erasures: z.object({
+    attempted: recoveryCounterSchema,
+    completed: recoveryCounterSchema,
+    inProgress: recoveryCounterSchema,
+    failed: recoveryCounterSchema,
+  }),
+  memory: z.object({ customers: recoveryCounterSchema, consolidated: recoveryCounterSchema }),
+});
+export type CustomerRecoverySummary = z.infer<typeof customerRecoverySummarySchema>;
 export const orderHistorySyncOutputSchema = z.object({
-  status: z.enum(['COMPLETED', 'PARTIAL', 'NOT_CONFIGURED', 'LIMITED_SCOPE', 'FAILED']),
+  status: z.enum(['COMPLETED', 'PARTIAL', 'NOT_CONFIGURED', 'LIMITED_SCOPE', 'FAILED', 'RECOVERY_ONLY']),
   pagesProcessed: z.number().int().nonnegative(),
   ordersProjected: z.number().int().nonnegative(),
   windowDays: z.number().int().positive().nullable(),
   cursor: z.string().nullable(),
+  recovery: customerRecoverySummarySchema.optional(),
 });
 export type OrderHistorySyncOutput = z.infer<typeof orderHistorySyncOutputSchema>;
 
@@ -424,6 +451,21 @@ export const operatorCatalogSyncRequestSchema = z
   })
   .strict();
 export type OperatorCatalogSyncRequest = z.infer<typeof operatorCatalogSyncRequestSchema>;
+
+/** Merchant-operator order-history sync request (owner/marketing; never public). */
+export const operatorOrderHistorySyncRequestSchema = z
+  .object({
+    idempotencyKey: z.string().trim().min(1).max(160).regex(/^[A-Za-z0-9:._-]+$/),
+    maxPages: z.number().int().min(1).max(50).default(10),
+    restart: z.boolean().default(false),
+  })
+  .strict();
+export type OperatorOrderHistorySyncRequest = z.infer<typeof operatorOrderHistorySyncRequestSchema>;
+
+/** Shared per-store concurrency key for order-history sync and recovery runs. */
+export function buildCustomerSyncConcurrencyKey(storeId: string): string {
+  return `store:${storeId}:customer-sync`;
+}
 
 export interface WorkflowOrchestrationPort {
   readiness(): { status: 'READY' | 'NOT_CONFIGURED' | 'NOT_READY'; detail: string };

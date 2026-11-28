@@ -1,4 +1,5 @@
 import { readCustomerMemorySummaryTx } from '../customer/memory.js';
+import { readAccountSessionStateTx } from '../customer/identity.js';
 import type { Pool, PoolClient } from 'pg';
 import {
   AppError,
@@ -224,7 +225,11 @@ export async function loadExperienceContext(
       ? context
       : { ...context, intentSignals: [], recentlyViewed: [] };
     // FL09: verified returning customer → minimal memory summary (derived, read-time only).
+    // Only an AUTHENTICATED account session (ACTIVE, usable credential, active
+    // customer) unlocks it; REAUTH_REQUIRED, revoked and erased identities get none.
     if (!customerId) return base;
+    const account = await readAccountSessionStateTx(client, scope.storeId, session.sessionId);
+    if (account.state !== 'AUTHENTICATED' || account.customerId !== customerId) return base;
     return { ...base, customerMemory: await readCustomerMemorySummaryTx(client, scope.storeId, customerId) };
   });
 }
