@@ -1,6 +1,10 @@
 import type { ReactElement } from 'react';
 import Link from 'next/link';
-import type { CatalogV1CompatibleOptions, CatalogV1ProductDetailResponse, CatalogV1Related } from '@vaarg/shared';
+import type {
+  CatalogV1CompatibleOptions,
+  CatalogV1ProductDetailResponse,
+  CatalogV1Related,
+} from '@vaarg/shared';
 import type { StorefrontError } from '../lib/errors';
 import { productJsonLd } from '../lib/seo';
 import { t } from '../lib/i18n';
@@ -54,6 +58,7 @@ export function ProductDetail({
             {summary.productType ? ` · ${summary.productType}` : ''}
           </p>
           <VariantSelector
+            productId={summary.id}
             options={detail.options}
             variants={detail.variants}
             initialVariantId={variantParam}
@@ -63,7 +68,11 @@ export function ProductDetail({
             pathname={`/products/${summary.handle}`}
             baseSearch={baseSearch}
           />
-          <CatalogStatus status={detail.status} completedAt={detail.completedAt} generation={detail.generation} />
+          <CatalogStatus
+            status={detail.status}
+            completedAt={detail.completedAt}
+            generation={detail.generation}
+          />
           <section className="product-detail__description">
             <h2>{t('product.description')}</h2>
             <p>{detail.description || t('product.noDescription')}</p>

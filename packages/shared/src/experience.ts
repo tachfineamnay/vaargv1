@@ -50,9 +50,18 @@ export const explorationCriteriaSchema = z.strictObject({
   productType: z.string().max(200).nullable(),
   vendor: z.string().max(200).nullable(),
   collection: z.string().max(300).nullable(),
-  priceMin: z.string().regex(/^\d{1,12}(\.\d{1,6})?$/).nullable(),
-  priceMax: z.string().regex(/^\d{1,12}(\.\d{1,6})?$/).nullable(),
-  currency: z.string().regex(/^[A-Z]{3}$/).nullable(),
+  priceMin: z
+    .string()
+    .regex(/^\d{1,12}(\.\d{1,6})?$/)
+    .nullable(),
+  priceMax: z
+    .string()
+    .regex(/^\d{1,12}(\.\d{1,6})?$/)
+    .nullable(),
+  currency: z
+    .string()
+    .regex(/^[A-Z]{3}$/)
+    .nullable(),
   attributes: z
     .array(z.strictObject({ name: z.string().min(1).max(255), value: z.string().min(1).max(255) }))
     .max(10),
@@ -112,6 +121,7 @@ export type ConversationRef = z.infer<typeof conversationRefSchema>;
 
 export const cartRefSchema = z.strictObject({
   cartId: z.string().min(1).max(200),
+  revision: z.number().int().nonnegative().safe().optional(),
 });
 export type CartRef = z.infer<typeof cartRefSchema>;
 
@@ -167,14 +177,26 @@ const eventBase = {
 };
 
 export const interactionEventSchema = z.discriminatedUnion('type', [
-  z.strictObject({ ...eventBase, type: z.literal('category_selected'), category: z.string().min(1).max(300) }),
-  z.strictObject({ ...eventBase, type: z.literal('collection_viewed'), collection: z.string().min(1).max(300) }),
+  z.strictObject({
+    ...eventBase,
+    type: z.literal('category_selected'),
+    category: z.string().min(1).max(300),
+  }),
+  z.strictObject({
+    ...eventBase,
+    type: z.literal('collection_viewed'),
+    collection: z.string().min(1).max(300),
+  }),
   z.strictObject({
     ...eventBase,
     type: z.literal('product_viewed'),
     productRef: z.string().startsWith('gid://shopify/Product/'),
   }),
-  z.strictObject({ ...eventBase, type: z.literal('search_submitted'), query: z.string().min(1).max(200) }),
+  z.strictObject({
+    ...eventBase,
+    type: z.literal('search_submitted'),
+    query: z.string().min(1).max(200),
+  }),
   z.strictObject({
     ...eventBase,
     type: z.literal('filter_changed'),
@@ -234,28 +256,48 @@ export type InteractionIngestResult = z.infer<typeof interactionIngestResultSche
 // ---------------------------------------------------------------------------
 
 /** Query-string shape for contextual search (values arrive as strings). */
-export const experienceSearchQuerySchema = z.strictObject({
-  q: z.string().min(1).max(200).optional(),
-  mode: z.enum(['lexical', 'semantic', 'hybrid', 'contextual']).default('contextual'),
-  limit: z.coerce.number().int().min(1).max(50).default(24),
-  available: z.enum(['true', 'false']).transform((value) => value === 'true').optional(),
-  currency: z.string().regex(/^[A-Z]{3}$/).optional(),
-  priceMin: z.string().regex(/^\d{1,12}(\.\d{1,6})?$/).optional(),
-  priceMax: z.string().regex(/^\d{1,12}(\.\d{1,6})?$/).optional(),
-  collection: z.string().min(1).max(300).optional(),
-  productType: z.string().min(1).max(200).optional(),
-  vendor: z.string().min(1).max(200).optional(),
-  attribute: z.preprocess((raw) => {
-    if (typeof raw !== 'string') return raw;
-    const index = raw.indexOf(':');
-    if (index <= 0) return raw;
-    return { name: raw.slice(0, index), value: raw.slice(index + 1) };
-  }, z.strictObject({ name: z.string().min(1).max(255), value: z.string().min(1).max(255) }).optional()),
-}).refine(
-  (value) =>
-    (value.priceMin === undefined && value.priceMax === undefined) || value.currency !== undefined,
-  { message: 'CURRENCY_REQUIRED' },
-);
+export const experienceSearchQuerySchema = z
+  .strictObject({
+    q: z.string().min(1).max(200).optional(),
+    mode: z.enum(['lexical', 'semantic', 'hybrid', 'contextual']).default('contextual'),
+    limit: z.coerce.number().int().min(1).max(50).default(24),
+    available: z
+      .enum(['true', 'false'])
+      .transform((value) => value === 'true')
+      .optional(),
+    currency: z
+      .string()
+      .regex(/^[A-Z]{3}$/)
+      .optional(),
+    priceMin: z
+      .string()
+      .regex(/^\d{1,12}(\.\d{1,6})?$/)
+      .optional(),
+    priceMax: z
+      .string()
+      .regex(/^\d{1,12}(\.\d{1,6})?$/)
+      .optional(),
+    collection: z.string().min(1).max(300).optional(),
+    productType: z.string().min(1).max(200).optional(),
+    vendor: z.string().min(1).max(200).optional(),
+    attribute: z.preprocess(
+      (raw) => {
+        if (typeof raw !== 'string') return raw;
+        const index = raw.indexOf(':');
+        if (index <= 0) return raw;
+        return { name: raw.slice(0, index), value: raw.slice(index + 1) };
+      },
+      z
+        .strictObject({ name: z.string().min(1).max(255), value: z.string().min(1).max(255) })
+        .optional(),
+    ),
+  })
+  .refine(
+    (value) =>
+      (value.priceMin === undefined && value.priceMax === undefined) ||
+      value.currency !== undefined,
+    { message: 'CURRENCY_REQUIRED' },
+  );
 export type ExperienceSearchQuery = z.input<typeof experienceSearchQuerySchema>;
 export type ParsedExperienceSearchQuery = z.output<typeof experienceSearchQuerySchema>;
 

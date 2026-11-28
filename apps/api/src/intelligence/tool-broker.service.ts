@@ -1,4 +1,5 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { CartService } from '../cart/cart.service.js';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ACTIVE_TOOL_CAPABILITIES,
   AppError,
@@ -64,6 +65,7 @@ export class ToolBrokerService {
     @Inject(DatabaseClient) private readonly database: DatabaseClient,
     @Inject('STOREFRONT_BINDINGS') private readonly bindings: StorefrontBinding[],
     @Inject(ExperienceService) private readonly experience: ExperienceService,
+    @Optional() @Inject(CartService) private readonly cart?: CartService,
   ) {}
 
   private resolveBindingForStore(storeId: string): StorefrontBinding {
@@ -314,6 +316,15 @@ export class ToolBrokerService {
     });
 
     switch (capability) {
+      case 'get_cart':
+      case 'propose_cart_change':
+      case 'propose_checkout': {
+        if (!this.cart) throw AppError.unavailable('COMMERCE_NOT_CONFIGURED');
+        const tenant = await this.cart.tenantForHost(binding.host, ctx.correlationId);
+        if (capability === 'get_cart') return this.cart.get(tenant, { sessionId: ctx.sessionId });
+        return this.cart.propose(tenant, ctx, data);
+      }
+
       case 'search_catalog': {
         const input = data as BrokerSearchCatalogInput;
         const constraints = input.constraints

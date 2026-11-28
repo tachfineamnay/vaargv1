@@ -18,6 +18,9 @@ export const preferenceProvenanceSchema = z.enum(['DECLARED', 'OBSERVED', 'INFER
 export type PreferenceProvenance = z.infer<typeof preferenceProvenanceSchema>;
 
 export const ACTIVE_TOOL_CAPABILITIES = [
+  'get_cart',
+  'propose_cart_change',
+  'propose_checkout',
   'search_catalog',
   'get_product',
   'get_variant',
@@ -37,6 +40,7 @@ export type ActiveToolCapability = z.infer<typeof activeToolCapabilitySchema>;
  * (for example, shared Hermes parent/child MCP transport without signed child registration).
  */
 export const SAFE_READ_CAPABILITY_INTERSECTION: readonly ActiveToolCapability[] = [
+  'get_cart',
   'search_catalog',
   'get_product',
   'get_variant',
@@ -48,13 +52,23 @@ export const SAFE_READ_CAPABILITY_INTERSECTION: readonly ActiveToolCapability[] 
 ] as const;
 
 export const UNAVAILABLE_FUTURE_CAPABILITIES = {
-  propose_cart_change: { implementedIn: 'FL08', reason: 'Cart mutation proposals require FL08 Shopify Storefront Cart integration.' },
-  propose_checkout: { implementedIn: 'FL08', reason: 'Checkout URL proposals require FL08 Shopify checkout boundary.' },
-  get_customer_context: { implementedIn: 'FL09', reason: 'Persistent CDP customer context requires FL09.' },
-  propose_memory_update: { implementedIn: 'FL09', reason: 'Persistent cross-session memory consolidation requires FL09.' },
+  get_customer_context: {
+    implementedIn: 'FL09',
+    reason: 'Persistent CDP customer context requires FL09.',
+  },
+  propose_memory_update: {
+    implementedIn: 'FL09',
+    reason: 'Persistent cross-session memory consolidation requires FL09.',
+  },
   draft_campaign: { implementedIn: 'FL11', reason: 'Merchant campaign preparation requires FL11.' },
-  get_order_status: { implementedIn: 'FL10', reason: 'Authenticated order history access requires FL10.' },
-  propose_support_case: { implementedIn: 'FL10', reason: 'Support case escalation persistence requires FL10.' },
+  get_order_status: {
+    implementedIn: 'FL10',
+    reason: 'Authenticated order history access requires FL10.',
+  },
+  propose_support_case: {
+    implementedIn: 'FL10',
+    reason: 'Support case escalation persistence requires FL10.',
+  },
 } as const;
 export type UnavailableFutureCapability = keyof typeof UNAVAILABLE_FUTURE_CAPABILITIES;
 
@@ -151,7 +165,9 @@ export const commerceInputSchema = z
     goal: z.string().min(1).max(1_000),
     productRefs: z.array(shopifyProductGidSchema).min(1).max(4),
     variantRefs: z.array(shopifyVariantGidSchema).max(8).default([]),
-    requestedAction: z.enum(['compare', 'inspect_variant', 'propose_cart', 'propose_checkout']).default('compare'),
+    requestedAction: z
+      .enum(['compare', 'inspect_variant', 'propose_cart', 'propose_checkout'])
+      .default('compare'),
   })
   .strict();
 export type CommerceInput = z.infer<typeof commerceInputSchema>;
@@ -162,7 +178,7 @@ export const commercialProposalDraftSchema = z
     variantRef: shopifyVariantGidSchema,
     quantity: z.number().int().min(1).max(20),
     requiresExplicitConfirmation: z.literal(true),
-    executionAvailability: z.literal('UNAVAILABLE_UNTIL_FL08'),
+    executionAvailability: z.literal('EXPLICIT_CONFIRMATION_REQUIRED'),
   })
   .strict();
 
@@ -234,7 +250,13 @@ export type MarketingOutput = z.infer<typeof marketingOutputSchema>;
 export const supportInputSchema = z
   .object({
     goal: z.string().min(1).max(1_000),
-    inquiryTopic: z.enum(['product_question', 'shipping_policy', 'returns_policy', 'order_issue', 'human_escalation']),
+    inquiryTopic: z.enum([
+      'product_question',
+      'shipping_policy',
+      'returns_policy',
+      'order_issue',
+      'human_escalation',
+    ]),
     relatedProductRefs: z.array(shopifyProductGidSchema).max(4).default([]),
   })
   .strict();
@@ -276,7 +298,10 @@ const ROLE_PROMPTS_RAW: Record<
     templateText: string;
     allowedCapabilities: readonly ActiveToolCapability[];
     delegationEnabled: boolean;
-    budget: Omit<RunBudgetPolicy, 'policyKey' | 'role' | 'allowedCapabilities' | 'delegationEnabled'>;
+    budget: Omit<
+      RunBudgetPolicy,
+      'policyKey' | 'role' | 'allowedCapabilities' | 'delegationEnabled'
+    >;
     outputSchema: z.ZodTypeAny;
   }
 > = {
@@ -366,9 +391,12 @@ const ROLE_PROMPTS_RAW: Record<
     templateText: [
       'You are the VAARG Commerce Specialist.',
       'Compare verified products and variants, check verified market price/currency/availability, and report compatibility strictly as `UNKNOWN` unless explicitly verified.',
-      'Never execute cart or checkout mutations; cart and checkout execution remain unavailable until FL08 and may only be represented as non-executing confirmation-gated proposals.',
+      'Never execute cart or checkout mutations. Use only non-executing proposals bound to the current cart revision; the shopper must explicitly confirm exact commercial terms through the commerce boundary.',
     ].join('\n'),
     allowedCapabilities: [
+      'get_cart',
+      'propose_cart_change',
+      'propose_checkout',
       'get_product',
       'get_variant',
       'compare_products',

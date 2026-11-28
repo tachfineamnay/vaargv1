@@ -1,3 +1,4 @@
+import { CartService } from '../cart/cart.service.js';
 import {
   BadRequestException,
   Body,
@@ -5,6 +6,7 @@ import {
   Get,
   Header,
   Inject,
+  Optional,
   Post,
   Query,
   Req,
@@ -49,6 +51,7 @@ export class ExperienceController {
     @Inject(TenantContextResolver) private readonly tenants: TenantContextResolver,
     @Inject(VisitorSessionService) private readonly sessions: VisitorSessionService,
     @Inject(ConsentService) private readonly consents: ConsentService,
+    @Optional() @Inject(CartService) private readonly cart?: CartService,
   ) {}
 
   @Get('context')
@@ -65,7 +68,11 @@ export class ExperienceController {
     const { tenant, session, consent } = await this.resolveViewer(request);
     this.assertCookieCsrf(request, tenant);
     const parsed = interactionIngestRequestSchema.safeParse(body);
-    if (!parsed.success) throw new BadRequestException('Invalid interaction events');
+    if (
+      !parsed.success ||
+      parsed.data.events.some((event) => event.type === 'cart_action_confirmed')
+    )
+      throw new BadRequestException('Invalid interaction events');
     const result = await this.experience.ingestEvents(tenant, session, consent, parsed.data);
     return interactionIngestResultSchema.parse(result);
   }
@@ -75,8 +82,13 @@ export class ExperienceController {
   async catalogSearch(@Query() query: Record<string, unknown>, @Req() request: FastifyRequest) {
     const tenant = await this.tenants.resolve(request.headers.host, correlationIdOf(request));
     const mode = query.mode ?? 'lexical';
-    if (mode !== 'lexical' && mode !== 'hybrid') throw new BadRequestException('Unsupported storefront retrieval mode');
-    const parsed = experienceSearchQuerySchema.safeParse({ ...query, mode, currency: tenant.currency });
+    if (mode !== 'lexical' && mode !== 'hybrid')
+      throw new BadRequestException('Unsupported storefront retrieval mode');
+    const parsed = experienceSearchQuerySchema.safeParse({
+      ...query,
+      mode,
+      currency: tenant.currency,
+    });
     if (!parsed.success) throw new BadRequestException('Invalid search query');
     return this.experience.storefrontSearch(tenant, parsed.data);
   }
@@ -128,9 +140,20 @@ export class ExperienceController {
       comparisonRefs,
       publish: false,
     });
+    const cart = await this.cart?.get(tenant, session);
     const compiled = compileCompositionToA2UiMessages({
       composition: proposal,
       surfaceKind: 'adaptive',
+      ...(cart?.status === 'READY'
+        ? {
+            commerce: {
+              cartId: session.sessionId,
+              revision: cart.version,
+              lineCount: cart.lines.length,
+              ...(cart.lines[0] ? { productId: cart.lines[0].productId } : {}),
+            },
+          }
+        : {}),
     });
     return {
       surfaceId: compiled.surfaceId,
@@ -156,8 +179,18 @@ export class ExperienceController {
 
   @Post('reset')
   @Header('Cache-Control', 'private, no-store')
-  async reset(@Body() body: unknown, @Query() query: Record<string, unknown>, @Req() request: FastifyRequest) {
-    if (Object.keys(query ?? {}).length || (body !== undefined && body !== null && typeof body === 'object' && Object.keys(body as object).length)) {
+  async reset(
+    @Body() body: unknown,
+    @Query() query: Record<string, unknown>,
+    @Req() request: FastifyRequest,
+  ) {
+    if (
+      Object.keys(query ?? {}).length ||
+      (body !== undefined &&
+        body !== null &&
+        typeof body === 'object' &&
+        Object.keys(body as object).length)
+    ) {
       throw new BadRequestException('Invalid request');
     }
     const { tenant, session, consent } = await this.resolveViewer(request);
@@ -177,7 +210,8 @@ export class ExperienceController {
     const credential = visitorCredential(request);
     if (!credential) throw new UnauthorizedException('Visitor session required');
     const session = await this.sessions.current(tenant, credential.token);
-    if (!session || session.status !== 'active') throw new UnauthorizedException('Visitor session required');
+    if (!session || session.status !== 'active')
+      throw new UnauthorizedException('Visitor session required');
     const consent = await this.consents.get(tenant, { kind: 'visitor', session });
     return { tenant, session, consent: consent.consents };
   }

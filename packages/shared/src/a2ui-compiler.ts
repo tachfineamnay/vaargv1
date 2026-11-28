@@ -11,10 +11,7 @@ import {
   applyAndValidateA2UiSurfaceMessages,
   type ValidatedA2UiSurfaceState,
 } from './a2ui-validator.js';
-import type {
-  CatalogV1Comparison,
-  CatalogV1ProductDetail,
-} from './catalog.js';
+import type { CatalogV1Comparison, CatalogV1ProductDetail } from './catalog.js';
 import {
   adaptiveCompositionSchema,
   withinCompositionLimits,
@@ -53,6 +50,7 @@ export interface CompileA2UiSurfaceInput {
   comparisonDetail?: CatalogV1Comparison;
   guidedQuestions?: GuidedQuestionSpec[];
   galleries?: VerifiedGalleryEnrichment[];
+  commerce?: { cartId: string; revision: number; lineCount: number; productId?: string };
   verifiedProductIds?: ReadonlySet<string>;
   verifiedCollectionHandles?: ReadonlySet<string>;
 }
@@ -86,11 +84,7 @@ export function compileCompositionToA2UiMessages(
   }
 
   const surfaceKind = input.surfaceKind ?? 'adaptive';
-  const surfaceId = buildVaargSurfaceId(
-    composition.sessionId,
-    surfaceKind,
-    input.surfaceSubKey,
-  );
+  const surfaceId = buildVaargSurfaceId(composition.sessionId, surfaceKind, input.surfaceSubKey);
 
   const sectionsData: Record<string, unknown> = {};
   const childIds: string[] = [];
@@ -267,6 +261,36 @@ export function compileCompositionToA2UiMessages(
     }
   }
 
+  if (input.commerce && childIds.length < 12) {
+    const commerce = input.commerce;
+    childIds.push('commerce-cart');
+    components.push({
+      id: 'commerce-cart',
+      component: 'CartSummary',
+      cartId: commerce.cartId,
+      revision: commerce.revision,
+      lineCount: commerce.lineCount,
+    });
+    if (commerce.productId && childIds.length <= 10) {
+      childIds.push('commerce-engraving', 'commerce-bundle');
+      components.push({
+        id: 'commerce-engraving',
+        component: 'EngravingConfigurator',
+        productId: commerce.productId,
+        availability: 'ENGRAVING_UNAVAILABLE',
+        proposalOnly: true,
+      });
+      components.push({
+        id: 'commerce-bundle',
+        component: 'BundleBuilder',
+        bundleKey: 'unverified',
+        slotProductIds: [commerce.productId],
+        compatibility: 'UNKNOWN',
+        proposalOnly: true,
+      });
+    }
+  }
+
   const rootComponent: A2UiRawComponentWire = {
     id: 'root',
     component: 'AdaptiveBento',
@@ -274,8 +298,7 @@ export function compileCompositionToA2UiMessages(
     children: childIds,
   };
 
-  const personalizationApplied =
-    input.personalizationApplied ?? composition.mode === 'adaptive';
+  const personalizationApplied = input.personalizationApplied ?? composition.mode === 'adaptive';
 
   const messages: A2UiAgentToRendererMessage[] = [
     {

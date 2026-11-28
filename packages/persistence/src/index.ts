@@ -20,6 +20,9 @@ export * from './services/audit.js';
 export * from './validation/schemas.js';
 
 export * from './commerce/shopify.js';
+export * from './commerce/shopify-cart.js';
+export * from './commerce/cart-reference.js';
+export * from './commerce/cart-application.js';
 export * from './commerce/import.js';
 export * from './commerce/webhook.js';
 export * from './commerce/store-config.js';
@@ -46,3 +49,4 @@ export * from './intelligence/intelligence-repository.js';
 export * from './orchestration/workflow-repository.js';
 export * from './orchestration/hatchet-config.js';
 export * from './orchestration/hatchet-dispatcher.js';
+export * from './commerce/cart-proposals.js';

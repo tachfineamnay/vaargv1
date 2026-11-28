@@ -1,3 +1,4 @@
+import { CartModule } from '../cart/cart.module.js';
 import { Module } from '@nestjs/common';
 import { InfraModule } from '../infra/infra.module.js';
 import { TenantModule } from '../tenant/tenant.module.js';
@@ -15,7 +16,7 @@ import { ExperienceService } from './experience.service.js';
  * future Hermes ToolBroker will bind to (FL06) — no agent runtime here.
  */
 @Module({
-  imports: [InfraModule, TenantModule, SessionsModule, PrivacyModule],
+  imports: [CartModule, InfraModule, TenantModule, SessionsModule, PrivacyModule],
   controllers: [ExperienceController],
   providers: [ExperienceService],
   exports: [ExperienceService],

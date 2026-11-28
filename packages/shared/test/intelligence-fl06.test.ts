@@ -44,7 +44,10 @@ describe('FL06 shared intelligence, specialist, ToolBroker, and workflow contrac
   });
 
   it('enforces explicit per-role ToolBroker capability allowlists and runtime tool denylist', () => {
-    expect(ACTIVE_TOOL_CAPABILITIES).toHaveLength(10);
+    expect(ACTIVE_TOOL_CAPABILITIES).toHaveLength(13);
+    expect(getEffectiveCapabilitiesForRole('commerce', true)).toContain('propose_cart_change');
+    expect(getEffectiveCapabilitiesForRole('commerce', false)).not.toContain('propose_cart_change');
+    expect(ACTIVE_TOOL_CAPABILITIES).not.toContain('confirm_commercial_proposal');
     expect(FORBIDDEN_RUNTIME_TOOLS.size).toBeGreaterThanOrEqual(20);
 
     for (const forbidden of [
@@ -82,9 +85,11 @@ describe('FL06 shared intelligence, specialist, ToolBroker, and workflow contrac
       'propose_experience_composition',
     );
     expect(getEffectiveCapabilitiesForRole('experience', false)).toEqual(
-      expect.arrayContaining([...SAFE_READ_CAPABILITY_INTERSECTION].filter((c) =>
-        ROLE_DEFINITIONS.experience.allowedCapabilities.includes(c),
-      )),
+      expect.arrayContaining(
+        [...SAFE_READ_CAPABILITY_INTERSECTION].filter((c) =>
+          ROLE_DEFINITIONS.experience.allowedCapabilities.includes(c),
+        ),
+      ),
     );
     expect(getEffectiveCapabilitiesForRole('discovery', true)).not.toContain(
       'propose_experience_composition',

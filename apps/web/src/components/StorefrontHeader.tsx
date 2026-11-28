@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react';
 import Link from 'next/link';
+import { CartTrigger } from './Cart';
 import { NAVIGATION, SITE_CONFIG } from '../lib/site';
 import { PersonalShopperTrigger } from './PersonalShopperDrawer';
 
@@ -20,6 +21,7 @@ export function StorefrontHeader(): ReactElement {
             ))}
           </ul>
         </nav>
+        <CartTrigger />
         <PersonalShopperTrigger />
       </div>
     </header>

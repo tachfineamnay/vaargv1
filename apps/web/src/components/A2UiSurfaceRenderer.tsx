@@ -17,6 +17,7 @@ import { CollectionGrid } from './CollectionCard';
 import { ProductCard, ProductGrid } from './ProductCard';
 import { ProductComparator } from './ProductComparator';
 import { ProductGallery } from './ProductGallery';
+import { CartSurfaceSummary } from './Cart';
 import { Recommendations } from './Recommendations';
 
 export interface A2UiSurfaceRendererProps {
@@ -60,6 +61,23 @@ function renderComponentNode(
   const ariaLabel = node['@accessibility']?.label;
 
   switch (node.component) {
+    case 'CartSummary':
+      return <CartSurfaceSummary key={node.id} revision={node.revision} />;
+    case 'EngravingConfigurator':
+      return (
+        <section key={node.id}>
+          <h3>Engraving</h3>
+          <p role="status">ENGRAVING_UNAVAILABLE</p>
+        </section>
+      );
+    case 'BundleBuilder':
+      return (
+        <section key={node.id}>
+          <h3>Compatible bundles</h3>
+          <p role="status">Compatibility UNKNOWN — no commercial proposal available.</p>
+        </section>
+      );
+
     case 'AdaptiveBento': {
       const ageMs = Date.now() - Date.parse(surface.metadata.freshness);
       const isFresh = Number.isFinite(ageMs) && ageMs <= 60 * 60 * 1000;
@@ -223,10 +241,7 @@ function renderComponentNode(
       }
       return (
         <section key={node.id} className="a2ui-cell a2ui-cell--wide" aria-label={ariaLabel}>
-          <ProductComparator
-            comparison={node.comparison}
-            ids={node.products.map((p) => p.id)}
-          />
+          <ProductComparator comparison={node.comparison} ids={node.products.map((p) => p.id)} />
         </section>
       );
     }
@@ -328,9 +343,7 @@ export function A2UiSurfaceRenderer({
       return { kind: 'invalid' as const, code: res.code };
     }
     const surfaces = Array.from(res.value.values());
-    return surfaces.length > 0
-      ? { kind: 'valid' as const, surfaces }
-      : { kind: 'empty' as const };
+    return surfaces.length > 0 ? { kind: 'valid' as const, surfaces } : { kind: 'empty' as const };
   }, [sessionId, messages, personalizationGranted]);
 
   if (validated.kind === 'empty') {

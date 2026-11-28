@@ -1,3 +1,4 @@
+import { cartViewSchema, cartProposalRequestSchema, cartProposalResultSchema } from './cart.js';
 import { z } from 'zod';
 import { capabilityCompositionInputSchema, capabilityCriteriaInputSchema } from './capabilities.js';
 import {
@@ -232,6 +233,9 @@ export const updateExplicitCriteriaOutputSchema = z.object({
 });
 
 export const TOOL_CAPABILITY_OUTPUT_SCHEMAS = {
+  get_cart: cartViewSchema,
+  propose_cart_change: cartProposalResultSchema,
+  propose_checkout: cartProposalResultSchema,
   search_catalog: searchResultSchema,
   get_product: verifiedProductDetailOutputSchema,
   get_variant: verifiedVariantDetailOutputSchema,
@@ -245,6 +249,9 @@ export const TOOL_CAPABILITY_OUTPUT_SCHEMAS = {
 } as const;
 
 export const TOOL_CAPABILITY_INPUT_SCHEMAS = {
+  get_cart: z.strictObject({}),
+  propose_cart_change: cartProposalRequestSchema,
+  propose_checkout: cartProposalRequestSchema,
   search_catalog: brokerSearchCatalogInputSchema,
   get_product: brokerGetProductInputSchema,
   get_variant: brokerGetVariantInputSchema,
@@ -378,6 +385,11 @@ export function getToolJsonSchemasForAdvertisedCapabilities(
   inputSchema: Record<string, unknown>;
 }> {
   const descriptions: Record<ActiveToolCapability, string> = {
+    get_cart: 'Read the safe authoritative cart. No mutation.',
+    propose_cart_change:
+      'Propose exact commercial terms for explicit shopper confirmation. Never executes a mutation.',
+    propose_checkout:
+      'Propose official checkout preparation for explicit shopper confirmation. Never navigates or processes payment.',
     search_catalog:
       'Search store catalog in current verified market with lexical, hybrid, or contextual retrieval.',
     get_product:

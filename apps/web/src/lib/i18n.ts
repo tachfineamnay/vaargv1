@@ -8,6 +8,30 @@ export type Locale = 'en';
 export const DEFAULT_LOCALE: Locale = 'en';
 
 const en = {
+  'cart.title': 'Cart',
+  'cart.add': 'Add to cart',
+  'cart.quantity': 'Quantity',
+  'cart.view': 'View cart',
+  'cart.close': 'Close cart',
+  'cart.empty': 'Your cart is empty.',
+  'cart.unavailable': 'Cart unavailable.',
+  'cart.network': 'Connection interrupted. Refresh or retry the same operation safely.',
+  'cart.refresh': 'Refresh authoritative cart',
+  'cart.remove': 'Remove',
+  'cart.clear': 'Clear cart',
+  'cart.subtotal': 'Subtotal',
+  'cart.total': 'Total',
+  'cart.stock': 'Stock changed. Review your quantities.',
+  'cart.price': 'Price changed. Review the current price.',
+  'cart.warning': 'Shopify adjusted your cart. Review before checkout.',
+  'cart.unknown':
+    'A cart operation is unresolved. Refresh to check Shopify; do not repeat the purchase action.',
+  'cart.recoverCreation': 'Abandon an unresolved empty cart creation (if applicable)',
+  'cart.prepareCheckout': 'Prepare official Shopify checkout',
+  'cart.continueCheckout': 'Continue to Shopify checkout',
+  'cart.checkoutNote':
+    'Shipping, taxes and final availability are confirmed at Shopify checkout. A redirect is not an order or payment.',
+
   'nav.collections': 'Collections',
   'nav.products': 'Products',
   'nav.search': 'Search',
@@ -33,7 +57,8 @@ const en = {
   'empty.noCollections.title': 'No collections yet',
   'empty.noCollections.description': 'Collections appear here after the first sync.',
   'empty.compareFew.title': 'Select at least two products',
-  'empty.compareFew.description': 'Add products to the comparison from any product card, then open this page.',
+  'empty.compareFew.description':
+    'Add products to the comparison from any product card, then open this page.',
   'empty.notFound.title': 'Page not found',
   'empty.notFound.description': 'The page you requested does not exist.',
   'error.title': 'Something went wrong',
@@ -94,7 +119,8 @@ const en = {
   'filters.priceMax': 'Max price',
   'filters.attribute': 'Attributes',
   'filters.sort': 'Sort',
-  'filters.facetsUnavailable': 'Facets are unavailable right now — sorting, keyword and price filters still apply.',
+  'filters.facetsUnavailable':
+    'Facets are unavailable right now — sorting, keyword and price filters still apply.',
   'sort.title-asc': 'Title A–Z',
   'sort.title-desc': 'Title Z–A',
   'sort.price-asc': 'Price low to high',
@@ -128,7 +154,8 @@ const en = {
   'prefs.consents': 'Consent preferences',
   'prefs.consentsHint': 'Changes are recorded only for a verified customer identity.',
   'prefs.sessionRequired': 'Create a session to record consent changes.',
-  'prefs.notLinked': 'Not linked to a verified customer identity — updates require identity verification.',
+  'prefs.notLinked':
+    'Not linked to a verified customer identity — updates require identity verification.',
   'prefs.granted': 'Granted',
   'prefs.withdrawn': 'Withdrawn',
   'prefs.notSet': 'Not set',
@@ -167,8 +194,10 @@ const en = {
   'shopper.streaming': 'Checking live catalog…',
   'shopper.reconnecting': 'Reconnecting live stream…',
   'shopper.resynced': 'Synchronized latest session state.',
-  'shopper.emptyHint': 'Browse normally or ask a question — filters, comparisons, and product selections stay synchronized.',
-  'shopper.unavailableRuntime': 'Personal Shopper is currently unavailable. Standard catalog search, filters, and adaptive sections remain active.',
+  'shopper.emptyHint':
+    'Browse normally or ask a question — filters, comparisons, and product selections stay synchronized.',
+  'shopper.unavailableRuntime':
+    'Personal Shopper is currently unavailable. Standard catalog search, filters, and adaptive sections remain active.',
   'shopper.sessionRequired': 'Start a visitor session to chat with the Personal Shopper.',
   'loading.page': 'Loading catalog…',
 } as const;
@@ -192,7 +221,10 @@ export function formatMoney(price: { amount: string; currencyCode: string }): st
   const value = Number(price.amount);
   if (!Number.isFinite(value)) return `${price.amount} ${price.currencyCode}`;
   try {
-    return new Intl.NumberFormat(DEFAULT_LOCALE, { style: 'currency', currency: price.currencyCode }).format(value);
+    return new Intl.NumberFormat(DEFAULT_LOCALE, {
+      style: 'currency',
+      currency: price.currencyCode,
+    }).format(value);
   } catch {
     return `${price.amount} ${price.currencyCode}`;
   }

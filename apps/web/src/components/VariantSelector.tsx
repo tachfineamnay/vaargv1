@@ -11,6 +11,7 @@ import {
   type ProductOption,
 } from '../lib/variants';
 import { t } from '../lib/i18n';
+import { AddToCart } from './Cart';
 import { AvailabilityIndicator } from './AvailabilityIndicator';
 import { PriceDisplay } from './PriceDisplay';
 
@@ -22,6 +23,7 @@ import { PriceDisplay } from './PriceDisplay';
  * available one exists.
  */
 export function VariantSelector({
+  productId,
   options,
   variants,
   initialVariantId,
@@ -31,6 +33,7 @@ export function VariantSelector({
   pathname,
   baseSearch,
 }: {
+  productId?: string;
   options: ProductOption[];
   variants: CatalogV1Variant[];
   initialVariantId?: string | undefined;
@@ -51,7 +54,9 @@ export function VariantSelector({
     const next: OptionSelection = { ...(selection ?? {}), [name]: value };
     setSelection(next);
     const resolved = findVariant(variants, options, next);
-    const search = new URLSearchParams(baseSearch.startsWith('?') ? baseSearch.slice(1) : baseSearch);
+    const search = new URLSearchParams(
+      baseSearch.startsWith('?') ? baseSearch.slice(1) : baseSearch,
+    );
     if (resolved) search.set('variant', resolved.id);
     else search.delete('variant');
     const query = search.toString();
@@ -65,7 +70,10 @@ export function VariantSelector({
           <legend>{option.name}</legend>
           <div className="variant-selector__values">
             {option.values.map((value) => (
-              <label key={value} className={`chip${selection?.[option.name] === value ? ' chip--active' : ''}`}>
+              <label
+                key={value}
+                className={`chip${selection?.[option.name] === value ? ' chip--active' : ''}`}
+              >
                 <input
                   type="radio"
                   name={`option-${option.name}`}
@@ -79,6 +87,21 @@ export function VariantSelector({
           </div>
         </fieldset>
       ))}
+      {productId ? (
+        <AddToCart
+          input={
+            selectedVariant?.price
+              ? {
+                  productId,
+                  variantId: selectedVariant.id,
+                  quantity: 1,
+                  expectedPrice: selectedVariant.price,
+                }
+              : null
+          }
+          disabled={!selectedVariant?.availableForSale}
+        />
+      ) : null}
       <div className="variant-selector__summary">
         {selectedVariant ? (
           <>
@@ -95,7 +118,11 @@ export function VariantSelector({
         ) : (
           <>
             {complete ? (
-              <p className="variant-selector__warn" role="status" data-testid="combination-unavailable">
+              <p
+                className="variant-selector__warn"
+                role="status"
+                data-testid="combination-unavailable"
+              >
                 {t('product.combinationUnavailable')}
               </p>
             ) : (
