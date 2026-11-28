@@ -165,3 +165,51 @@ FL10 delivers the following:
 **Gates:** local PG = PASS_REAL (FL10 persistence 6/6, FL10 API HTTP 3/3 with simulated Valkey, FL09 10/10 + 3/3, FL08 8/8, FL05 3/3). Affected build, typecheck, lint and unit suites pass. Real Shopify data, real browser/a11y and the live Hatchet engine = NOT_RUN; Hermes stays disabled; no campaigns or emails (FL11). See [FL10 validation](missions/FL10/VALIDATION.md).
 
 FL10 delivery: code `6bdc3bd289a2c7255885ed2638d3562ea057c68f`, [PR #18](https://github.com/tachfineamnay/vaargv1/pull/18) open against main, not merged.
+
+## FL11 agentic marketing campaigns (2026-11-28; branch arena/804841d4-vaargv1) — source COMPLETE / PR open
+
+FL11 delivers MKT-02/03/04 and AC-19/20/21/23/29 on the FL10 foundations:
+- **Campaign domain (migration 0030).** Store-scoped campaigns with immutable
+  revisions, one immutable approval per revision bound to the exact content
+  hash + audience policy hash + recipient/cost ceilings + schedule, scheduling,
+  cancellation, a recipient delivery ledger (AES-256-GCM addresses, hash-only
+  suppression evidence) and audit. Separate merchant permissions
+  (read/write/prepare/approve/schedule/cancel/dispatch); support gets none;
+  agents can never approve or dispatch; FORCE RLS throughout.
+- **Audience.** Segment-revision binding with freshness verification, bounded
+  snapshots, eligible counting with explicit exclusions (no opt-in, withdrawn,
+  erased, suppressed, no verified email, frequency), current explicit
+  `marketing_email` permission, hash-only suppression list; no recipients are
+  added after approval.
+- **Preparation engine.** Consent-gated minimized recipient features (gift
+  intent and aversions kept separate, individual scope requires explicit
+  authorization), verified catalog claims only (no discounts/scarcity), clearly
+  labeled `synthetic-fixture-v1` engine, `marketing-agent` engine reports
+  NOT_CONFIGURED while Hermes is disabled, manual editing fully independent.
+- **Campaign Studio.** `/merchant/campaigns`, `/campaigns/new`,
+  `/campaigns/[id]` with brief editor, content editor, variations, sanitized
+  React Email preview (responsive HTML + plain text), eligibility/exclusions,
+  approval, scheduling, cancellation, bounded test send and delivery metrics;
+  EN/FR/DE; functional, not final design.
+- **EmailPort.** Modes DISABLED (default) / SIMULATED / TEST_ALLOWLIST / LIVE
+  (operator + verified sender domain), provider message ids, idempotency keys,
+  bounded timeouts, structured errors, Svix webhook verification on raw bytes
+  with replay tolerance, minimized events persisted before ACK, dedup and
+  forward-only reconciliation; hard bounces and complaints suppress store-wide.
+- **Durable dispatch.** Hatchet workflows above FL09 patterns: scheduled
+  dispatch + recovery passes from the existing worker scheduler, atomic
+  admission re-checking approval, approver role, consent (durable
+  synchronization boundary), suppression, frequency, ceilings and claims gate;
+  leases + fencing; send-window defers (never suppresses); uncertain outcomes
+  never blind-retried — UNKNOWN resolves only with provider evidence or one
+  idempotent same-key resend inside the retention window.
+- **Unsubscribe + privacy.** Login-free one-click unsubscribe (GET renders the
+  form only), double opt-in, consent-withdrawal trigger suppresses pending
+  sends and wipes individual drafts, erasure propagates into the campaign
+  ledger (removal + ciphertext redaction) while retaining minimal suppression/
+  audit evidence.
+
+**Gates:** local PG = PASS_REAL (FL11 15/15, FL10 6/6, FL09 10/10); tsc and
+eslint clean on shared/persistence/api/worker/web. Real provider sends, live
+Svix webhooks and a live Hatchet engine run = NOT_RUN/SKIPPED (no real emails,
+no paid APIs). Hermes stays disabled. See [FL11 validation](missions/FL11/VALIDATION.md).

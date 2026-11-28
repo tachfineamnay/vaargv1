@@ -71,3 +71,15 @@ export * from './merchant/segments.js';
 export * from './merchant/support.js';
 export * from './merchant/policies.js';
 export * from './merchant/team.js';
+
+// FL11 — marketing campaigns, durable dispatch, unsubscribe and delivery events.
+export * from './marketing/config.js';
+export * from './marketing/email-provider.js';
+export * from './marketing/campaigns.js';
+export * from './marketing/audience.js';
+export * from './marketing/dispatch.js';
+export * from './marketing/draft-engine.js';
+export * from './marketing/prepare.js';
+export * from './marketing/unsubscribe.js';
+export * from './marketing/events.js';
+export * from './marketing/email-render.js';
