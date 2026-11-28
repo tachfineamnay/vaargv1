@@ -124,3 +124,29 @@ Changing `CUSTOMER_TOKEN_KEY` or `_VERSION` makes existing encrypted tokens
 unreadable. Affected sessions become `REAUTH_REQUIRED` and customers simply
 sign in again. No private context is served meanwhile. Rotate during
 low traffic, and never reuse a key across environments.
+
+## 6. FL10 merchant workspace and support
+
+* **Merchant workspace** (`/merchant`) uses the existing merchant authentication
+  (`/v1/merchant/auth/*`, HttpOnly `vaarg_merchant_session` cookie). It is a
+  separate plane from customer sessions. Roles are `owner`, `marketing` and
+  `support`. Each role's effective permissions are its granted permissions
+  restricted to its data purposes (`packages/shared/src/application.ts`):
+  marketing gets no support/SAV data, and support gets no profiling, value or
+  segment data. Merchant users and memberships are provisioned by the operator.
+  There is no self-signup.
+* **Support policies.** Support only quotes merchant-**verified** return,
+  refund, shipping or warranty policies, verbatim. An owner drafts and
+  verifies them in `/merchant/settings`. Policy-dependent requests without a
+  verified policy are escalated to a person automatically. VAARG never
+  executes refunds, cancellations or any other Shopify mutation.
+* **Retention:** `SUPPORT_CLOSED_RETENTION_DAYS` (api + worker, default 180).
+  Resolved cases auto-close after 14 days. Closed cases are redacted once
+  retention expires.
+* **Durable jobs** (Hatchet, scheduled per store per interval with the FL09
+  recovery cadence):
+  * `vaarg.cdp.customer_segmentation`: bounded recomputation of stale segments.
+  * `vaarg.support.case_processing`: retention.
+* **Dashboard evidence.** Prepared checkouts and new visitor sessions are
+  counted in `commerce_daily_counters` from migration 0029 onward. Earlier
+  windows report `LIMITED_SCOPE`.

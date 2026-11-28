@@ -23,6 +23,15 @@ import {
   brokerProposeMemoryUpdateInputSchema,
   brokerProposeMemoryUpdateOutputSchema,
 } from './customer.js';
+import {
+  brokerGetMerchantPolicyInputSchema,
+  brokerGetMerchantPolicyOutputSchema,
+  brokerGetSupportCaseInputSchema,
+  brokerGetSupportCaseOutputSchema,
+  brokerProposeSupportEscalationInputSchema,
+  brokerProposeSupportRequestInputSchema,
+  brokerSupportProposalOutputSchema,
+} from './merchant.js';
 
 /**
  * Authority-bearing fields that MUST NEVER be accepted from an LLM/agent argument payload.
@@ -262,6 +271,10 @@ export const TOOL_CAPABILITY_OUTPUT_SCHEMAS = {
   get_customer_context: brokerGetCustomerContextOutputSchema,
   propose_memory_update: brokerProposeMemoryUpdateOutputSchema,
   get_order_status: brokerGetOrderStatusOutputSchema,
+  get_merchant_policy: brokerGetMerchantPolicyOutputSchema,
+  get_support_case: brokerGetSupportCaseOutputSchema,
+  propose_support_request: brokerSupportProposalOutputSchema,
+  propose_support_escalation: brokerSupportProposalOutputSchema,
 } as const;
 
 export const TOOL_CAPABILITY_INPUT_SCHEMAS = {
@@ -281,6 +294,10 @@ export const TOOL_CAPABILITY_INPUT_SCHEMAS = {
   get_customer_context: brokerGetCustomerContextInputSchema,
   propose_memory_update: brokerProposeMemoryUpdateInputSchema,
   get_order_status: brokerGetOrderStatusInputSchema,
+  get_merchant_policy: brokerGetMerchantPolicyInputSchema,
+  get_support_case: brokerGetSupportCaseInputSchema,
+  propose_support_request: brokerProposeSupportRequestInputSchema,
+  propose_support_escalation: brokerProposeSupportEscalationInputSchema,
 } as const;
 
 // ============================================================================
@@ -354,7 +371,7 @@ export const hermesRuntimeBindingSchema = z.strictObject({
   allowedTools: z.array(z.string().regex(/^[a-z0-9_-]{1,100}$/)).max(128),
   hermesVersion: z.literal('0.23.4'),
   hermesCommit: z.literal('8fc0374447313e276f6b9a2764bfc750190c966a'),
-  pluginVersion: z.literal('1.2.0'),
+  pluginVersion: z.literal('1.3.0'),
 });
 export type HermesRuntimeBinding = z.infer<typeof hermesRuntimeBindingSchema>;
 
@@ -430,6 +447,14 @@ export function getToolJsonSchemasForAdvertisedCapabilities(
       'Propose grounded memory updates for deterministic consolidation. Never writes memory directly.',
     get_order_status:
       'Read-only fulfillment status of the verified customer\'s own recent orders.',
+    get_merchant_policy:
+      'Read the merchant-VERIFIED return/refund/shipping/warranty policy text, or MISSING (then propose human escalation).',
+    get_support_case:
+      'Read-only status of the verified customer\'s own support cases (no messages or internal notes).',
+    propose_support_request:
+      'Propose a support case for the verified customer; the customer must confirm before anything is created.',
+    propose_support_escalation:
+      'Propose human escalation of the verified customer\'s own case; requires explicit customer confirmation.',
   };
 
   return capabilities.map((name) => ({

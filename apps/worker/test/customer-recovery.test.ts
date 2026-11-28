@@ -6,6 +6,8 @@ const persistence = vi.hoisted(() => ({
   runCustomerRecoverySweep: vi.fn(),
   syncOrderHistory: vi.fn(),
   processWebhookInboxEvent: vi.fn(),
+  recomputeSegments: vi.fn(),
+  applySupportRetention: vi.fn(),
 }));
 vi.mock('@vaarg/persistence', async (original) => ({
   ...(await original<typeof import('@vaarg/persistence')>()),
@@ -59,19 +61,23 @@ describe('FL09 worker: bounded scheduled recovery', () => {
     const { orchestration, submitted } = port();
     let now = 1_800_000_000_000;
     const scheduler = createCustomerRecoveryScheduler({ storeIds: [storeA, storeB, storeA], orchestration, intervalMs: 300_000, logger, now: () => now });
-    expect(await scheduler.tick()).toEqual({ submitted: 2, failed: 0 });
+    expect(await scheduler.tick()).toEqual({ submitted: 6, failed: 0 });
     const bucket = Math.floor(now / 300_000);
     expect(submitted).toEqual([
       { name: 'vaarg.shopify.order_history_sync', input: expect.objectContaining({ storeId: storeA, idempotencyKey: `recovery:${storeA}:${bucket}`, concurrencyKey: `store:${storeA}:customer-sync`, mode: 'RECOVERY', maxPages: 1, restart: false }) },
+      { name: 'vaarg.cdp.customer_segmentation', input: expect.objectContaining({ storeId: storeA, idempotencyKey: `segments:${storeA}:${bucket}`, concurrencyKey: `store:${storeA}:crm`, segmentId: null, reason: 'SCHEDULED', maxSegments: 10 }) },
+      { name: 'vaarg.support.case_processing', input: expect.objectContaining({ storeId: storeA, idempotencyKey: `support-retention:${storeA}:${bucket}`, mode: 'RETENTION' }) },
       { name: 'vaarg.shopify.order_history_sync', input: expect.objectContaining({ storeId: storeB, idempotencyKey: `recovery:${storeB}:${bucket}`, mode: 'RECOVERY' }) },
+      { name: 'vaarg.cdp.customer_segmentation', input: expect.objectContaining({ storeId: storeB, idempotencyKey: `segments:${storeB}:${bucket}` }) },
+      { name: 'vaarg.support.case_processing', input: expect.objectContaining({ storeId: storeB, idempotencyKey: `support-retention:${storeB}:${bucket}` }) },
     ]);
     // A second replica in the same bucket produces the same keys (deduplicated by workflow_executions).
     const replica = createCustomerRecoveryScheduler({ storeIds: [storeA], orchestration, intervalMs: 300_000, logger, now: () => now + 1000 });
     await replica.tick();
-    expect(submitted[2]!.input.idempotencyKey).toBe(`recovery:${storeA}:${bucket}`);
+    expect(submitted.slice(6).map((s) => s.input.idempotencyKey)).toEqual([`recovery:${storeA}:${bucket}`, `segments:${storeA}:${bucket}`, `support-retention:${storeA}:${bucket}`]);
     now += 300_000;
     await scheduler.tick();
-    expect(submitted[3]!.input.idempotencyKey).toBe(`recovery:${storeA}:${bucket + 1}`);
+    expect(submitted[9]!.input.idempotencyKey).toBe(`recovery:${storeA}:${bucket + 1}`);
   });
 
   it('fails closed without orchestration, counts failed submissions and does nothing when disabled', async () => {
@@ -116,5 +122,19 @@ describe('FL09 worker: bounded scheduled recovery', () => {
       },
     );
     expect(out.status).toBe('SKIPPED');
+  });
+});
+
+describe('FL10 worker: CRM workflows', () => {
+  it('runs bounded segment recomputation and support retention through PostgreSQL services only', async () => {
+    const { runCustomerSegmentationWorkflowHandler, runSupportCaseProcessingWorkflowHandler } = await import('../src/hatchet/hatchet-workflows.js');
+    const deps = { pool: {} as Pool, env: {}, bindings: [] };
+    const envelope = { storeId: storeA, idempotencyKey: 'segments:x:1', correlationId: 'corr-crm-sweep', concurrencyKey: `store:${storeA}:crm` };
+    persistence.recomputeSegments.mockResolvedValue({ evaluated: 2, skipped: 1, results: [] });
+    expect(await runCustomerSegmentationWorkflowHandler(deps, { ...envelope, maxSegments: 5 })).toEqual({ status: 'COMPLETED', evaluated: 2, skipped: 1 });
+    expect(persistence.recomputeSegments).toHaveBeenCalledWith(deps.pool, storeA, expect.objectContaining({ runKey: 'workflow:segments:x:1', limit: 5 }));
+    persistence.applySupportRetention.mockResolvedValue({ autoClosed: 1, redacted: 3 });
+    expect(await runSupportCaseProcessingWorkflowHandler(deps, { ...envelope, idempotencyKey: 'support-retention:x:1' })).toEqual({ autoClosed: 1, redacted: 3 });
+    await expect(runCustomerSegmentationWorkflowHandler(deps, { ...envelope, maxSegments: 500 })).rejects.toThrow();
   });
 });

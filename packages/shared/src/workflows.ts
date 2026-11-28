@@ -11,15 +11,16 @@ export const IMPLEMENTED_WORKFLOW_NAMES = [
   'vaarg.shopify.order_history_sync',
   'vaarg.memory.consolidation',
   'vaarg.privacy.deletion_propagation',
+  // FL10 — merchant segmentation and support lifecycle.
+  'vaarg.cdp.customer_segmentation',
+  'vaarg.support.case_processing',
 ] as const;
 export const implementedWorkflowNameSchema = z.enum(IMPLEMENTED_WORKFLOW_NAMES);
 export type ImplementedWorkflowName = z.infer<typeof implementedWorkflowNameSchema>;
 
 export const FUTURE_WORKFLOW_NAMES = [
-  'vaarg.cdp.customer_segmentation',
   'vaarg.marketing.campaign_preparation',
   'vaarg.marketing.campaign_dispatch',
-  'vaarg.support.case_processing',
 ] as const;
 export const futureWorkflowNameSchema = z.enum(FUTURE_WORKFLOW_NAMES);
 export type FutureWorkflowName = z.infer<typeof futureWorkflowNameSchema>;
@@ -208,13 +209,24 @@ export const memoryConsolidationOutputSchema = z.object({
 });
 export type MemoryConsolidationOutput = z.infer<typeof memoryConsolidationOutputSchema>;
 
+/**
+ * FL10 segment recomputation: one segment (after create/revise) or a bounded
+ * sweep of stale segments (scheduled). Deterministic and idempotent per key.
+ */
 export const customerSegmentationInputSchema = z
   .object({
     ...workflowEnvelopeFields,
-    segmentDefinitionVersion: z.string().min(1).max(64),
-    dryRun: z.boolean().default(true),
+    segmentId: z.string().uuid().nullable().default(null),
+    reason: z.enum(['DEFINITION_CHANGED', 'SCHEDULED', 'MANUAL']).default('SCHEDULED'),
+    maxSegments: z.number().int().min(1).max(50).default(10),
   })
   .strict();
+export const customerSegmentationOutputSchema = z.object({
+  status: z.enum(['COMPLETED', 'PARTIAL']),
+  evaluated: z.number().int().nonnegative(),
+  skipped: z.number().int().nonnegative(),
+});
+export type CustomerSegmentationOutput = z.infer<typeof customerSegmentationOutputSchema>;
 
 export const campaignPreparationInputSchema = z
   .object({
@@ -248,14 +260,24 @@ export const privacyDeletionPropagationOutputSchema = z.object({
 });
 export type PrivacyDeletionPropagationOutput = z.infer<typeof privacyDeletionPropagationOutputSchema>;
 
+/** FL10 support lifecycle maintenance: auto-close resolved cases, redact expired closed cases. */
 export const supportCaseProcessingInputSchema = z
   .object({
     ...workflowEnvelopeFields,
-    supportCaseId: z.string().uuid(),
-    conversationId: z.string().uuid(),
-    severity: z.enum(['low', 'normal', 'high']),
+    mode: z.literal('RETENTION').default('RETENTION'),
+    maxCases: z.number().int().min(1).max(500).default(200),
   })
   .strict();
+export const supportCaseProcessingOutputSchema = z.object({
+  autoClosed: z.number().int().nonnegative(),
+  redacted: z.number().int().nonnegative(),
+});
+export type SupportCaseProcessingOutput = z.infer<typeof supportCaseProcessingOutputSchema>;
+
+/** Per-store serialization for CRM recomputation and support maintenance. */
+export function buildCrmConcurrencyKey(storeId: string): string {
+  return `store:${storeId}:crm`;
+}
 
 export interface WorkflowDefinitionMetadata<TInput extends z.ZodTypeAny = z.ZodTypeAny> {
   name: WorkflowName;
@@ -345,7 +367,7 @@ export const WORKFLOW_CONTRACT_REGISTRY: Readonly<Record<WorkflowName, WorkflowD
   },
   'vaarg.cdp.customer_segmentation': {
     name: 'vaarg.cdp.customer_segmentation',
-    implemented: false,
+    implemented: true,
     implementedIn: 'FL10',
     inputSchema: customerSegmentationInputSchema,
     executionTimeout: '5m',
@@ -393,7 +415,7 @@ export const WORKFLOW_CONTRACT_REGISTRY: Readonly<Record<WorkflowName, WorkflowD
   },
   'vaarg.support.case_processing': {
     name: 'vaarg.support.case_processing',
-    implemented: false,
+    implemented: true,
     implementedIn: 'FL10',
     inputSchema: supportCaseProcessingInputSchema,
     executionTimeout: '2m',

@@ -23,6 +23,12 @@ import {
   orderHistorySyncInputSchema,
   orderHistorySyncOutputSchema,
   memoryConsolidationInputSchema,
+  customerSegmentationInputSchema,
+  customerSegmentationOutputSchema,
+  supportCaseProcessingInputSchema,
+  supportCaseProcessingOutputSchema,
+  type CustomerSegmentationOutput,
+  type SupportCaseProcessingOutput,
   memoryConsolidationOutputSchema,
   privacyDeletionPropagationInputSchema,
   privacyDeletionPropagationOutputSchema,
@@ -57,6 +63,8 @@ import {
   verifyCatalogDelegation,
   withStoreContext,
   consolidateCustomerMemory,
+  recomputeSegments,
+  applySupportRetention,
   createShopifyAdminReadPort,
   CustomerMemoryCache,
   executeErasureRequest,
@@ -598,6 +606,41 @@ export async function runMemoryConsolidationWorkflowHandler(
   });
 }
 
+/** FL10: deterministic segment recomputation (one segment or a bounded stale sweep). */
+export async function runCustomerSegmentationWorkflowHandler(
+  deps: FL09Deps,
+  rawInput: unknown,
+  execCtx: WorkflowTaskExecutionContext = {},
+): Promise<CustomerSegmentationOutput> {
+  const input = parseOrNonRetryable(customerSegmentationInputSchema, rawInput, 'INVALID_CUSTOMER_SEGMENTATION_INPUT');
+  return withLifecycle(deps.pool, input.storeId, execCtx, async () => {
+    // Evaluation idempotency = workflow key + segment + revision; erasure-safe and fenced in PostgreSQL.
+    const result = await recomputeSegments(deps.pool, input.storeId, {
+      runKey: `workflow:${input.idempotencyKey}`,
+      ...(input.segmentId ? { segmentId: input.segmentId } : {}),
+      limit: input.maxSegments,
+      ...(execCtx.cancelled ? { cancelled: execCtx.cancelled } : {}),
+    });
+    return customerSegmentationOutputSchema.parse({
+      status: execCtx.cancelled?.() ? 'PARTIAL' : 'COMPLETED',
+      evaluated: result.evaluated,
+      skipped: result.skipped,
+    });
+  });
+}
+
+/** FL10: support retention (auto-close resolved cases, redact expired closed cases). */
+export async function runSupportCaseProcessingWorkflowHandler(
+  deps: FL09Deps,
+  rawInput: unknown,
+  execCtx: WorkflowTaskExecutionContext = {},
+): Promise<SupportCaseProcessingOutput> {
+  const input = parseOrNonRetryable(supportCaseProcessingInputSchema, rawInput, 'INVALID_SUPPORT_CASE_PROCESSING_INPUT');
+  return withLifecycle(deps.pool, input.storeId, execCtx, async () =>
+    supportCaseProcessingOutputSchema.parse(await applySupportRetention(deps.pool, input.storeId, new Date(), input.maxCases, deps.env)),
+  );
+}
+
 export async function runPrivacyDeletionPropagationWorkflowHandler(
   deps: FL09Deps,
   rawInput: unknown,
@@ -755,7 +798,13 @@ export function buildRegisteredHatchetWorkflows(
   );
 
   const fl09 = (
-    name: 'vaarg.shopify.webhook_reconciliation' | 'vaarg.shopify.order_history_sync' | 'vaarg.memory.consolidation' | 'vaarg.privacy.deletion_propagation',
+    name:
+      | 'vaarg.shopify.webhook_reconciliation'
+      | 'vaarg.shopify.order_history_sync'
+      | 'vaarg.memory.consolidation'
+      | 'vaarg.privacy.deletion_propagation'
+      | 'vaarg.cdp.customer_segmentation'
+      | 'vaarg.support.case_processing',
     description: string,
     priority: Priority,
     handler: (input: unknown, execution: WorkflowTaskExecutionContext) => Promise<unknown>,
@@ -818,6 +867,20 @@ export function buildRegisteredHatchetWorkflows(
     (input, execution) => runPrivacyDeletionPropagationWorkflowHandler(deps, input, execution),
     privacyDeletionPropagationInputSchema,
   );
+  const customerSegmentationWorkflow = fl09(
+    'vaarg.cdp.customer_segmentation',
+    'FL10 deterministic, bounded segment recomputation (PostgreSQL authority, erasure-fenced)',
+    Priority.LOW,
+    (input, execution) => runCustomerSegmentationWorkflowHandler(deps, input, execution),
+    customerSegmentationInputSchema,
+  );
+  const supportCaseProcessingWorkflow = fl09(
+    'vaarg.support.case_processing',
+    'FL10 support retention: auto-close resolved cases and redact expired closed cases',
+    Priority.LOW,
+    (input, execution) => runSupportCaseProcessingWorkflowHandler(deps, input, execution),
+    supportCaseProcessingInputSchema,
+  );
 
   return {
     names: [
@@ -828,6 +891,8 @@ export function buildRegisteredHatchetWorkflows(
       'vaarg.shopify.order_history_sync',
       'vaarg.memory.consolidation',
       'vaarg.privacy.deletion_propagation',
+      'vaarg.cdp.customer_segmentation',
+      'vaarg.support.case_processing',
     ],
     declarations: [
       catalogSyncWorkflow,
@@ -837,6 +902,8 @@ export function buildRegisteredHatchetWorkflows(
       orderHistorySyncWorkflow,
       memoryConsolidationWorkflow,
       privacyDeletionWorkflow,
+      customerSegmentationWorkflow,
+      supportCaseProcessingWorkflow,
     ],
   };
 }

@@ -7,6 +7,7 @@ import { CustomerCoreModule } from './customer-core.module.js';
 import { CustomerAccountController } from './customer-account.controller.js';
 import { CustomerAccountService } from './customer-account.service.js';
 import { ShopifyWebhookController } from './shopify-webhook.controller.js';
+import { CustomerSupportController } from './customer-support.controller.js';
 
 /**
  * FL09 customer boundary: Shopify Customer Account login/logout, verified
@@ -16,7 +17,7 @@ import { ShopifyWebhookController } from './shopify-webhook.controller.js';
  */
 @Module({
   imports: [InfraModule, TenantModule, SessionsModule, IntelligenceModule, CustomerCoreModule],
-  controllers: [CustomerAccountController, ShopifyWebhookController],
+  controllers: [CustomerAccountController, CustomerSupportController, ShopifyWebhookController],
   providers: [CustomerAccountService],
 })
 export class CustomerModule {}

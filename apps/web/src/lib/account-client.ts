@@ -33,6 +33,7 @@ export type AccountCondition =
   | 'SIGNED_OUT'
   | 'NOT_FOUND'
   | 'INVALID'
+  | 'CONFLICT'
   | 'UNAVAILABLE'
   | 'ERROR';
 
@@ -42,6 +43,7 @@ export function accountCondition(error: StorefrontError): AccountCondition {
   if (error.status === 403 && message === 'LIMITED_SCOPE') return 'LIMITED_SCOPE';
   if (error.status === 401) return message === 'REAUTH_REQUIRED' ? 'REAUTH_REQUIRED' : 'SIGNED_OUT';
   if (error.status === 404) return 'NOT_FOUND';
+  if (error.status === 409) return 'CONFLICT';
   if (error.status === 400 || error.status === 422) return 'INVALID';
   if (error.status === 503 || error.kind === 'network' || error.kind === 'timeout') return 'UNAVAILABLE';
   return 'ERROR';

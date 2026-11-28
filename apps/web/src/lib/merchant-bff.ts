@@ -1,0 +1,131 @@
+import { assertSameOrigin, bffHost, bffJsonError, forwardToApi, newBffRequestId, readJsonBody } from './bff';
+
+/**
+ * FL10 merchant BFF: a closed allowlist of (method, path pattern) → fixed API
+ * path. Only the HttpOnly merchant session cookie is forwarded (never the
+ * visitor cookie: separate auth planes). Path parameters are validated
+ * (UUID), query keys are allowlisted and bounded, mutations require
+ * same-origin, and bodies are size-limited JSON. Authorization itself is
+ * enforced by the API (RBAC + purpose + store ownership) — never here.
+ */
+export const MERCHANT_SESSION_COOKIE = 'vaarg_merchant_session';
+const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
+
+interface MerchantRoute {
+  method: 'GET' | 'POST';
+  pattern: RegExp;
+  api: (match: RegExpMatchArray) => string;
+  query?: readonly string[];
+  body?: boolean;
+}
+
+const r = (method: 'GET' | 'POST', path: string, api: (m: RegExpMatchArray) => string, extra: Partial<MerchantRoute> = {}): MerchantRoute => ({
+  method,
+  pattern: new RegExp(`^${path}$`),
+  api,
+  ...(method === 'POST' ? { body: true } : {}),
+  ...extra,
+});
+
+export const MERCHANT_ROUTES: readonly MerchantRoute[] = [
+  r('POST', 'auth/login', () => '/v1/merchant/auth/login'),
+  r('POST', 'auth/logout', () => '/v1/merchant/auth/logout', { body: false }),
+  r('GET', 'workspace', () => '/v1/merchant/workspace'),
+  r('GET', 'dashboard', () => '/v1/merchant/dashboard', { query: ['from', 'to', 'currency'] }),
+  r('GET', 'customers', () => '/v1/merchant/customers', {
+    query: ['q', 'lifecycle', 'language', 'currency', 'minNet', 'personalization', 'marketingEmail', 'segmentId', 'sort', 'limit', 'cursor'],
+  }),
+  r('GET', `customers/(${UUID})`, (m) => `/v1/merchant/customers/${m[1]}`),
+  r('GET', `customers/(${UUID})/orders`, (m) => `/v1/merchant/customers/${m[1]}/orders`, { query: ['cursor'] }),
+  r('POST', `customers/(${UUID})/notes`, (m) => `/v1/merchant/customers/${m[1]}/notes`),
+  r('GET', 'segments', () => '/v1/merchant/segments', { query: ['archived'] }),
+  r('POST', 'segments', () => '/v1/merchant/segments'),
+  r('POST', 'segments/preview', () => '/v1/merchant/segments/preview'),
+  r('GET', `segments/(${UUID})`, (m) => `/v1/merchant/segments/${m[1]}`),
+  r('POST', `segments/(${UUID})/revisions`, (m) => `/v1/merchant/segments/${m[1]}/revisions`),
+  r('POST', `segments/(${UUID})/archive`, (m) => `/v1/merchant/segments/${m[1]}/archive`),
+  r('POST', `segments/(${UUID})/evaluate`, (m) => `/v1/merchant/segments/${m[1]}/evaluate`, { body: false }),
+  r('GET', `segments/(${UUID})/audience`, (m) => `/v1/merchant/segments/${m[1]}/audience`),
+  r('GET', 'support/cases', () => '/v1/merchant/support/cases', { query: ['status', 'priority', 'category', 'assignee', 'escalated', 'q', 'customerId', 'limit', 'cursor'] }),
+  r('POST', 'support/cases', () => '/v1/merchant/support/cases'),
+  r('GET', `support/cases/(${UUID})`, (m) => `/v1/merchant/support/cases/${m[1]}`),
+  r('POST', `support/cases/(${UUID})/(replies|notes|transition|assign|update)`, (m) => `/v1/merchant/support/cases/${m[1]}/${m[2]}`),
+  r('GET', 'settings', () => '/v1/merchant/settings'),
+  r('GET', 'settings/team', () => '/v1/merchant/settings/team'),
+  r('GET', 'settings/policies', () => '/v1/merchant/settings/policies'),
+  r('POST', 'settings/policies', () => '/v1/merchant/settings/policies'),
+  r('POST', `settings/policies/(${UUID})/(verify|archive)`, (m) => `/v1/merchant/settings/policies/${m[1]}/${m[2]}`),
+];
+
+/** Extract only the merchant session cookie as `name=value`. */
+export function readMerchantCookie(request: Request): string | null {
+  const header = request.headers.get('cookie');
+  if (!header) return null;
+  for (const part of header.split(';')) {
+    const separator = part.indexOf('=');
+    if (separator < 0) continue;
+    if (part.slice(0, separator).trim() !== MERCHANT_SESSION_COOKIE) continue;
+    const value = part.slice(separator + 1).trim();
+    return /^[A-Za-z0-9_-]{43}$/.test(value) ? `${MERCHANT_SESSION_COOKIE}=${value}` : null;
+  }
+  return null;
+}
+
+export function resolveMerchantRoute(method: string, segments: readonly string[]): { route: MerchantRoute; apiPath: string } | null {
+  const path = segments.join('/');
+  if (path.length > 200 || segments.some((s) => s === '..' || s === '.' || s.length === 0)) return null;
+  for (const route of MERCHANT_ROUTES) {
+    if (route.method !== method) continue;
+    const match = path.match(route.pattern);
+    if (match) return { route, apiPath: route.api(match) };
+  }
+  return null;
+}
+
+function buildQuery(url: URL, allowed: readonly string[] | undefined): string | null {
+  const params = new URLSearchParams();
+  for (const [key, value] of url.searchParams) {
+    if (!allowed?.includes(key)) return null;
+    if (value.length > 400 || !/^[A-Za-z0-9#:._+\-=]*$/.test(value)) return null;
+    params.append(key, value);
+  }
+  const s = params.toString();
+  return s ? `?${s}` : '';
+}
+
+export async function merchantProxy(request: Request, segments: readonly string[]): Promise<Response> {
+  const requestId = newBffRequestId();
+  let host: string;
+  try {
+    host = bffHost(request);
+  } catch {
+    return bffJsonError(400, 'bad_request', 'Invalid storefront host', requestId);
+  }
+  const resolved = resolveMerchantRoute(request.method, segments);
+  if (!resolved) return bffJsonError(404, 'not_found', 'Unknown merchant route', requestId);
+  const query = buildQuery(new URL(request.url), resolved.route.query);
+  if (query === null) return bffJsonError(400, 'bad_request', 'Invalid query', requestId);
+  let body: unknown;
+  if (resolved.route.method === 'POST') {
+    try {
+      assertSameOrigin(request);
+    } catch (error) {
+      return bffJsonError(403, 'forbidden', error instanceof Error ? error.message : 'Forbidden', requestId);
+    }
+    if (resolved.route.body) {
+      try {
+        body = await readJsonBody(request);
+      } catch (error) {
+        return bffJsonError(400, 'bad_request', error instanceof Error ? error.message : 'Invalid body', requestId);
+      }
+    }
+  }
+  return forwardToApi({
+    method: resolved.route.method,
+    apiPath: `${resolved.apiPath}${query}`,
+    host,
+    ...(body === undefined ? {} : { body }),
+    cookie: readMerchantCookie(request),
+    requestId,
+  });
+}

@@ -23,30 +23,129 @@ export const permissionSchema = z.enum([
   'consents:write',
   'sessions:manage',
   'identity:manage',
+  // FL10 — merchant CRM, segmentation, support and operations.
+  'customers:orders',
+  'customers:value',
+  'customers:memory',
+  'customers:timeline',
+  'notes:commercial:read',
+  'notes:commercial:write',
+  'notes:service:read',
+  'notes:service:write',
+  'segments:read',
+  'segments:write',
+  'audience:marketing',
+  'support:read',
+  'support:write',
+  'support:assign',
+  'support:internal',
+  'metrics:read',
+  'operations:read',
+  'settings:read',
+  'settings:write',
 ]);
 export type Permission = z.infer<typeof permissionSchema>;
 
+/**
+ * FL10 data purposes. A permission is usable only when the role is allowed
+ * the purpose it serves (minimum necessary disclosure): marketing users do
+ * not gain SERVICE (support) data and support operators do not gain
+ * PERSONALIZATION / COMMERCIAL_ANALYTICS (optional profiling).
+ */
+export const merchantDataPurposeSchema = z.enum([
+  'ADMINISTRATION',
+  'SERVICE',
+  'COMMERCIAL_ANALYTICS',
+  'PERSONALIZATION',
+  'MARKETING',
+  'OPERATIONS',
+]);
+export type MerchantDataPurpose = z.infer<typeof merchantDataPurposeSchema>;
+
+export const PERMISSION_PURPOSES: Readonly<Record<Permission, readonly MerchantDataPurpose[]>> = Object.freeze({
+  'catalog:read': ['ADMINISTRATION', 'SERVICE', 'COMMERCIAL_ANALYTICS'],
+  'catalog:sync': ['ADMINISTRATION'],
+  'customers:read': ['SERVICE', 'COMMERCIAL_ANALYTICS'],
+  'consents:read': ['SERVICE', 'COMMERCIAL_ANALYTICS', 'ADMINISTRATION'],
+  'consents:write': ['ADMINISTRATION'],
+  'sessions:manage': ['ADMINISTRATION', 'SERVICE'],
+  'identity:manage': ['ADMINISTRATION'],
+  'customers:orders': ['SERVICE', 'COMMERCIAL_ANALYTICS'],
+  'customers:value': ['COMMERCIAL_ANALYTICS'],
+  'customers:memory': ['PERSONALIZATION'],
+  'customers:timeline': ['SERVICE', 'COMMERCIAL_ANALYTICS'],
+  'notes:commercial:read': ['COMMERCIAL_ANALYTICS'],
+  'notes:commercial:write': ['COMMERCIAL_ANALYTICS'],
+  'notes:service:read': ['SERVICE'],
+  'notes:service:write': ['SERVICE'],
+  'segments:read': ['COMMERCIAL_ANALYTICS'],
+  'segments:write': ['COMMERCIAL_ANALYTICS'],
+  'audience:marketing': ['MARKETING'],
+  'support:read': ['SERVICE'],
+  'support:write': ['SERVICE'],
+  'support:assign': ['SERVICE'],
+  'support:internal': ['SERVICE'],
+  'metrics:read': ['COMMERCIAL_ANALYTICS'],
+  'operations:read': ['OPERATIONS'],
+  'settings:read': ['ADMINISTRATION', 'SERVICE'],
+  'settings:write': ['ADMINISTRATION'],
+});
+
+export const ROLE_PURPOSES: Readonly<Record<MerchantRole, readonly MerchantDataPurpose[]>> = Object.freeze({
+  owner: ['ADMINISTRATION', 'SERVICE', 'COMMERCIAL_ANALYTICS', 'PERSONALIZATION', 'MARKETING', 'OPERATIONS'],
+  marketing: ['COMMERCIAL_ANALYTICS', 'PERSONALIZATION', 'MARKETING', 'ADMINISTRATION'],
+  support: ['SERVICE', 'ADMINISTRATION'],
+});
+
 /** Server-side RBAC map. The server is the only authority for grants. */
 export const ROLE_PERMISSIONS: Readonly<Record<MerchantRole, readonly Permission[]>> = Object.freeze({
-  owner: [
+  owner: permissionSchema.options,
+  marketing: [
     'catalog:read',
     'catalog:sync',
     'customers:read',
     'consents:read',
     'consents:write',
-    'sessions:manage',
-    'identity:manage',
+    'customers:orders',
+    'customers:value',
+    'customers:memory',
+    'customers:timeline',
+    'notes:commercial:read',
+    'notes:commercial:write',
+    'segments:read',
+    'segments:write',
+    'audience:marketing',
+    'metrics:read',
   ],
-  marketing: ['catalog:read', 'catalog:sync', 'customers:read', 'consents:read', 'consents:write'],
-  support: ['catalog:read', 'sessions:manage', 'consents:read'],
+  support: [
+    'catalog:read',
+    'sessions:manage',
+    'consents:read',
+    'customers:read',
+    'customers:orders',
+    'customers:timeline',
+    'notes:service:read',
+    'notes:service:write',
+    'support:read',
+    'support:write',
+    'support:assign',
+    'support:internal',
+    'settings:read',
+  ],
 });
 
+/** A permission is effective only if granted AND its purpose is allowed for the role. */
+export function permissionAllowedForRole(role: MerchantRole, permission: Permission): boolean {
+  if (!ROLE_PERMISSIONS[role].includes(permission)) return false;
+  return PERMISSION_PURPOSES[permission].some((purpose) => ROLE_PURPOSES[role].includes(purpose));
+}
+
 export function permissionsForRole(role: MerchantRole): Permission[] {
-  return [...ROLE_PERMISSIONS[role]];
+  return ROLE_PERMISSIONS[role].filter((permission) => permissionAllowedForRole(role, permission));
 }
 
 export function roleHasPermission(role: MerchantRole, permission: Permission): boolean {
-  return ROLE_PERMISSIONS[role].includes(permission);
+  return permissionAllowedForRole(role, permission);
 }
 
 // ---------------------------------------------------------------------------

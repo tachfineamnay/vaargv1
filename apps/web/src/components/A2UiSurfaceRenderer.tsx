@@ -31,6 +31,9 @@ export interface A2UiSurfaceRendererProps {
   personalizationGranted?: boolean;
   compact?: boolean;
   onAction?: (envelope: A2UiRendererActionEnvelope) => void;
+  /** FL10/FL09: server-authorized references for SupportCard / OrderTracking. */
+  authorizedSupportReferences?: ReadonlySet<string>;
+  authorizedOrderReferences?: ReadonlySet<string>;
 }
 
 function createActionEnvelope(
@@ -93,6 +96,20 @@ function renderComponentNode(
             </p>
           ) : null}
           <a href={`/account/orders/${encodeURIComponent(orderId)}`}>{t('orders.view')}</a>
+        </section>
+      );
+    }
+    case 'SupportCard': {
+      // FL10: enum-only content (no agent free text); links into the verified support space.
+      const href = node.caseReference ? `/account/support/${encodeURIComponent(node.caseReference)}` : '/account/support';
+      return (
+        <section key={node.id} className="a2ui-support-card" data-testid="a2ui-support-card" aria-label={ariaLabel}>
+          <h3>{node.caseNumber ? t('support.caseNumber', { number: node.caseNumber }) : t('support.proposalTitle')}</h3>
+          {node.topic ? <p>{t(`support.topic.${node.topic}`)}</p> : null}
+          {node.caseStatus ? <p>{t(`support.status.${node.caseStatus}`)}</p> : null}
+          {node.proposalReference ? <p>{t('support.proposalPending')}</p> : null}
+          {node.escalationAvailable ? <p>{t('support.escalationAvailable')}</p> : null}
+          <a href={href}>{t('support.open')}</a>
         </section>
       );
     }
@@ -375,6 +392,8 @@ export function A2UiSurfaceRenderer({
   personalizationGranted,
   compact = false,
   onAction,
+  authorizedSupportReferences,
+  authorizedOrderReferences,
 }: A2UiSurfaceRendererProps): ReactElement | null {
   const validated = useMemo(() => {
     if (!sessionId || messages.length === 0) {
@@ -383,13 +402,15 @@ export function A2UiSurfaceRenderer({
     const res = applyAndValidateA2UiSurfaceMessages(messages, {
       expectedSessionId: sessionId,
       ...(personalizationGranted !== undefined ? { personalizationGranted } : {}),
+      ...(authorizedSupportReferences ? { authorizedSupportReferences } : {}),
+      ...(authorizedOrderReferences ? { authorizedOrderReferences } : {}),
     });
     if (!res.ok) {
       return { kind: 'invalid' as const, code: res.code };
     }
     const surfaces = Array.from(res.value.values());
     return surfaces.length > 0 ? { kind: 'valid' as const, surfaces } : { kind: 'empty' as const };
-  }, [sessionId, messages, personalizationGranted]);
+  }, [sessionId, messages, personalizationGranted, authorizedSupportReferences, authorizedOrderReferences]);
 
   if (validated.kind === 'empty') {
     return null;

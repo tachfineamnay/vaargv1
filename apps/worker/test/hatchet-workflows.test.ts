@@ -47,13 +47,15 @@ describe('FL06 Worker: Hatchet SDK workflow declarations, auth revalidation, bou
       'vaarg.shopify.order_history_sync',
       'vaarg.memory.consolidation',
       'vaarg.privacy.deletion_propagation',
+      'vaarg.cdp.customer_segmentation',
+      'vaarg.support.case_processing',
     ];
     expect(built.names).toEqual(expected);
-    expect(built.declarations).toHaveLength(7);
+    expect(built.declarations).toHaveLength(9);
     expect(built.declarations.map((d) => d.definition.name)).toEqual(expected);
-    // FL10/FL11 contracts stay unregistered.
+    // FL11 contracts stay unregistered.
     expect(built.names).not.toContain('vaarg.marketing.campaign_dispatch');
-    expect(built.names).not.toContain('vaarg.cdp.customer_segmentation');
+    expect(built.names).not.toContain('vaarg.marketing.campaign_preparation');
   });
 
   it('revalidates merchant delegation & role with NonRetryableError and executes bounded multi-page sweeps', async () => {

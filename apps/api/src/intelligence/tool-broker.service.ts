@@ -26,6 +26,7 @@ import {
   type WorkflowOrchestrationPort,
   buildCustomerConcurrencyKey,
   memoryCandidateSchema,
+  supportProposalPayloadSchema,
   type MemoryCandidate,
 } from '@vaarg/shared';
 import {
@@ -42,6 +43,8 @@ import {
   readCustomerMemorySummary,
   readPersonalizationGranted,
   readVerifiedOrderStatus,
+  readOwnSupportCasesForAgent,
+  resolveVerifiedPolicy,
   scopedStoreTransaction,
   submitMemoryCandidates,
   type StorefrontBinding,
@@ -628,6 +631,62 @@ export class ToolBrokerService {
           ...(input.orderRef ? { orderRef: input.orderRef } : {}),
           limit: input.limit,
         });
+      }
+
+      // ------------------------------------------------------------------
+      // FL10 support: verified customer of THIS session only; read-only or
+      // confirmation-gated proposals. No refund/cancel/order mutation exists.
+      // ------------------------------------------------------------------
+      case 'get_merchant_policy': {
+        const input = data as { kind: 'RETURN' | 'REFUND' | 'SHIPPING' | 'WARRANTY' };
+        return { resolution: await resolveVerifiedPolicy(pool, ctx.storeId, input.kind, binding.language.toLowerCase()) };
+      }
+
+      case 'get_support_case': {
+        const input = data as { caseNumber?: number };
+        const customerId = await this.verifiedCustomerForRun(ctx);
+        if (!customerId) return { authenticated: false, cases: [] };
+        return { authenticated: true, cases: await readOwnSupportCasesForAgent(pool, ctx.storeId, customerId, input.caseNumber) };
+      }
+
+      case 'propose_support_request':
+      case 'propose_support_escalation': {
+        const customerId = await this.verifiedCustomerForRun(ctx);
+        if (!customerId) return { status: 'REQUIRES_VERIFIED_CUSTOMER', proposalId: null, expiresAt: null, requiresConfirmation: true };
+        let payload: Record<string, unknown>;
+        if (capability === 'propose_support_request') {
+          const input = data as { category: string; subject: string; message: string; orderRef?: string };
+          // Agent text is untrusted: stored as a draft the customer reviews; order must be the customer's own.
+          if (input.orderRef) {
+            const owned = await scopedStoreTransaction(pool, ctx.storeId, (client) =>
+              client.query(`SELECT 1 FROM customer_orders WHERE store_id=$1 AND shopify_order_gid=$2 AND customer_id=$3`, [ctx.storeId, input.orderRef, customerId]),
+            );
+            if (!owned.rowCount) return { status: 'NOT_FOUND', proposalId: null, expiresAt: null, requiresConfirmation: true };
+          }
+          payload = supportProposalPayloadSchema.parse({ kind: 'CREATE_CASE', category: input.category, subject: input.subject, message: input.message, orderRef: input.orderRef ?? null });
+        } else {
+          const input = data as { caseNumber: number; reason: string };
+          const own = await readOwnSupportCasesForAgent(pool, ctx.storeId, customerId, input.caseNumber);
+          const target = own[0];
+          if (!target) return { status: 'NOT_FOUND', proposalId: null, expiresAt: null, requiresConfirmation: true };
+          payload = supportProposalPayloadSchema.parse({ kind: 'ESCALATE_CASE', caseId: target.caseId, reason: input.reason });
+        }
+        const proposal = await recordActionProposalRecord(pool, {
+          storeId: ctx.storeId,
+          runId: ctx.runId,
+          conversationId: ctx.conversationId,
+          sessionId: ctx.sessionId,
+          customerId,
+          proposedByRole: ctx.role,
+          proposalType: 'support_case',
+          status: 'pending_confirmation',
+          requiresConfirmation: true,
+          contextVersion: ctx.contextVersion,
+          payload,
+          correlationId: ctx.correlationId,
+          idempotencyKey: `support:${ctx.runId}:${ctx.toolCallId ?? capability}`,
+        });
+        return { status: 'PENDING_CONFIRMATION', proposalId: proposal.proposalId, expiresAt: proposal.expiresAt, requiresConfirmation: true };
       }
     }
   }

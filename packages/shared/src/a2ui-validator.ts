@@ -73,6 +73,11 @@ export interface A2UiValidationOptions {
    * components are rejected unless their reference is in this server-built set.
    */
   authorizedOrderReferences?: ReadonlySet<string>;
+  /**
+   * FL10: support case ids and pending support proposal ids authorized for the
+   * verified customer of this session. SupportCard is rejected otherwise.
+   */
+  authorizedSupportReferences?: ReadonlySet<string>;
 }
 
 const POLLUTION_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -396,6 +401,26 @@ function verifyResolvedCatalogAndUrls(
   component: ResolvedVaargA2UiComponent,
   options: A2UiValidationOptions,
 ): A2UiValidationResult<true> {
+  if (component.component === 'SupportCard') {
+    const refs = [component.caseReference, component.proposalReference ?? null].filter((r): r is string => typeof r === 'string');
+    if (refs.length === 0 || !refs.every((r) => options.authorizedSupportReferences?.has(r))) {
+      return {
+        ok: false,
+        code: 'UNAUTHORIZED_ORDER_REFERENCE',
+        message: `SupportCard "${component.id}" is not backed by a verified customer authorization`,
+        path: component.id,
+      };
+    }
+    if (component.orderReference && !options.authorizedOrderReferences?.has(component.orderReference)) {
+      return {
+        ok: false,
+        code: 'UNAUTHORIZED_ORDER_REFERENCE',
+        message: `SupportCard "${component.id}" references an unauthorized order`,
+        path: component.id,
+      };
+    }
+    return { ok: true, value: true };
+  }
   if (component.component === 'OrderTracking') {
     if (!options.authorizedOrderReferences?.has(component.orderReference)) {
       return {
@@ -595,6 +620,7 @@ function validateComponentTree(
         'EngravingConfigurator',
         'BundleBuilder',
         'OrderTracking',
+        'SupportCard',
       ]);
       if (typeof compType !== 'string' || !knownTypes.has(compType)) {
         return {

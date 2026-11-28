@@ -1,5 +1,5 @@
 import type { Logger } from 'pino';
-import { buildCustomerSyncConcurrencyKey, type WorkflowOrchestrationPort } from '@vaarg/shared';
+import { buildCrmConcurrencyKey, buildCustomerSyncConcurrencyKey, type WorkflowOrchestrationPort } from '@vaarg/shared';
 
 /**
  * FL09 bounded scheduled recovery. Each tick submits one
@@ -68,6 +68,26 @@ export function createCustomerRecoveryScheduler(options: {
             mode: 'RECOVERY',
             maxPages: 1,
             restart: false,
+          });
+          counts.submitted += 1;
+          // FL10: bounded stale-segment recomputation and support retention, same bucket idempotency.
+          await options.orchestration.submitWorkflow('vaarg.cdp.customer_segmentation', {
+            storeId,
+            idempotencyKey: `segments:${storeId}:${bucket}`,
+            correlationId: `crm-sweep-${bucket}`,
+            concurrencyKey: buildCrmConcurrencyKey(storeId),
+            segmentId: null,
+            reason: 'SCHEDULED',
+            maxSegments: 10,
+          });
+          counts.submitted += 1;
+          await options.orchestration.submitWorkflow('vaarg.support.case_processing', {
+            storeId,
+            idempotencyKey: `support-retention:${storeId}:${bucket}`,
+            correlationId: `support-retention-${bucket}`,
+            concurrencyKey: buildCrmConcurrencyKey(storeId),
+            mode: 'RETENTION',
+            maxCases: 200,
           });
           counts.submitted += 1;
         } catch {
