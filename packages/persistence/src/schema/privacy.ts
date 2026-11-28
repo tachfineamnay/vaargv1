@@ -194,6 +194,7 @@ export const anonymousConsentProjections = pgTable(
     sessionId: uuid('session_id').notNull(),
     purpose: anonymousConsentPurposeEnum('purpose').notNull(),
     granted: boolean('granted').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
     version: integer('version').notNull().default(1),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

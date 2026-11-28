@@ -244,6 +244,7 @@ export async function markWorkflowLifecycleStatus(
     storeId: string;
     executionId?: string;
     hatchetWorkflowRunId?: string;
+    catalogRoot?: { idempotencyKey: string; correlationId: string };
     status:
       | 'running'
       | 'continuation_required'
@@ -258,8 +259,10 @@ export async function markWorkflowLifecycleStatus(
   return scopedStoreTransaction(pool, params.storeId, async (client) => {
     const whereClause = params.executionId
       ? 'store_id = $1 AND execution_id = $2'
-      : 'store_id = $1 AND hatchet_workflow_run_id = $2';
-    const lookupKey = params.executionId ?? params.hatchetWorkflowRunId;
+      : params.catalogRoot
+        ? "store_id=$1 AND workflow_name='vaarg.catalog.sync' AND idempotency_key=$2 AND correlation_id=$7"
+        : 'store_id = $1 AND hatchet_workflow_run_id = $2';
+    const lookupKey = params.executionId ?? params.catalogRoot?.idempotencyKey ?? params.hatchetWorkflowRunId;
     if (!lookupKey) return null;
 
     const isTerminal =
@@ -272,13 +275,15 @@ export async function markWorkflowLifecycleStatus(
     const { rows } = await client.query(
       `UPDATE workflow_executions
           SET status = CASE
+                WHEN status IN ('completed','authorization_expired','cancelled') THEN status
                 WHEN status = 'continuation_required' AND $3 = 'completed' AND $5::jsonb IS NULL
                   THEN 'continuation_required'
                 ELSE $3
               END,
               started_at = CASE WHEN $3 = 'running' THEN COALESCE(started_at, now()) ELSE started_at END,
               completed_at = CASE WHEN $4::boolean THEN COALESCE(completed_at, now()) ELSE completed_at END,
-              result_summary = COALESCE($5::jsonb, result_summary),
+              result_summary = CASE WHEN status IN ('completed','authorization_expired','cancelled')
+                THEN result_summary ELSE COALESCE($5::jsonb, result_summary) END,
               last_error = COALESCE($6, last_error),
               updated_at = now()
         WHERE ${whereClause}
@@ -290,6 +295,7 @@ export async function markWorkflowLifecycleStatus(
         isTerminal,
         params.resultSummary ? JSON.stringify(redactStructuredRecord(params.resultSummary)) : null,
         params.errorMessage ? redactSensitiveText(params.errorMessage, 500) : null,
+        ...(params.catalogRoot ? [params.catalogRoot.correlationId] : []),
       ],
     );
     const row = rows[0] as Record<string, unknown> | undefined;

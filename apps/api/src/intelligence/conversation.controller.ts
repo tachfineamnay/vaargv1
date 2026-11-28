@@ -168,9 +168,8 @@ export class ConversationController {
         : undefined;
 
     const abortController = new AbortController();
-    request.raw.once('close', () => abortController.abort());
+    reply.raw.once('close', () => abortController.abort());
 
-    reply.hijack();
     await this.conversations.streamRunAgUiEvents({
       tenant,
       session,
@@ -180,6 +179,7 @@ export class ConversationController {
       afterSeqQuery,
       rawResponse: reply.raw,
       abortSignal: abortController.signal,
+      onReady: () => reply.hijack(),
     });
   }
 

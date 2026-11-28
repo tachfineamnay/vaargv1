@@ -16,7 +16,7 @@ import { ValkeyClient } from '../src/infra/valkey-client.js';
  */
 
 function makeService(opts: {
-  valkeyEval?: (script: string, numKeys: number, ...args: string[]) => Promise<string | number>;
+  valkeyEval?: (script: string, numKeys: number, ...args: string[]) => Promise<unknown>;
   countEvents?: (
     pool: Pool,
     params: { storeId: string; bucketKey: string; windowSeconds: number },
@@ -41,22 +41,15 @@ function makeService(opts: {
 }
 
 // Stub the persistence ledger count via module mock is overkill; instead we
-// rely on `countAbuseLimitEvents` being called through the real import. We
+// rely on `admitAbuseOperation` being called through the real import. We
 // stub it here by intercepting via vi.mock of the persistence module.
 vi.mock('@vaarg/persistence', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@vaarg/persistence')>();
   return {
     ...actual,
-    countAbuseLimitEvents: vi.fn(
-      async (
-        _pool: unknown,
-        params: { storeId: string; bucketKey: string; windowSeconds: number },
-      ) =>
-        params.bucketKey.includes('aggregate')
-          ? (globalThis as unknown as { __aggCount?: number }).__aggCount ?? 0
-          : 0,
+    admitAbuseOperation: vi.fn(async (_pool, params) =>
+      !params.deniedByValkey && ((globalThis as { __aggCount?: number }).__aggCount ?? 0) < 60,
     ),
-    recordAbuseDecision: vi.fn(async () => undefined),
     assertEnforcementAvailable: actual.assertEnforcementAvailable,
   };
 });
@@ -67,14 +60,14 @@ describe('FL07-FIX AbuseLimitService.enforce (distributed enforcement)', () => {
   it('allows an operation when neither identity nor aggregate limit is exceeded', async () => {
     const service = makeService({
       // Valkey works and returns a fresh counter.
-      valkeyEval: async () => 1,
+      valkeyEval: async () => [1, 1],
     });
     await expect(service.enforce(STORE, 'merchant_login', 'user-a@example.com')).resolves.toBeUndefined();
   });
 
   it('returns 429 when the identity limit is exceeded', async () => {
     const service = makeService({
-      valkeyEval: async () => 99, // exceeds merchant_login identity limit of 5
+      valkeyEval: async () => [1, 99], // exceeds merchant_login identity limit of 5
     });
     await expect(service.enforce(STORE, 'merchant_login', 'user-a@example.com')).rejects.toMatchObject({
       status: 429,
@@ -106,13 +99,13 @@ describe('FL07-FIX AbuseLimitService.enforce (distributed enforcement)', () => {
       },
     });
     // Make the PG fallback throw too.
-    const { countAbuseLimitEvents } = await import('@vaarg/persistence');
-    vi.mocked(countAbuseLimitEvents).mockRejectedValue(new Error('pg down'));
+    const { admitAbuseOperation } = await import('@vaarg/persistence');
+    vi.mocked(admitAbuseOperation).mockRejectedValue(new Error('pg down'));
 
     // assertEnforcementAvailable(false) throws AppError.unavailable (HTTP 503).
     await expect(service.enforce(STORE, 'run_create', 'session-1')).rejects.toMatchObject({
       status: 503,
     });
-    vi.mocked(countAbuseLimitEvents).mockClear();
+    vi.mocked(admitAbuseOperation).mockClear();
   });
 });

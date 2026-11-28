@@ -31,6 +31,7 @@ const persistenceMocks = vi.hoisted(() => ({
   getOwnedAgentRun: vi.fn(),
   getConversationWithBoundedHistory: vi.fn(),
   listActionProposalsForRun: vi.fn(),
+  publishActionProposalAtomic: vi.fn(),
   updateActionProposalResolution: vi.fn(),
   finalizeMasterRunAndAcceptMessage: vi.fn(),
   markRunPublishedExperienceRevision: vi.fn(async () => undefined),
@@ -49,6 +50,7 @@ vi.mock('@vaarg/persistence', async (original) => ({
   getOwnedAgentRun: persistenceMocks.getOwnedAgentRun,
   getConversationWithBoundedHistory: persistenceMocks.getConversationWithBoundedHistory,
   listActionProposalsForRun: persistenceMocks.listActionProposalsForRun,
+  publishActionProposalAtomic: persistenceMocks.publishActionProposalAtomic,
   updateActionProposalResolution: persistenceMocks.updateActionProposalResolution,
   finalizeMasterRunAndAcceptMessage: persistenceMocks.finalizeMasterRunAndAcceptMessage,
   markRunPublishedExperienceRevision: persistenceMocks.markRunPublishedExperienceRevision,
@@ -202,129 +204,92 @@ describe('FL07 API — Non-Mutating GET, Confinement Attestation, Non-Gemini Del
     expect(fakeConvService.publishRunComposition).not.toHaveBeenCalled();
   });
 
-  it('verifies HMAC runtime attestation and enforces non-Gemini specialist provider policy on subagent-start', async () => {
-    const attestationRegistry = new ConfinementAttestationRegistry();
-    const deepseekPolicies = ProviderPolicyRegistry.fromEnv({
-      DEEPSEEK_API_KEY: 'sk-deepseek-direct-verified-key-0123456789',
-      VAARG_DEFAULT_MODEL_PROVIDER: 'deepseek',
-      VAARG_DEFAULT_MODEL_NAME: 'deepseek-chat',
-    });
-
-    const bridgeController = new HermesBridgeController(
-      { getPool: () => ({}) } as unknown as DatabaseClient,
-      {} as unknown as ToolBrokerService,
-      deepseekPolicies,
-      BRIDGE_SECRET,
-      attestationRegistry,
-    );
-
-    const nowMs = Date.now();
-    const attestPayload = {
-      runtimeInstanceId: 'hermes-prod-1',
-      hermesVersion: '0.23.4',
-      pluginVersion: '1.1.0',
-      activeHooks: [
-        'pre_tool_call',
-        'pre_api_request',
-        'post_api_request',
-        'subagent_start',
-        'subagent_stop',
-      ],
-      registeredCapabilities: [...ACTIVE_TOOL_CAPABILITIES],
-      forbiddenToolsBlocked: true,
-      timestampMs: nowMs,
-    };
-
-    const authReq = {
-      headers: { authorization: `Bearer ${BRIDGE_SECRET}` },
-    } as unknown as FastifyRequest;
-
-    // 1. Rejects invalid signature
-    await expect(
-      bridgeController.attestRuntimeConfinement(
-        { ...attestPayload, signature: 'a'.repeat(64) },
-        authReq,
-      ),
-    ).rejects.toThrow();
-    expect(attestationRegistry.hasFreshAttestation()).toBe(false);
-
-    // 2. Accepts valid HMAC signature and certifies registry
-    const validSig = signRuntimeAttestationPayload(BRIDGE_SECRET, attestPayload);
-    const attestOut = await bridgeController.attestRuntimeConfinement(
-      { ...attestPayload, signature: validSig },
-      authReq,
-    );
-    expect(attestOut.preventiveHooksVerified).toBe(true);
-    expect(attestationRegistry.hasFreshAttestation()).toBe(true);
-
-    // 3. Subagent start returns verified Anthropic provider + model (zero Gemini fallback!)
-    const ticket = issueRunBridgeTicket(BRIDGE_SECRET, {
-      storeId,
-      rootRunId: runId,
-      conversationId,
-      sessionId,
-      preventiveHooksVerified: true,
-      ttlMs: 60_000,
-    });
-    persistenceMocks.reserveChildDelegationRun.mockResolvedValueOnce({
-      runId: '00000000-0000-4000-8000-000000000099',
-      role: 'discovery',
-      depth: 1,
-    });
-
-    const childOut = await bridgeController.registerSubagentStart(
-      {
-        bridgeTicket: ticket,
-        parentHermesSessionId: 'hermes-sess-fl07',
-        childHermesSessionId: 'hermes-child-1',
-        delegationId: 'del-1',
-        role: 'discovery',
-        depth: 1,
+  it('uses the publication header key on the explicit POST execution path', async () => {
+    persistenceMocks.getOwnedAgentRun.mockResolvedValue(baseRun);
+    persistenceMocks.getConversationWithBoundedHistory.mockResolvedValue({ messages: [] });
+    persistenceMocks.listActionProposalsForRun.mockResolvedValue([{
+      proposalId, proposalType: 'experience_composition', status: 'proposed',
+      payload: {
+        sessionId, contextVersion: 2, experienceRevision: 1, mode: 'ssr',
+        adaptationReason: 'initial', freshness: '2026-11-27T12:00:00Z',
+        sections: [{ id: 'products', component: 'ProductGrid', title: 'Products', products: [] }],
       },
-      authReq,
-    );
-    expect(childOut).toEqual({
-      allowed: true,
-      childRunId: '00000000-0000-4000-8000-000000000099',
-      role: 'discovery',
-      depth: 1,
-      provider: 'deepseek',
-      model: 'deepseek-chat',
+    }]);
+    persistenceMocks.publishActionProposalAtomic.mockImplementation(async (_pool, args) => {
+      if (args.idempotencyKey !== 'publication-from-header') throw new Error('Missing header key');
+      return {
+        published: true, replayed: true, runId, proposalId, contextVersion: 2, experienceRevision: 8,
+        composition: { sessionId, contextVersion: 2, experienceRevision: 8, mode: 'ssr', adaptationReason: 'initial',
+          freshness: '2026-11-27T12:00:00Z',
+          sections: [{ id: 'products', component: 'ProductGrid', title: 'Products', products: [] }],
+        },
+      };
     });
+    const service = new ConversationService(
+      { getPool: () => ({}) } as unknown as DatabaseClient,
+      { getContext: async () => sampleContext } as unknown as ExperienceService,
+      {} as AgentPort, ProviderPolicyRegistry.fromEnv({}), undefined, abuseLimitStub,
+    );
+    const controller = new ConversationController(
+      service, { resolve: async () => tenant } as never, [],
+      { current: async () => activeSession } as never,
+      { get: async () => ({ consents: emptyConsentState() }) } as never,
+      {} as never, {} as WorkflowOrchestrationPort,
+    );
+    await expect(controller.publishRunComposition(runId, {}, { headers: {
+      host: tenant.host, origin: `https://${tenant.host}`, cookie: `vaarg_visitor_session=${'x'.repeat(43)}`,
+      'idempotency-key': 'publication-from-header',
+    } } as unknown as FastifyRequest)).resolves.toMatchObject({
+      published: true, replayed: true, experienceRevision: 8,
+    });
+  });
 
-    // 4. Forbidden provider (OpenRouter) is rejected at strict Zod schema boundary
-    await expect(
-      bridgeController.registerSubagentStart(
-        {
-          bridgeTicket: ticket,
-          parentHermesSessionId: 'hermes-sess-fl07',
-          childHermesSessionId: 'hermes-child-2',
-          delegationId: 'del-2',
-          role: 'discovery',
-          depth: 1,
-          provider: 'openrouter',
-          model: 'deepseek/deepseek-chat',
-        },
-        authReq,
-      ),
-    ).rejects.toThrow(/Invalid subagent-start payload/);
-
-    // 5. Unconfigured provider (Gemini without GEMINI_API_KEY) fails closed without fallback
-    await expect(
-      bridgeController.registerSubagentStart(
-        {
-          bridgeTicket: ticket,
-          parentHermesSessionId: 'hermes-sess-fl07',
-          childHermesSessionId: 'hermes-child-3',
-          delegationId: 'del-3',
-          role: 'discovery',
-          depth: 1,
-          provider: 'gemini',
-          model: 'gemini-2.5-flash',
-        },
-        authReq,
-      ),
-    ).rejects.toThrow(/MODEL_PROVIDER_NOT_CONFIGURED/);
+  it('binds the challenge to the configured runtime and keeps delegation disabled after attestation', async () => {
+    vi.stubEnv('HERMES_API_URL', 'http://hermes.example.test');
+    vi.stubEnv('HERMES_EXPECTED_RUNTIME_INSTANCE', 'hermes-test-1');
+    vi.stubEnv('HERMES_EXPECTED_CONFIGURATION_SHA256', 'a'.repeat(64));
+    vi.stubEnv('HERMES_EXPECTED_TOOL_ALLOWLIST', 'search_catalog');
+    try {
+      const registry = new ConfinementAttestationRegistry();
+      const controller = new HermesBridgeController(
+        { getPool: () => ({}) } as unknown as DatabaseClient,
+        {} as ToolBrokerService, ProviderPolicyRegistry.fromEnv({}), BRIDGE_SECRET, registry,
+      );
+      const auth = { headers: { authorization: `Bearer ${BRIDGE_SECRET}` } } as unknown as FastifyRequest;
+      const { nonce, binding } = controller.requestRuntimeChallenge(auth);
+      const payload = {
+        nonce, binding, runtimeInstanceId: binding.runtimeInstanceId, hermesVersion: binding.hermesVersion,
+        pluginVersion: binding.pluginVersion,
+        activeHooks: ['pre_tool_call', 'pre_api_request', 'post_api_request', 'subagent_start', 'subagent_stop'],
+        registeredCapabilities: [...ACTIVE_TOOL_CAPABILITIES],
+        forbiddenToolsBlocked: true, timestampMs: Date.now(),
+      };
+      await expect(controller.attestRuntimeConfinement({ ...payload, signature: '0'.repeat(64) }, auth))
+        .rejects.toThrow('INVALID_RUNTIME_ATTESTATION');
+      const wrong = { ...payload, binding: { ...binding, endpoint: 'http://other.example.test' } };
+      await expect(controller.attestRuntimeConfinement({
+        ...wrong, signature: signRuntimeAttestationPayload(BRIDGE_SECRET, wrong),
+      }, auth)).rejects.toThrow('INVALID_RUNTIME_ATTESTATION');
+      const signed = { ...payload, signature: signRuntimeAttestationPayload(BRIDGE_SECRET, payload) };
+      await expect(controller.attestRuntimeConfinement(signed, auth)).resolves.toMatchObject({
+        attested: true, preventiveHooksVerified: false,
+      });
+      await expect(controller.attestRuntimeConfinement(signed, auth)).rejects.toThrow('INVALID_RUNTIME_ATTESTATION');
+      expect(registry.hasFreshAttestation({ ...binding, runtimeInstanceId: 'some-other-instance' })).toBe(false);
+      const request = {
+        bridgeTicket: issueRunBridgeTicket(BRIDGE_SECRET, {
+          storeId, rootRunId: runId, conversationId, sessionId, preventiveHooksVerified: true,
+          runtime: { ...binding, nonce }, ttlMs: 60_000,
+        }),
+        parentHermesSessionId: 'hermes-sess-fl07', childHermesSessionId: 'hermes-child-1',
+        delegationId: 'del-1', role: 'discovery', depth: 1,
+      };
+      await expect(controller.registerSubagentStart(request, auth)).rejects.toThrow('UNSAFE_RUNTIME_CONFINEMENT');
+      await expect(controller.registerSubagentStart({ ...request, provider: 'openrouter' }, auth))
+        .rejects.toThrow('Invalid subagent-start payload');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('streams official AG-UI 1.0.5 SSE frames with Last-Event-ID replay and resync_required recovery', async () => {
@@ -358,6 +323,12 @@ describe('FL07 API — Non-Mutating GET, Confinement Attestation, Non-Gemini Del
             timestamp: Date.now(),
           },
         },
+      ],
+      minRetainedSeq: 5,
+      latestEventSeq: 6,
+      resyncRequired: true,
+    }).mockResolvedValueOnce({
+      events: [
         {
           eventSeq: 6,
           eventId: `${runId}:6`,
@@ -373,7 +344,7 @@ describe('FL07 API — Non-Mutating GET, Confinement Attestation, Non-Gemini Del
       ],
       minRetainedSeq: 5,
       latestEventSeq: 6,
-      resyncRequired: true,
+      resyncRequired: false,
     });
 
     const chunks: string[] = [];

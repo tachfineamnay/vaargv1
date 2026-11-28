@@ -35,6 +35,7 @@ export const WORKFLOW_EXECUTION_STATUSES = [
   'submitted',
   'running',
   'continuation_required',
+  'authorization_expired',
   'completed',
   'failed',
   'cancelled',
@@ -67,6 +68,7 @@ export const catalogSyncWorkflowInputSchema = z
     /** Original catalog generation this run/continuation is bound to. */
     generation: z.string().uuid().optional(),
     maxPages: z.number().int().min(1).max(250).default(50),
+    rootIdempotencyKey: z.string().min(1).max(200).optional(),
     continuationIndex: z.number().int().min(0).max(50).default(0),
     maxContinuations: z.number().int().min(0).max(50).default(10),
   })

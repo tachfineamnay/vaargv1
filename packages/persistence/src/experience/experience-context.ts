@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 import {
+  AppError,
   applyConsentWithdrawal,
   emptyConsentState,
   emptyExplorationCriteria,
@@ -9,6 +10,7 @@ import {
   type InteractionEvent,
   type InteractionIngestResult,
 } from '@vaarg/shared';
+import { readAnonymousConsentState } from '../privacy/anonymous-consent.js';
 import { scopedCatalogTransaction, scopedStoreTransaction } from '../commerce/scope.js';
 
 /**
@@ -76,9 +78,29 @@ export async function lockActiveExperience(client: PoolClient, storeId: string, 
   const customerId = identity.rows[0]?.customer_id ?? null;
   if (customerId) await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`experience:${storeId}:${customerId}`]);
   const active = await client.query<{ customer_id: string | null }>(
-    `SELECT customer_id FROM visitor_sessions WHERE store_id=$1 AND session_id=$2 AND status='active' AND expires_at>now() FOR UPDATE`, [storeId, sessionId]);
-  if (!active.rows[0] || active.rows[0].customer_id !== customerId) throw new Error('SESSION_NOT_ACTIVE');
+    `SELECT customer_id FROM visitor_sessions WHERE store_id=$1 AND session_id=$2 AND status='active' AND expires_at>clock_timestamp() FOR UPDATE`, [storeId, sessionId]);
+  if (!active.rows[0] || active.rows[0].customer_id !== customerId) throw AppError.unauthorized('SESSION_NOT_ACTIVE');
   return customerId;
+}
+
+/** Call under the session/identity lock when authorizing a derived-state writer. */
+export async function readExperienceConsent(
+  client: PoolClient,
+  storeId: string,
+  sessionId: string,
+  customerId: string | null,
+): Promise<ConsentState> {
+  const consent = emptyConsentState();
+  if (!customerId) return { ...consent, ...await readAnonymousConsentState(client, storeId, sessionId) };
+
+  const { rows } = await client.query<{ purpose: keyof ConsentState; granted: boolean }>(
+    'SELECT purpose, granted FROM marketing_permissions WHERE store_id=$1 AND customer_id=$2',
+    [storeId, customerId],
+  );
+  for (const row of rows) {
+    if (Object.hasOwn(consent, row.purpose)) consent[row.purpose] = row.granted;
+  }
+  return consent;
 }
 
 function toContext(
@@ -160,11 +182,15 @@ export async function loadExperienceContext(
   pool: Pool,
   scope: ExperienceScope,
   session: SessionBinding,
-  consent: ConsentState = emptyConsentState(),
+  _consent: ConsentState = emptyConsentState(),
 ): Promise<ExperienceContext> {
   return scopedCatalogTransaction(pool, scope, async (client) => {
+    const customerId = await lockActiveExperience(client, scope.storeId, session.sessionId);
+    const consent = await readExperienceConsent(client, scope.storeId, session.sessionId, customerId);
     const row = await readRevision(client, scope, session.sessionId);
-    return toContext(scope, session, consent, isExpired(row) && row ? { ...row, state: {} } : row);
+    const context = toContext(scope, { ...session, customerId }, consent,
+      isExpired(row) && row ? { ...row, state: {} } : row);
+    return consent.personalization ? context : { ...context, intentSignals: [], recentlyViewed: [] };
   });
 }
 
@@ -186,17 +212,12 @@ export async function ingestInteractionEvents(
   options: IngestOptions,
 ): Promise<InteractionIngestResult & { context: ExperienceContext }> {
   const retentionMs = options.retentionMs ?? DEFAULT_RETENTION_MS;
-  const consent: ConsentState = emptyConsentState();
-  // Consent is projected by the caller for linked customers; for the
-  // reducer we only need the personalization flag.
-  if (session.status !== 'active') throw new Error('SESSION_NOT_ACTIVE');
+  if (session.status !== 'active') throw AppError.unauthorized('SESSION_NOT_ACTIVE');
 
   return scopedCatalogTransaction(pool, scope, async (client) => {
     const customerId = await lockActiveExperience(client, scope.storeId, session.sessionId);
-    const permission = customerId ? await client.query<{ granted: boolean }>(
-      `SELECT granted FROM marketing_permissions WHERE store_id=$1 AND customer_id=$2 AND purpose='personalization'`,
-      [scope.storeId, customerId]) : null;
-    const personal = options.personalizationGranted && permission?.rows[0]?.granted === true;
+    const consent = await readExperienceConsent(client, scope.storeId, session.sessionId, customerId);
+    const personal = consent.personalization === true;
     // Locked read: concurrent ingestion/withdrawal serializes here.
     const locked = await readRevisionForUpdate(client, scope, session.sessionId);
     const expired = isExpired(locked);
@@ -204,7 +225,8 @@ export async function ingestInteractionEvents(
     // Active-session + revision locks serialize first-write and expiry races;
     // the strict CAS still guards the exact version observed.
     const before = expired && locked ? { ...locked, state: {} } : locked;
-    const current = toContext(scope, session, consent, before);
+    const context = toContext(scope, { ...session, customerId }, consent, before);
+    const current = personal ? context : { ...context, intentSignals: [], recentlyViewed: [] };
     if (
       options.expectedContextVersion !== undefined &&
       options.expectedContextVersion !== current.contextVersion
@@ -406,11 +428,16 @@ export async function publishExperienceRevision(
   scope: ExperienceScope,
   sessionId: string,
   expectedContextVersion: number,
+  requiresPersonalization = false,
 ): Promise<{ experienceRevision: number } | null> {
   return scopedCatalogTransaction(pool, scope, async (client) => {
     // FIX09: publication requires the authoritative version AND an active
     // session identity at publication time.
-    await lockActiveExperience(client, scope.storeId, sessionId);
+    const customerId = await lockActiveExperience(client, scope.storeId, sessionId);
+    if (requiresPersonalization) {
+      const consent = await readExperienceConsent(client, scope.storeId, sessionId, customerId);
+      if (!consent.personalization) return null;
+    }
     // Bootstrap version zero proposals as well as previously ingested contexts.
     await client.query(`INSERT INTO experience_revisions (store_id,session_id,state,context_version,experience_revision,expires_at)
       VALUES ($1,$2,'{}',0,0,now()+interval '7 days') ON CONFLICT DO NOTHING`, [scope.storeId, sessionId]);

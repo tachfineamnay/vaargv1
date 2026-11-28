@@ -6,6 +6,7 @@ import {
   loadGeminiEmbeddingConfig,
   type GeminiEmbeddingConfig,
 } from '../src/embeddings/gemini.js';
+import type { claimProviderAdmission } from '../src/intelligence/provider-admission.js';
 import { EmbeddingUnavailableError, chunkBatch } from '@vaarg/shared';
 
 const baseConfig: GeminiEmbeddingConfig = {
@@ -16,16 +17,21 @@ const baseConfig: GeminiEmbeddingConfig = {
   batchSize: 8,
   timeoutMs: 1000,
   maxRetries: 2,
+  maxCostPerRequestUsd: 0.01,
+  maxRequestBytes: 32768,
 };
+
+const billing = { admit: async () => true, settle: async () => undefined };
+const storeId = '00000000-0000-4000-8000-000000000001';
+const query = { admission: { storeId, scopeKey: 'FR:FR', purpose: 'query_embedding' as const } };
+const documents = { admission: { storeId, scopeKey: 'FR:FR', purpose: 'document_embedding' as const } };
 
 function okResponse(count: number, dimension: number): Response {
   return new Response(
     JSON.stringify({
-      content: {
-        embeddings: Array.from({ length: count }, () => ({
-          values: Array.from({ length: dimension }, (_, index) => index / 1000),
-        })),
-      },
+      embeddings: Array.from({ length: count }, () => ({
+        values: Array.from({ length: dimension }, (_, index) => index / 1000),
+      })),
     }),
     { status: 200, headers: { 'content-type': 'application/json' } },
   );
@@ -34,7 +40,7 @@ function okResponse(count: number, dimension: number): Response {
 describe('FL05 Gemini embedding adapter (no paid calls in tests)', () => {
   it('reports NOT_CONFIGURED without a key and never calls the network', async () => {
     const fetchImpl = vi.fn();
-    const adapter = new GeminiEmbeddingAdapter({ ...baseConfig, apiKey: undefined }, { fetchImpl });
+    const adapter = new GeminiEmbeddingAdapter({ ...baseConfig, apiKey: undefined }, { ...billing, fetchImpl });
     expect(adapter.availability()).toBe('NOT_CONFIGURED');
     expect(adapter.identity()).toBeNull();
     await expect(adapter.embedQuery('silver ring')).rejects.toBeInstanceOf(EmbeddingUnavailableError);
@@ -55,7 +61,7 @@ describe('FL05 Gemini embedding adapter (no paid calls in tests)', () => {
 
   it('embeds batches with identity, content hashes and exact dimension', async () => {
     const fetchImpl = vi.fn(async () => okResponse(3, 768));
-    const adapter = new GeminiEmbeddingAdapter(baseConfig, { fetchImpl });
+    const adapter = new GeminiEmbeddingAdapter(baseConfig, { ...billing, fetchImpl });
     expect(adapter.availability()).toBe('READY');
     expect(adapter.identity()).toEqual({
       provider: 'gemini',
@@ -63,7 +69,7 @@ describe('FL05 Gemini embedding adapter (no paid calls in tests)', () => {
       modelVersion: 'v1',
       dimension: 768,
     });
-    const result = await adapter.embedDocuments(['one', 'two', 'three']);
+    const result = await adapter.embedDocuments(['one', 'two', 'three'], documents);
     expect(result.vectors).toHaveLength(3);
     expect(result.vectors[0]).toHaveLength(768);
     expect(result.contentHashes.every((hash) => /^[0-9a-f]{64}$/.test(hash))).toBe(true);
@@ -79,9 +85,9 @@ describe('FL05 Gemini embedding adapter (no paid calls in tests)', () => {
       const body = JSON.parse(String(init?.body)) as { requests: unknown[] };
       return okResponse(body.requests.length, 768);
     });
-    const adapter = new GeminiEmbeddingAdapter(baseConfig, { fetchImpl }); // batchSize 8
+    const adapter = new GeminiEmbeddingAdapter(baseConfig, { ...billing, fetchImpl }); // batchSize 8
     const texts = Array.from({ length: 20 }, (_, index) => `doc ${index}`);
-    const result = await adapter.embedDocuments(texts);
+    const result = await adapter.embedDocuments(texts, documents);
     expect(result.vectors).toHaveLength(20);
     expect(fetchImpl).toHaveBeenCalledTimes(3); // 8 + 8 + 4
     expect(chunkBatch(texts, 8).map((batch) => batch.length)).toEqual([8, 8, 4]);
@@ -90,17 +96,17 @@ describe('FL05 Gemini embedding adapter (no paid calls in tests)', () => {
   it('rejects wrong-dimension and malformed provider payloads', async () => {
     const wrongDim = vi.fn(
       async () =>
-        new Response(JSON.stringify({ content: { embeddings: [{ values: [0.1, 0.2] }] } }), {
+        new Response(JSON.stringify({ embeddings: [{ values: [0.1, 0.2] }] }), {
           status: 200,
         }),
     );
-    const adapter = new GeminiEmbeddingAdapter(baseConfig, { fetchImpl: wrongDim, sleepImpl: async () => undefined });
-    await expect(adapter.embedQuery('x')).rejects.toThrow('EMBEDDING_DIMENSION_MISMATCH');
+    const adapter = new GeminiEmbeddingAdapter(baseConfig, { ...billing, fetchImpl: wrongDim, sleepImpl: async () => undefined });
+    await expect(adapter.embedQuery('x', query)).rejects.toThrow('EMBEDDING_DIMENSION_MISMATCH');
     expect(wrongDim).toHaveBeenCalledTimes(1); // dimension errors are not retried
 
     const malformed = vi.fn(async () => new Response(JSON.stringify({ nope: true }), { status: 200 }));
-    const adapter2 = new GeminiEmbeddingAdapter(baseConfig, { fetchImpl: malformed, sleepImpl: async () => undefined });
-    await expect(adapter2.embedQuery('x')).rejects.toThrow('EMBEDDING_INVALID_RESPONSE');
+    const adapter2 = new GeminiEmbeddingAdapter(baseConfig, { ...billing, fetchImpl: malformed, sleepImpl: async () => undefined });
+    await expect(adapter2.embedQuery('x', query)).rejects.toThrow('EMBEDDING_INVALID_RESPONSE');
   });
 
   it('retries retryable HTTP statuses with backoff, then surfaces the failure', async () => {
@@ -112,9 +118,9 @@ describe('FL05 Gemini embedding adapter (no paid calls in tests)', () => {
     });
     const adapter = new GeminiEmbeddingAdapter(
       { ...baseConfig, maxRetries: 2 },
-      { fetchImpl, sleepImpl },
+      { ...billing, fetchImpl, sleepImpl },
     );
-    await expect(adapter.embedQuery('x')).rejects.toThrow('EMBEDDING_HTTP_429');
+    await expect(adapter.embedQuery('x', query)).rejects.toThrow('EMBEDDING_HTTP_429');
     expect(calls).toBe(3); // first try + 2 retries
     expect(sleepImpl).toHaveBeenCalledTimes(2);
   });
@@ -122,8 +128,8 @@ describe('FL05 Gemini embedding adapter (no paid calls in tests)', () => {
   it('does not retry non-retryable client errors', async () => {
     const sleepImpl = vi.fn(async () => undefined);
     const fetchImpl = vi.fn(async () => new Response('{}', { status: 403 }));
-    const adapter = new GeminiEmbeddingAdapter(baseConfig, { fetchImpl, sleepImpl });
-    await expect(adapter.embedQuery('x')).rejects.toThrow('EMBEDDING_HTTP_403');
+    const adapter = new GeminiEmbeddingAdapter(baseConfig, { ...billing, fetchImpl, sleepImpl });
+    await expect(adapter.embedQuery('x', query)).rejects.toThrow('EMBEDDING_HTTP_403');
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(sleepImpl).not.toHaveBeenCalled();
   });
@@ -139,21 +145,40 @@ describe('FL05 Gemini embedding adapter (no paid calls in tests)', () => {
         });
       }),
     );
-    const adapter = new GeminiEmbeddingAdapter(baseConfig, { fetchImpl });
+    const adapter = new GeminiEmbeddingAdapter(baseConfig, { ...billing, fetchImpl });
     const already = new AbortController();
     already.abort();
-    await expect(adapter.embedQuery('x', { signal: already.signal })).rejects.toThrow('ABORTED');
+    await expect(adapter.embedQuery('x', { ...query, signal: already.signal })).rejects.toThrow('ABORTED');
 
     const during = new AbortController();
-    const pending = adapter.embedQuery('y', { signal: during.signal });
+    const pending = adapter.embedQuery('y', { ...query, signal: during.signal });
+    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(1));
     during.abort();
     await expect(pending).rejects.toThrow('ABORTED');
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
+  it('separates query cache entries by store and reserves each retry before transport', async () => {
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce(new Response('', { status: 503 }))
+      .mockImplementation(async () => okResponse(1, 768));
+    const admit = vi.fn(async (_params: Parameters<typeof claimProviderAdmission>[1]) => true);
+    const settle = vi.fn(async () => undefined);
+    const adapter = new GeminiEmbeddingAdapter(baseConfig, { fetchImpl, admit, settle, sleepImpl: async () => {} });
+    await adapter.embedQuery('shared phrase', query);
+    await adapter.embedQuery('shared phrase', query);
+    await adapter.embedQuery('shared phrase', {
+      admission: { ...query.admission, storeId: '00000000-0000-4000-8000-000000000002' },
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(new Set(admit.mock.calls.map(([call]) => call.providerCallId)).size).toBe(3);
+    expect(settle).toHaveBeenCalledTimes(3);
+    expect(settle).toHaveBeenLastCalledWith(expect.objectContaining({ measuredCostUsd: null }));
+  });
+
   it('enforces the bounded batch size', async () => {
     const fetchImpl = vi.fn();
-    const adapter = new GeminiEmbeddingAdapter(baseConfig, { fetchImpl });
+    const adapter = new GeminiEmbeddingAdapter(baseConfig, { ...billing, fetchImpl });
     await expect(adapter.embedDocuments(Array.from({ length: 257 }, () => 'x'))).rejects.toThrow(
       'EMBEDDING_BATCH_TOO_LARGE',
     );

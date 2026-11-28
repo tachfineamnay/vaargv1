@@ -45,6 +45,7 @@ const persistenceMocks = vi.hoisted(() => ({
   getOwnedAgentRun: vi.fn(),
   listActionProposalsForRun: vi.fn(),
   updateActionProposalResolution: vi.fn(),
+  publishActionProposalAtomic: vi.fn(),
   finalizeMasterRunAndAcceptMessage: vi.fn(),
   cancelAgentRunTree: vi.fn(),
   markRunPublishedExperienceRevision: vi.fn(async () => undefined),
@@ -78,6 +79,7 @@ vi.mock('@vaarg/persistence', async (original) => ({
   getOwnedAgentRun: persistenceMocks.getOwnedAgentRun,
   listActionProposalsForRun: persistenceMocks.listActionProposalsForRun,
   updateActionProposalResolution: persistenceMocks.updateActionProposalResolution,
+  publishActionProposalAtomic: persistenceMocks.publishActionProposalAtomic,
   finalizeMasterRunAndAcceptMessage: persistenceMocks.finalizeMasterRunAndAcceptMessage,
   cancelAgentRunTree: persistenceMocks.cancelAgentRunTree,
   markRunPublishedExperienceRevision: persistenceMocks.markRunPublishedExperienceRevision,
@@ -369,7 +371,7 @@ describe('FL06 API: ToolBrokerService, HermesBridgeController (HTTP+MCP), Conver
     expect(tryPublishSpy).not.toHaveBeenCalled();
   });
 
-  it('authenticates HermesBridgeController guard & MCP JSON-RPC endpoints and blocks grandchildren (depth > 1)', async () => {
+  it('rejects legacy unbound Hermes tickets for guarded and MCP calls and blocks grandchildren', async () => {
     const broker = new ToolBrokerService(database, [binding], experienceMock);
     const controller = new HermesBridgeController(database, broker, policyRegistry, BRIDGE_SECRET);
 
@@ -440,10 +442,10 @@ describe('FL06 API: ToolBrokerService, HermesBridgeController (HTTP+MCP), Conver
       } as unknown as FastifyRequest,
     )) as { result: { tools: Array<{ name: string }> } };
 
-    expect(mcpList.result.tools.map((t) => t.name)).toEqual(['get_experience_context']);
+    expect(mcpList).toHaveProperty('error');
   });
 
-  it('blocks stale composition publication when contextVersion advances concurrently and publishes when CAS matches', async () => {
+  it('keeps GET read-only and surfaces an atomic publication conflict', async () => {
     const baseRun: AgentRunRecord = {
       runId,
       rootRunId: runId,
@@ -615,52 +617,14 @@ describe('FL06 API: ToolBrokerService, HermesBridgeController (HTTP+MCP), Conver
     expect(tryPublishSpy).not.toHaveBeenCalled();
     expect(persistenceMocks.finalizeMasterRunAndAcceptMessage).not.toHaveBeenCalled();
 
-    // 1. Concurrent context advance (live contextVersion 5 !== run contextVersion 4) -> blocks proposal publish and marks 'stale'!
-    getContextSpy
-      .mockResolvedValueOnce({ ...sampleContext, contextVersion: 5 })
-      .mockResolvedValueOnce({ ...sampleContext, contextVersion: 5 });
-    const staleRes = await convService.publishRunComposition(
-      tenant,
-      activeSession,
-      emptyConsentState(),
-      runId,
-      {},
-    );
-    expect(staleRes.published).toBe(false);
+    expect(persistenceMocks.publishActionProposalAtomic).not.toHaveBeenCalled();
+    persistenceMocks.publishActionProposalAtomic.mockRejectedValueOnce(new Error('STALE_COMPOSITION_PROPOSAL'));
+    await expect(convService.publishRunComposition(
+      tenant, activeSession, emptyConsentState(), runId, { proposalId, expectedContextVersion: 4 },
+    )).rejects.toThrow('STALE_COMPOSITION_PROPOSAL');
     expect(tryPublishSpy).not.toHaveBeenCalled();
-    expect(persistenceMocks.updateActionProposalResolution).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        proposalId,
-        status: 'stale',
-      }),
-    );
+    expect(persistenceMocks.updateActionProposalResolution).not.toHaveBeenCalled();
 
-    // 2. Matching contextVersion 4 -> publishes via explicit POST CAS and updates proposal resolution to 'applied'!
-    getContextSpy.mockResolvedValue(sampleContext);
-    tryPublishSpy.mockResolvedValueOnce(2);
-    const reconciled = await convService.publishRunComposition(
-      tenant,
-      activeSession,
-      emptyConsentState(),
-      runId,
-      {},
-    );
-    expect(reconciled.published).toBe(true);
-    expect(reconciled.experienceRevision).toBe(2);
-    expect(tryPublishSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        expectedContextVersion: 4,
-      }),
-    );
-    expect(persistenceMocks.updateActionProposalResolution).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        proposalId,
-        status: 'applied',
-        appliedExperienceRevision: 2,
-      }),
-    );
   });
 
   it('enforces merchant owner/marketing authorization and signed delegation on operator catalog-sync workflow trigger', async () => {

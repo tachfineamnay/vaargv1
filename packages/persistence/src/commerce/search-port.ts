@@ -242,7 +242,11 @@ class PostgresSearchPort implements SearchPort {
           if (this.embeddingIdentity && (this.embeddingIdentity.provider !== identity.provider || this.embeddingIdentity.model !== identity.model || this.embeddingIdentity.modelVersion !== identity.modelVersion || this.embeddingIdentity.dimension !== identity.dimension)) throw new Error('EMBEDDING_IDENTITY_MISMATCH');
           queryVector = await this.embedding.embedQuery(
             normalizedQuery,
-            signal ? { signal } : {},
+            {
+              ...(signal ? { signal } : {}),
+              admission: { storeId: scope.storeId, purpose: 'query_embedding',
+                scopeKey: `${scope.storeId}:${scope.country}:${scope.language}` },
+            },
           );
           if (
             !Array.isArray(queryVector) ||
@@ -250,20 +254,12 @@ class PostgresSearchPort implements SearchPort {
             queryVector.some((value) => typeof value !== 'number' || !Number.isFinite(value))
           ) {
             queryVector = null;
-            if (request.mode === 'semantic') {
-              return this.notConfigured('semantic', request, generatedAt, signal);
-            }
           }
         } catch (error) {
           if (signal?.aborted) throw error;
-          if (request.mode === 'semantic') {
-            return this.notConfigured('semantic', request, generatedAt, signal);
-          }
           // hybrid/contextual: degrade to lexical channels below.
           queryVector = null;
         }
-      } else if (request.mode === 'semantic') {
-        return this.notConfigured('semantic', request, generatedAt, signal);
       }
     }
 
@@ -272,7 +268,7 @@ class PostgresSearchPort implements SearchPort {
     // contextual only when a text query exists (empty ILIKE would match
     // everything). Vector joins when a valid query vector was produced.
     const lexicalQuery = request.mode !== 'contextual' || normalizedQuery.length > 0;
-    if (lexicalQuery && (request.mode === 'lexical' || request.mode === 'hybrid' || request.mode === 'contextual' || queryVector)) {
+    if (lexicalQuery && (request.mode === 'lexical' || request.mode === 'hybrid' || request.mode === 'contextual' || request.mode === 'semantic')) {
       channels.push('fts', 'trigram');
     }
     if (queryVector) channels.push('vector');
@@ -305,7 +301,7 @@ class PostgresSearchPort implements SearchPort {
 
     // Honest status: catalog freshness wins; a hybrid/contextual request
     // whose vector channel was unavailable reports DEGRADED_LEXICAL.
-    const degraded = !queryVector && (request.mode === 'hybrid' || request.mode === 'contextual');
+    const degraded = !queryVector && request.mode !== 'lexical';
     const status: SearchResult['status'] =
       freshness.status === 'NOT_SYNCED' || freshness.status === 'IN_PROGRESS'
         ? freshness.status

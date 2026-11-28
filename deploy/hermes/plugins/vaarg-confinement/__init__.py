@@ -1,17 +1,8 @@
 """VAARG V1 Confinement & ToolBroker Bridge Plugin for NousResearch/hermes-agent v0.23.4.
 
-Provides:
-1. Preventive LLM call reservation (`pre_api_request`) and post-call usage reconciliation
-   (`post_api_request`) against VAARG's PostgreSQL shared parent+child budget authority.
-2. Child specialist registration (`subagent_start` / `subagent_stop`) enforcing max depth 1,
-   max 3 concurrent children, specialist role binding, and verified run provider/model policy
-   with zero hardcoded provider or model fallbacks (FL07 T00.2).
-3. Defense-in-depth tool denylist (`pre_tool_call`) blocking shell, filesystem, code execution,
-   browsing, web, SQL, Docker, autonomous memory, and admin tools.
-4. Cryptographic HMAC-SHA256 confinement attestation (`POST /internal/v1/hermes-bridge/guard/runtime-attest`)
-   proving preventive hooks and ToolBroker confinement are active (FL07 T00.4).
-5. Authenticated forwarding of the 10 VAARG ToolBroker capabilities over the private internal
-   network (`POST /internal/v1/hermes-bridge/tools/invoke`).
+The pinned provider and delegation observers cannot authorize or block paid
+requests. VAARG admission remains disabled for this runtime. The preventive
+turn and tool hooks below also veto inference turns and delegation locally.
 """
 
 from __future__ import annotations
@@ -302,10 +293,15 @@ def _resolve_verified_model_policy(
     return None
 
 
-def _on_pre_tool_call(event: dict[str, Any]) -> dict[str, Any] | None:
-    _attest_runtime_confinement(False)
-    tool_name = str(event.get("tool_name") or event.get("name") or "")
-    if tool_name in FORBIDDEN_TOOLS:
+def _on_pre_llm_call(**_event: Any) -> dict[str, Any]:
+    return {
+        "action": "block",
+        "message": "UNSAFE_RUNTIME_CONFINEMENT: VAARG has disabled inference for this runtime.",
+    }
+
+
+def _on_pre_tool_call(tool_name: str = "", **_event: Any) -> dict[str, Any] | None:
+    if tool_name in FORBIDDEN_TOOLS or tool_name == "delegate_task":
         return {
             "action": "block",
             "message": f"FORBIDDEN_RUNTIME_TOOL: {tool_name} is disabled by VAARG confinement policy.",
@@ -331,14 +327,14 @@ def _on_pre_api_request(event: dict[str, Any]) -> dict[str, Any] | None:
         }
     provider, model = resolved
 
-    # FIX04: echo VAARG's stable provider-call id so the reservation dedupes
-    # to ONE reservation per logical provider call (no double reservation).
-    headers = (event.get("headers") or {})
-    provider_call_id = (
-        headers.get("X-Vaarg-Provider-Call-Id")
-        or headers.get("x-vaarg-provider-call-id")
-        or ""
-    ).strip()
+    # Observer correlation uses the upstream request identity, never a run header.
+    request_id = str(event.get("api_request_id") or "")
+    if not request_id:
+        return None
+    provider_call_id = str(uuid.uuid5(
+        uuid.NAMESPACE_OID,
+        f"{session_id}:{request_id}:{event.get('retry_count', 0)}",
+    ))
 
     reserve_payload: dict[str, Any] = {
         "bridgeTicket": ticket,
@@ -380,7 +376,9 @@ def _on_post_api_request(event: dict[str, Any]) -> None:
     if resolved is None:
         return
     provider, model = resolved
-    usage = event.get("usage") or {}
+    usage = event.get("usage")
+    if not isinstance(usage, dict) or "input_tokens" not in usage or "output_tokens" not in usage:
+        return
     payload: dict[str, Any] = {
         "bridgeTicket": ticket,
         "reservationId": reservation_id,
@@ -513,6 +511,7 @@ def _make_broker_handler(capability_name: str):
 
 
 def register(ctx: Any) -> None:
+    ctx.register_hook("pre_llm_call", _on_pre_llm_call)
     ctx.register_hook("pre_tool_call", _on_pre_tool_call)
     ctx.register_hook("pre_api_request", _on_pre_api_request)
     ctx.register_hook("post_api_request", _on_post_api_request)

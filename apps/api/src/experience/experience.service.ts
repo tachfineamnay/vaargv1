@@ -30,7 +30,6 @@ import {
   searchResultSchema,
   storefrontSearchResponseSchema,
   visitorSessionSchema,
-  withinCompositionLimits,
   type EmbeddingPort,
   type SearchPort,
 } from '@vaarg/shared';
@@ -41,6 +40,7 @@ import {
   createSearchPort,
   createGeminiEmbeddingPort,
   loadExperienceContext,
+  withdrawPersonalization,
   ingestInteractionEvents,
   loadGeminiEmbeddingConfig,
   publishExperienceRevision,
@@ -48,8 +48,6 @@ import {
   resetExploration,
   resolveProductSummaries,
   scopedStoreTransaction,
-  withdrawPersonalization,
-  checkProviderAdmission,
   type StorefrontBinding,
 } from '@vaarg/persistence';
 import { TenantContextResolver } from '../tenant/tenant-context.resolver.js';
@@ -106,7 +104,10 @@ export class ExperienceService {
   ) {
     // Provider-independent ports over PostgreSQL. The Gemini adapter reports
     // NOT_CONFIGURED without an operator key — never a fake vector path.
-    this.embedding = createGeminiEmbeddingPort(loadGeminiEmbeddingConfig());
+    this.embedding = createGeminiEmbeddingPort(loadGeminiEmbeddingConfig(), {
+      pool: this.database.getPool(),
+      beforeQuery: (storeId) => this.abuseLimit.enforce(storeId, 'public_retrieval', null),
+    });
     this.searchPort = createSearchPort({
       pool: this.database.getPool(),
       embedding: this.embedding,
@@ -242,29 +243,7 @@ export class ExperienceService {
       { sessionId: session.sessionId, status: session.status, customerId: session.customerId },
       consent,
     );
-    if (
-      !this.personalizationOf(consent) &&
-      (context.intentSignals.length > 0 || context.recentlyViewed.length > 0)
-    ) {
-      return this.clearDerivedIfWithdrawn(tenant, session, consent);
-    }
-    // PostgreSQL remains authoritative; do not repopulate a cache across withdrawal.
     return context;
-  }
-
-  /** Durable clear of derived personalization state after withdrawal. */
-  private async clearDerivedIfWithdrawn(
-    tenant: ExperienceTenantScope,
-    session: VisitorSession,
-    consent: ConsentState,
-  ): Promise<ExperienceContext> {
-    const cleared = await withdrawPersonalization(
-      this.database.getPool(),
-      this.scopeOf(tenant),
-      { sessionId: session.sessionId, status: session.status, customerId: session.customerId },
-    );
-    await this.contextCache.invalidate(tenant.storeId, session.sessionId);
-    return experienceContextSchema.parse({ ...cleared, consent });
   }
 
   // -------------------------------------------------------------------------
@@ -357,7 +336,7 @@ export class ExperienceService {
     query: ParsedExperienceSearchQuery,
   ): Promise<SearchResult> {
     const context = await this.getContext(tenant, session, consent);
-    const personalization = this.personalizationOf(consent);
+    const personalization = this.personalizationOf(context.consent);
     const request: SearchRequest = searchRequestSchema.parse({
       scope: { storeId: tenant.storeId, country: tenant.country, language: tenant.language },
       mode: query.mode,
@@ -389,10 +368,15 @@ export class ExperienceService {
           }
         : { categories: [], collections: [], products: [] },
     });
-    if (query.mode === 'contextual') return this.searchPort.contextualSearch(request);
-    if (query.mode === 'semantic') return this.searchPort.semanticSearch(request);
-    if (query.mode === 'hybrid') return this.searchPort.hybridSearch(request);
-    return this.searchPort.lexicalSearch(request);
+    const result = query.mode === 'contextual'
+      ? await this.searchPort.contextualSearch(request)
+      : query.mode === 'semantic'
+        ? await this.searchPort.semanticSearch(request)
+        : query.mode === 'hybrid'
+          ? await this.searchPort.hybridSearch(request)
+          : await this.searchPort.lexicalSearch(request);
+    if (query.mode === 'contextual') await this.assertPersonalizationCurrent(tenant, session, context);
+    return result;
   }
 
   /** Public bounded catalog search: tenant-only, no visitor identity or proxy target. */
@@ -402,33 +386,6 @@ export class ExperienceService {
       constraints: { available: query.available, currency: tenant.currency, priceMin: query.priceMin,
         priceMax: query.priceMax, collection: query.collection, productType: query.productType,
         vendor: query.vendor, attributes: query.attribute ? [query.attribute] : [] } });
-
-    // FIX05: hybrid mode invokes the embedding provider. Gate it behind the
-    // durable provider admission ledger so an unconfigured/unauthorized/
-    // expired provider allocation fails closed instead of silently degrading.
-    if (query.mode === 'hybrid') {
-      // FL07-FIX: paid retrieval enforces distributed abuse limits (aggregate
-      // store cap) and fails closed if enforcement is unavailable.
-      await this.abuseLimit.enforce(tenant.storeId, 'public_retrieval', null);
-      const embeddingIdentity = this.embedding.identity();
-      if (!embeddingIdentity) {
-        // No provider configured: hybrid degrades to the lexical channel
-        // (honest DEGRADED_LEXICAL status, never a fake vector path).
-        const lexical = await this.searchPort.lexicalSearch(request);
-        return this.finalizeStorefront(lexical, scope);
-      }
-      const admission = await checkProviderAdmission(this.database.getPool(), {
-        storeId: tenant.storeId,
-        purpose: 'storefront_hybrid_search',
-        provider: embeddingIdentity.provider,
-        model: embeddingIdentity.model,
-        scopeKey: `${tenant.storeId}:${tenant.country}:${tenant.language}`,
-      });
-      if (!admission.admitted) {
-        // Fail closed: no admission allocation ⇒ hybrid is not permitted.
-        throw AppError.forbidden(`PROVIDER_ADMISSION_DENIED: ${admission.reason}`);
-      }
-    }
 
     const result = query.mode === 'hybrid' ? await this.searchPort.hybridSearch(request) : await this.searchPort.lexicalSearch(request);
     return this.finalizeStorefront(result, scope);
@@ -454,7 +411,7 @@ export class ExperienceService {
     input: { limit: number; seedProductRef?: string | undefined },
   ): Promise<RecommendationResult> {
     const context = await this.getContext(tenant, session, consent);
-    const personalization = this.personalizationOf(consent);
+    const personalization = this.personalizationOf(context.consent);
     const request: RecommendationRequest = {
       limit: input.limit,
       constraints: { available: true, attributes: context.exploration.attributes },
@@ -506,7 +463,7 @@ export class ExperienceService {
     input: { comparisonRefs?: string[] | undefined; publish: boolean },
   ): Promise<AdaptiveComposition> {
     const context = await this.getContext(tenant, session, consent);
-    const personalization = this.personalizationOf(consent);
+    const personalization = this.personalizationOf(context.consent);
     const proposal = await composeExperience(
       { pool: this.database.getPool(), recommendations: this.recommendationService },
       {
@@ -518,7 +475,10 @@ export class ExperienceService {
           : {}),
       },
     );
-    if (!input.publish) return proposal;
+    if (!input.publish) {
+      await this.assertPersonalizationCurrent(tenant, session, context);
+      return proposal;
+    }
 
     // Re-validate the context version BEFORE publishing: a composition for
     // an obsolete contextVersion must never receive a new experienceRevision
@@ -528,6 +488,7 @@ export class ExperienceService {
       this.scopeOf(tenant),
       session.sessionId,
       proposal.contextVersion,
+      personalization,
     ).catch((error: unknown) => {
       if (error instanceof Error && error.message === 'SESSION_NOT_ACTIVE') throw AppError.conflict('Session is no longer active');
       throw error;
@@ -642,43 +603,6 @@ export class ExperienceService {
     return experienceContextSchema.parse(result.context);
   }
 
-  async tryPublishCompositionProposal(params: {
-    storeId: string;
-    country: string;
-    language: string;
-    currency: string;
-    sessionId: string;
-    expectedContextVersion: number;
-    composition: AdaptiveComposition;
-  }): Promise<number | null> {
-    const validated = adaptiveCompositionSchema.parse(params.composition);
-    if (!withinCompositionLimits(validated)) {
-      throw AppError.unprocessable('COMPOSITION_LIMITS_EXCEEDED');
-    }
-    if (
-      validated.sessionId !== params.sessionId ||
-      validated.contextVersion !== params.expectedContextVersion
-    ) {
-      return null;
-    }
-    const published = await publishExperienceRevision(
-      this.database.getPool(),
-      {
-        storeId: params.storeId,
-        country: params.country,
-        language: params.language,
-        currency: params.currency,
-      },
-      params.sessionId,
-      params.expectedContextVersion,
-    );
-    if (published) {
-      await this.contextCache.invalidate(params.storeId, params.sessionId);
-      return published.experienceRevision;
-    }
-    return null;
-  }
-
   private buildCapabilitiesFromScope(scope: ExperienceCapabilityScope): ExperienceCapabilities {
     return {
       searchCatalog: request => this.searchCatalog(request, scope),
@@ -695,7 +619,7 @@ export class ExperienceService {
     const parsed = searchRequestSchema.parse({
       ...request,
       scope: { storeId: verified.tenant.storeId, country: verified.tenant.country, language: verified.tenant.language },
-      context: verified.personalizationGranted ? {
+      context: this.personalizationOf(context.consent) ? {
         categories: context.intentSignals.filter(s => s.kind === 'category_selected').map(s => s.subject).slice(0, 5),
         collections: context.intentSignals.filter(s => s.kind === 'collection_viewed').map(s => s.subject).slice(0, 5),
         products: context.intentSignals.filter(s => s.kind === 'product_viewed').map(s => s.subject).slice(0, 5),
@@ -705,6 +629,7 @@ export class ExperienceService {
       : parsed.mode === 'lexical' ? await this.searchPort.lexicalSearch(parsed)
       : parsed.mode === 'contextual' ? await this.searchPort.contextualSearch(parsed)
       : await this.searchPort.hybridSearch(parsed);
+    await this.assertPersonalizationCurrent(verified.tenant, verified.session, context);
     return searchResultSchema.parse(result);
   }
 
@@ -714,28 +639,46 @@ export class ExperienceService {
   }
 
   private async getRecommendations(request: RecommendationRequest, scope: ExperienceCapabilityScope): Promise<RecommendationResult> {
-    const { tenant, session, consent, personalizationGranted } = await this.resolveCapabilityScope(scope);
+    const { tenant, session, consent } = await this.resolveCapabilityScope(scope);
     const context = await this.getContext(tenant, session, consent);
+    const personalizationGranted = this.personalizationOf(context.consent);
     const parsed = recommendationRequestSchema.parse({ ...request,
       signals: personalizationGranted ? context.intentSignals.map(({kind, subject, weight}) => ({kind, subject, weight})) : [],
       contextVersion: context.contextVersion,
     });
-    return recommendationResultSchema.parse(await this.recommendationService.recommend(parsed,
-      { storeId: tenant.storeId, country: tenant.country, language: tenant.language }, { personalizationGranted }));
+    const result = await this.recommendationService.recommend(parsed,
+      { storeId: tenant.storeId, country: tenant.country, language: tenant.language }, { personalizationGranted });
+    await this.assertPersonalizationCurrent(tenant, session, context);
+    return recommendationResultSchema.parse(result);
   }
 
   private async proposeExperienceComposition(
     input: { reason?: string | undefined; limit?: number | undefined },
     scope: ExperienceCapabilityScope,
   ): Promise<AdaptiveComposition> {
-    const { tenant, session, consent, personalizationGranted } = await this.resolveCapabilityScope(scope);
+    const { tenant, session, consent } = await this.resolveCapabilityScope(scope);
     const parsed = capabilityCompositionInputSchema.parse(input);
     const context = await this.getContext(tenant, session, consent);
-    return adaptiveCompositionSchema.parse(await composeExperience(
+    const proposal = await composeExperience(
       { pool: this.database.getPool(), recommendations: this.recommendationService },
       { scope: { storeId: tenant.storeId, country: tenant.country, language: tenant.language }, context,
-        personalizationGranted, ...(parsed.reason ? { reason: parsed.reason } : {}) },
-    ));
+        personalizationGranted: this.personalizationOf(context.consent),
+        ...(parsed.reason ? { reason: parsed.reason } : {}) },
+    );
+    await this.assertPersonalizationCurrent(tenant, session, context);
+    return adaptiveCompositionSchema.parse(proposal);
+  }
+
+  private async assertPersonalizationCurrent(
+    tenant: ExperienceTenantScope,
+    session: VisitorSession,
+    context: ExperienceContext,
+  ): Promise<void> {
+    if (!this.personalizationOf(context.consent)) return;
+    const live = await this.getContext(tenant, session, context.consent);
+    if (!this.personalizationOf(live.consent) || live.contextVersion !== context.contextVersion) {
+      throw AppError.conflict('Personalization context has changed');
+    }
   }
 
   private async updateExplicitCriteria(
@@ -752,8 +695,9 @@ export class ExperienceService {
     },
     scope: ExperienceCapabilityScope,
   ): Promise<ExperienceContext> {
-    const { tenant, session, consent, personalizationGranted } = await this.resolveCapabilityScope(scope);
+    const { tenant, session, consent } = await this.resolveCapabilityScope(scope);
     const context = await this.getContext(tenant, session, consent);
+    const personalizationGranted = this.personalizationOf(context.consent);
     const parsed = capabilityCriteriaInputSchema.parse(input);
     const filters = {
       ...context.exploration,

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   ConcurrencyLimitStrategy,
   CreateTaskWorkflow,
@@ -37,6 +38,7 @@ import {
   resolveMerchantSessionId,
   resolveStorefront,
   runEmbeddingJob,
+  settleAbandonedProviderCalls,
   verifyCatalogDelegation,
   withStoreContext,
   type RateLimitClient,
@@ -58,7 +60,9 @@ export interface HatchetWorkflowRuntimeDeps {
     binding: StorefrontBinding,
     action: 'start' | 'step',
     signal: AbortSignal | undefined,
-  ) => Promise<{ status: string; completedAt: Date | null }>;
+    expectedGeneration?: string,
+    jobId?: string,
+  ) => Promise<{ status: string; completedAt: Date | null; generation?: string }>;
   workflowOrchestration?: WorkflowOrchestrationPort;
   /** Override for reading the current catalog generation (test seam). */
   readCatalogGeneration?: (
@@ -71,6 +75,16 @@ export interface WorkflowTaskExecutionContext {
   workflowRunId?: string;
   signal?: AbortSignal;
   cancelled?: () => boolean;
+}
+
+async function persistLifecycle(pool: Pool, params: Parameters<typeof markWorkflowLifecycleStatus>[1]) {
+  const updated = await markWorkflowLifecycleStatus(pool, params);
+  if (!updated) throw new Error('WORKFLOW_LIFECYCLE_RECORD_MISSING');
+}
+
+function catalogPageJobId(storeId: string, key: string, page: number): string {
+  const hex = createHash('sha256').update(JSON.stringify([storeId, key, page])).digest('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
 export async function runCatalogSyncWorkflowHandler(
@@ -96,7 +110,7 @@ export async function runCatalogSyncWorkflowHandler(
   // Revalidate signed operator delegation + live merchant role in PostgreSQL
   let claims;
   try {
-    claims = verifyCatalogDelegation(input.delegationTicket, deps.delegationSecret);
+    claims = verifyCatalogDelegation(input.delegationTicket, deps.delegationSecret, { allowExpired: true });
   } catch {
     throw new NonRetryableError('UNAUTHORIZED: Invalid or expired catalog delegation ticket');
   }
@@ -110,6 +124,25 @@ export async function runCatalogSyncWorkflowHandler(
     binding.language !== input.language
   ) {
     throw new NonRetryableError('UNAUTHORIZED: Storefront binding mismatch');
+  }
+
+  const rootKey = input.rootIdempotencyKey ?? input.idempotencyKey.replace(/:cont:\d+$/, '');
+  if (claims.expiresAt <= Date.now()) {
+    const output = catalogSyncWorkflowOutputSchema.parse({
+      status: 'CONTINUATION_REQUIRED', pagesProcessed: 0, finalSyncStatus: 'authorization_expired',
+      completedAt: null, continuationDispatched: false, nextExecutionId: null,
+    });
+    if (execCtx.workflowRunId) {
+      await persistLifecycle(deps.pool, {
+        storeId: input.storeId, hatchetWorkflowRunId: execCtx.workflowRunId,
+        status: 'authorization_expired', resultSummary: output,
+      });
+      if (input.continuationIndex > 0) await persistLifecycle(deps.pool, {
+        storeId: input.storeId, catalogRoot: { idempotencyKey: rootKey, correlationId: input.correlationId },
+        status: 'authorization_expired', resultSummary: output,
+      });
+    }
+    return output;
   }
 
   const authorize =
@@ -131,40 +164,40 @@ export async function runCatalogSyncWorkflowHandler(
   }
 
   if (execCtx.workflowRunId) {
-    await markWorkflowLifecycleStatus(deps.pool, {
+    await persistLifecycle(deps.pool, {
       storeId: input.storeId,
       hatchetWorkflowRunId: execCtx.workflowRunId,
       status: 'running',
-    }).catch(() => null);
+    });
   }
 
   const runPage =
     deps.executeCatalogPage ??
-    ((b: StorefrontBinding, action: 'start' | 'step', sig: AbortSignal | undefined) =>
-      executeCatalogStep(deps.pool, deps.rateClient!, b, deps.env, action, sig));
+    ((b: StorefrontBinding, action: 'start' | 'step', sig: AbortSignal | undefined,
+      expectedGeneration?: string, jobId?: string) =>
+      executeCatalogStep(deps.pool, deps.rateClient!, b, deps.env, action, sig, jobId, expectedGeneration));
 
-  if (input.initiateNewSweep) {
-    await runPage(binding, 'start', execCtx.signal);
+  if (input.initiateNewSweep && input.generation) {
+    throw new NonRetryableError('CATALOG_GENERATION_MISMATCH: A continuation cannot start a sweep');
   }
-
-  // Bind this run to the original catalog generation. A root sweep captures
-  // the generation it started; a continuation must verify it still matches
-  // so an intervening new sweep cannot silently redirect it.
-  const readGeneration =
-    deps.readCatalogGeneration ??
-    ((pool: Pool, raw: { storeId: string; country: string; language: string }) =>
-      getCatalogGeneration(pool, raw));
-  const rawGeneration = await readGeneration(deps.pool, {
-    storeId: input.storeId,
-    country: input.country,
-    language: input.language,
-  }).catch(() => null);
-  if (input.generation && rawGeneration !== input.generation) {
-    throw new NonRetryableError(
-      'CATALOG_GENERATION_MISMATCH: Continuation is bound to an original generation that a newer sweep has superseded',
-    );
+  const start = input.initiateNewSweep
+    ? await runPage(binding, 'start', execCtx.signal, undefined, claims.jobId)
+    : null;
+  const readGeneration = deps.readCatalogGeneration ?? getCatalogGeneration;
+  const observed = start?.generation ?? (deps.executeCatalogPage && !deps.readCatalogGeneration
+    ? input.generation ?? undefined
+    : await readGeneration(deps.pool, input));
+  if (input.generation && observed !== input.generation) {
+    throw new NonRetryableError('CATALOG_GENERATION_MISMATCH: Continuation generation superseded');
   }
-  const boundGeneration = input.generation ?? rawGeneration;
+  const boundGeneration = input.generation ?? observed ?? (
+    !deps.executeCatalogPage && input.continuationIndex === 0
+      ? (await runPage(binding, 'start', execCtx.signal, undefined, claims.jobId)).generation
+      : undefined
+  );
+  if (!boundGeneration && !deps.executeCatalogPage) {
+    throw new NonRetryableError('CATALOG_GENERATION_MISSING: A catalog sweep must be started first');
+  }
 
   let pagesProcessed = 0;
   let finalSyncStatus = 'in_progress';
@@ -175,7 +208,17 @@ export async function runCatalogSyncWorkflowHandler(
       throw new Error('CANCELLED: Catalog sync workflow cancelled');
     }
 
-    const stepResult = await runPage(binding, 'step', execCtx.signal);
+    if (claims.expiresAt <= Date.now()) {
+      finalSyncStatus = 'authorization_expired';
+      break;
+    }
+    const stepResult = await runPage(binding, 'step', execCtx.signal, boundGeneration,
+      catalogPageJobId(input.storeId, input.idempotencyKey, pagesProcessed)).catch((error: unknown) => {
+      if (error instanceof Error && error.message === 'CATALOG_GENERATION_MISMATCH') {
+        throw new NonRetryableError(error.message);
+      }
+      throw error;
+    });
     pagesProcessed += 1;
     finalSyncStatus = stepResult.status;
     completedAt = stepResult.completedAt;
@@ -198,9 +241,9 @@ export async function runCatalogSyncWorkflowHandler(
     input.continuationIndex < input.maxContinuations &&
     !authorizationExpired
   ) {
-    const rootKey = input.idempotencyKey.replace(/:cont:\d+$/, '');
     const nextIndex = input.continuationIndex + 1;
-    const nextIdempotencyKey = `${rootKey}:cont:${nextIndex}`.slice(0, 200);
+    const suffix = `:cont:${nextIndex}`;
+    const nextIdempotencyKey = `${rootKey.slice(0, 200 - suffix.length)}${suffix}`;
     const nextExec = await deps.workflowOrchestration.submitWorkflow('vaarg.catalog.sync', {
       storeId: input.storeId,
       country: input.country,
@@ -217,6 +260,7 @@ export async function runCatalogSyncWorkflowHandler(
       generation: boundGeneration ?? undefined,
       maxPages: input.maxPages,
       continuationIndex: nextIndex,
+      rootIdempotencyKey: rootKey,
       maxContinuations: input.maxContinuations,
     });
     continuationDispatched = true;
@@ -246,15 +290,23 @@ export async function runCatalogSyncWorkflowHandler(
         ? 'authorization_expired'
         : continuationDispatched
           ? 'continuation_required'
-          : 'running';
+          : 'continuation_required';
 
   if (execCtx.workflowRunId) {
-    await markWorkflowLifecycleStatus(deps.pool, {
+    await persistLifecycle(deps.pool, {
       storeId: input.storeId,
       hatchetWorkflowRunId: execCtx.workflowRunId,
       status: rootLifecycleStatus,
       resultSummary: output as unknown as Record<string, unknown>,
-    }).catch(() => null);
+    });
+  }
+
+  if (execCtx.workflowRunId && input.continuationIndex > 0 &&
+      (rootLifecycleStatus === 'completed' || rootLifecycleStatus === 'authorization_expired')) {
+    await persistLifecycle(deps.pool, {
+      storeId: input.storeId, catalogRoot: { idempotencyKey: rootKey, correlationId: input.correlationId },
+      status: rootLifecycleStatus, resultSummary: output as unknown as Record<string, unknown>,
+    });
   }
 
   return output;
@@ -274,15 +326,15 @@ export async function runEmbeddingRefreshWorkflowHandler(
   const input = parsed.data;
 
   if (execCtx.workflowRunId) {
-    await markWorkflowLifecycleStatus(deps.pool, {
+    await persistLifecycle(deps.pool, {
       storeId: input.storeId,
       hatchetWorkflowRunId: execCtx.workflowRunId,
       status: 'running',
-    }).catch(() => null);
+    });
   }
 
   const geminiConfig = loadGeminiEmbeddingConfig(deps.env);
-  const embeddingPort = createGeminiEmbeddingPort(geminiConfig);
+  const embeddingPort = createGeminiEmbeddingPort(geminiConfig, { pool: deps.pool });
 
   const result = await runEmbeddingJob(
     deps.pool,
@@ -293,6 +345,7 @@ export async function runEmbeddingRefreshWorkflowHandler(
       language: input.language,
     },
     {
+      admissionPurpose: 'background_reindex',
       batchSize: input.batchSize,
       maxDocuments: input.maxDocuments,
       ...(execCtx.signal ? { signal: execCtx.signal } : {}),
@@ -308,12 +361,12 @@ export async function runEmbeddingRefreshWorkflowHandler(
   });
 
   if (execCtx.workflowRunId) {
-    await markWorkflowLifecycleStatus(deps.pool, {
+    await persistLifecycle(deps.pool, {
       storeId: input.storeId,
       hatchetWorkflowRunId: execCtx.workflowRunId,
       status: 'completed',
       resultSummary: output as unknown as Record<string, unknown>,
-    }).catch(() => null);
+    });
   }
 
   return output;
@@ -334,16 +387,17 @@ export async function runRetentionCleanupWorkflowHandler(
   const asOf = input.asOfIso ? new Date(input.asOfIso) : new Date();
 
   if (execCtx.workflowRunId) {
-    await markWorkflowLifecycleStatus(deps.pool, {
+    await persistLifecycle(deps.pool, {
       storeId: input.storeId,
       hatchetWorkflowRunId: execCtx.workflowRunId,
       status: 'running',
-    }).catch(() => null);
+    });
   }
 
   const [experienceDeletedCount, intelligencePurged] = await Promise.all([
     purgeExpiredExperience(deps.pool, input.storeId),
     purgeExpiredIntelligenceData(deps.pool, input.storeId, asOf),
+    settleAbandonedProviderCalls(deps.pool, input.storeId),
   ]);
 
   const output = retentionCleanupWorkflowOutputSchema.parse({
@@ -354,12 +408,12 @@ export async function runRetentionCleanupWorkflowHandler(
   });
 
   if (execCtx.workflowRunId) {
-    await markWorkflowLifecycleStatus(deps.pool, {
+    await persistLifecycle(deps.pool, {
       storeId: input.storeId,
       hatchetWorkflowRunId: execCtx.workflowRunId,
       status: 'completed',
       resultSummary: output as unknown as Record<string, unknown>,
-    }).catch(() => null);
+    });
   }
 
   return output;

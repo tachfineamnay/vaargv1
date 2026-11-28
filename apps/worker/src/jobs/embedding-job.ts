@@ -20,7 +20,7 @@ export function createEmbeddingJob(pool: Pool, env: NodeJS.ProcessEnv): JobDefin
     async handler(context) {
       const bindings = loadStorefrontBindings(env);
       if (bindings.length === 0) return; // no configured storefronts: nothing to embed
-      const embedding = createGeminiEmbeddingPort(loadGeminiEmbeddingConfig(env));
+      const embedding = createGeminiEmbeddingPort(loadGeminiEmbeddingConfig(env), { pool });
       const seen = new Set<string>();
       for (const binding of bindings) {
         if (context.signal?.aborted) throw new Error('ABORTED');

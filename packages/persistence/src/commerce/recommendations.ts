@@ -1,5 +1,5 @@
 import { AppError } from '@vaarg/shared';
-import { lockActiveExperience } from '../experience/experience-context.js';
+import { lockActiveExperience, readExperienceConsent } from '../experience/experience-context.js';
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import {
@@ -517,10 +517,15 @@ export async function recordRecommendationRun(
 ): Promise<string> {
   const runId = randomUUID();
   await scopedCatalogTransaction(pool, scope, async (client) => {
-    try { await lockActiveExperience(client, scope.storeId, session.sessionId); }
+    let customerId: string | null;
+    try { customerId = await lockActiveExperience(client, scope.storeId, session.sessionId); }
     catch (error) {
       if (error instanceof Error && error.message === 'SESSION_NOT_ACTIVE') throw AppError.conflict('Session is no longer active');
       throw error;
+    }
+    const consent = await readExperienceConsent(client, scope.storeId, session.sessionId, customerId);
+    if (!result.consentLimited && consent.personalization !== true) {
+      throw AppError.conflict('Personalization permission has changed');
     }
     // FIX09: revalidate the authoritative contextVersion and the active
     // session identity at publication time. A stale run is never marked

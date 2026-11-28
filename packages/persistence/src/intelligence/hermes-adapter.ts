@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto';
 import {
   AppError,
+  type HermesRuntimeBinding,
   FORBIDDEN_RUNTIME_TOOLS,
   HERMES_PINNED_VERSION,
   redactStreamingDelta,
@@ -23,7 +23,8 @@ import {
 import { z } from 'zod';
 import {
   type ConfinementAttestationRegistry,
-  verifyConfinementChallengeSignature,
+  expectedHermesBinding,
+  pinnedHermesSupportsPreventiveEnforcement,
 } from './bridge-ticket.js';
 
 export interface HermesAdapterConfig {
@@ -36,6 +37,7 @@ export interface HermesAdapterConfig {
   sseMaxEvents: number;
   sseMaxFrameBytes: number;
   requirePreventivePlugin: boolean;
+  expectedRuntime?: HermesRuntimeBinding | undefined;
 }
 
 export function loadHermesAdapterConfig(
@@ -62,7 +64,8 @@ export function loadHermesAdapterConfig(
     sseIdleTimeoutMs,
     sseMaxEvents: 500,
     sseMaxFrameBytes: 131_072,
-    requirePreventivePlugin: env.HERMES_REQUIRE_PREVENTIVE_PLUGIN !== 'false',
+    requirePreventivePlugin: true,
+    expectedRuntime: expectedHermesBinding(env),
   };
 }
 
@@ -324,6 +327,9 @@ export class HermesAgentAdapter implements AgentPort {
   }
 
   async startRun(request: StartAgentRunRequest): Promise<AgentRunHandle> {
+    if (!pinnedHermesSupportsPreventiveEnforcement()) {
+      throw AppError.unavailable('UNSAFE_RUNTIME_CONFINEMENT: Pinned Hermes hooks cannot prevent provider calls');
+    }
     const { baseUrl, apiKey } = this.assertConfigured();
     const idempotencyKey = validateVisibleAsciiKey(
       request.idempotencyKey,
@@ -771,15 +777,13 @@ export class HermesAgentAdapter implements AgentPort {
     const { signal, cleanup } = this.buildSignal(this.config.requestTimeoutMs, callerSignal);
 
     try {
-      const challengeNonce = randomUUID();
       const authHeaders = {
         Authorization: `Bearer ${apiKey}`,
         Accept: 'application/json',
-        'X-Vaarg-Confinement-Nonce': challengeNonce,
       };
       const [capRes, toolsetsRes] = await Promise.all([
-        this.fetchImpl(`${baseUrl}/v1/capabilities`, { method: 'GET', headers: authHeaders, signal }),
-        this.fetchImpl(`${baseUrl}/v1/toolsets`, { method: 'GET', headers: authHeaders, signal }),
+        this.fetchImpl(`${baseUrl}/v1/capabilities`, { method: 'GET', headers: authHeaders, signal, redirect: 'error' }),
+        this.fetchImpl(`${baseUrl}/v1/toolsets`, { method: 'GET', headers: authHeaders, signal, redirect: 'error' }),
       ]);
 
       if (!capRes.ok || !toolsetsRes.ok) {
@@ -824,15 +828,12 @@ export class HermesAgentAdapter implements AgentPort {
         }
       }
 
-      const reportedVersion = capJson.version ?? HERMES_PINNED_VERSION;
-      const challengeVerified = verifyConfinementChallengeSignature(
-        this.config.bridgeSecret,
-        challengeNonce,
-        reportedVersion,
-        capRes.headers.get('x-vaarg-confinement-signature'),
-      );
-      const leaseVerified = Boolean(this.attestationRegistry?.hasFreshAttestation());
-      const cryptographicallyAttested = challengeVerified || leaseVerified;
+      const expected = this.config.expectedRuntime;
+      const actualTools = [...new Set(toolsetsJson.data.filter((set) => set.enabled).flatMap((set) => set.tools))].sort();
+      const lease = expected && expected.endpoint === baseUrl
+        && capJson.version === expected.hermesVersion
+        && JSON.stringify(actualTools) === JSON.stringify([...expected.allowedTools].sort())
+        ? this.attestationRegistry?.freshAttestation(expected) : undefined;
 
       const implicitFallbackDetected = Boolean(
         capJson.fallback_providers && capJson.fallback_providers.length > 0,
@@ -843,8 +844,9 @@ export class HermesAgentAdapter implements AgentPort {
       // fallback is configured, the vaarg_confinement toolset is absent, or preventive
       // confinement hooks are not cryptographically certified when required.
       const preventiveHooksVerified = Boolean(
-        vaargPluginToolsetPresent &&
-          cryptographicallyAttested &&
+        pinnedHermesSupportsPreventiveEnforcement() &&
+          vaargPluginToolsetPresent &&
+          lease &&
           forbiddenToolsDetected.size === 0 &&
           !implicitFallbackDetected,
       );
@@ -853,7 +855,7 @@ export class HermesAgentAdapter implements AgentPort {
         forbiddenToolsDetected.size > 0 ||
         implicitFallbackDetected ||
         !vaargPluginToolsetPresent ||
-        (this.config.requirePreventivePlugin && !preventiveHooksVerified);
+        !preventiveHooksVerified;
 
       const delegationSupported =
         !unsafe &&
@@ -868,13 +870,14 @@ export class HermesAgentAdapter implements AgentPort {
             : !vaargPluginToolsetPresent
               ? 'Unsafe runtime confinement detected: vaarg_confinement plugin toolset is not active'
               : !preventiveHooksVerified
-                ? 'Unverified runtime confinement: cryptographic preventive-hook attestation is missing (self-reported capability fields are not trusted).'
+                ? 'Pinned Hermes observer hooks cannot prevent provider requests or delegation.'
                 : !enabledToolsets.includes('delegation')
                   ? 'Hermes delegation toolset is not enabled on runtime.'
                   : null;
 
       return {
         status: unsafe ? 'UNSAFE_CONFINEMENT' : 'AVAILABLE',
+        ...(lease && preventiveHooksVerified ? { runtimeBinding: { ...lease.binding, nonce: lease.nonce } } : {}),
         runtimeName: 'hermes',
         pinnedVersion: HERMES_PINNED_VERSION,
         reportedVersion: capJson.version ?? null,

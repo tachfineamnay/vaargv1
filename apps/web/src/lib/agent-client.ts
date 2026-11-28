@@ -48,6 +48,9 @@ async function jsonRequest<T>(
   }
 
   const text = await response.text().catch(() => '');
+  if (init.signal?.aborted) {
+    return { ok: false, error: new StorefrontError('conflict', 'Obsolete Personal Shopper request') };
+  }
   if (!response.ok) {
     return { ok: false, error: storefrontErrorFromResponse(response.status, text) };
   }
@@ -94,11 +97,12 @@ export function fetchActiveConversation(
 
 export function createConversation(options?: {
   reuseActive?: boolean;
-}): Promise<AgentClientResult<Conversation>> {
+}, signal?: AbortSignal): Promise<AgentClientResult<Conversation>> {
   return jsonRequest(
     '/api/conversations',
     {
       method: 'POST',
+      ...(signal ? { signal } : {}),
       headers: JSON_HEADERS,
       body: JSON.stringify({ reuseActive: options?.reuseActive ?? true }),
     },
@@ -142,7 +146,7 @@ export function startConversationRun(params: {
   message?: string;
   triggerMessageId?: string;
   idempotencyKey: string;
-}): Promise<
+}, signal?: AbortSignal): Promise<
   AgentClientResult<{
     run: AgentRunRecord;
     delegationStatus: 'ENABLED' | 'DISABLED_CAPABILITY_LIMITATION';
@@ -153,6 +157,7 @@ export function startConversationRun(params: {
     `/api/conversations/${encodeURIComponent(params.conversationId)}/runs`,
     {
       method: 'POST',
+      ...(signal ? { signal } : {}),
       headers: {
         ...JSON_HEADERS,
         'Idempotency-Key': params.idempotencyKey,
@@ -215,12 +220,14 @@ export function fetchRunResult(
 export async function publishRunComposition(
   runId: string,
   input: PublishRunCompositionInput & { sessionId?: string },
+  signal?: AbortSignal,
 ): Promise<AgentClientResult<PublishRunCompositionResult>> {
   const idem = input.idempotencyKey ?? `pub-${runId}-${input.proposalId ?? 'latest'}`;
   const res = await jsonRequest(
     `/api/agent/runs/${encodeURIComponent(runId)}/publish`,
     {
       method: 'POST',
+      ...(signal ? { signal } : {}),
       headers: {
         ...JSON_HEADERS,
         'Idempotency-Key': idem,
@@ -236,7 +243,7 @@ export async function publishRunComposition(
     (raw) => publishRunCompositionResultSchema.parse(raw),
   );
 
-  if (res.ok && res.data.published) {
+  if (!signal?.aborted && res.ok && res.data.published) {
     notifyServerExperienceSync({
       sessionId: res.data.composition.sessionId,
       contextVersion: res.data.contextVersion,
@@ -246,11 +253,12 @@ export async function publishRunComposition(
   return res;
 }
 
-export function cancelAgentRun(runId: string): Promise<AgentClientResult<AgentRunRecord>> {
+export function cancelAgentRun(runId: string, signal?: AbortSignal): Promise<AgentClientResult<AgentRunRecord>> {
   return jsonRequest(
     `/api/agent/runs/${encodeURIComponent(runId)}/cancel`,
     {
       method: 'POST',
+      ...(signal ? { signal } : {}),
       headers: JSON_HEADERS,
       body: '{}',
     },
@@ -262,11 +270,12 @@ export async function dispatchControlledUiAction(params: {
   sessionId: string;
   envelope: A2UiRendererActionEnvelope;
   idempotencyKey: string;
-}): Promise<AgentClientResult<AgentUiActionResponse>> {
+}, signal?: AbortSignal): Promise<AgentClientResult<AgentUiActionResponse>> {
   const res = await jsonRequest(
     '/api/agent/actions',
     {
       method: 'POST',
+      ...(signal ? { signal } : {}),
       headers: {
         ...JSON_HEADERS,
         'Idempotency-Key': params.idempotencyKey,
@@ -276,7 +285,7 @@ export async function dispatchControlledUiAction(params: {
     (raw) => agentUiActionResponseSchema.parse(raw),
   );
 
-  if (res.ok && res.data.status === 'APPLIED') {
+  if (!signal?.aborted && res.ok && res.data.status === 'APPLIED') {
     notifyServerExperienceSync({
       sessionId: params.sessionId,
       contextVersion: res.data.contextVersion,

@@ -6,6 +6,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -123,37 +124,54 @@ export function PersonalShopperProvider({
   const activeSessionId =
     sessionState?.view === 'active' ? (sessionState.session?.sessionId ?? null) : null;
 
-  // Reset state cleanly if session changes or ends
-  useEffect(() => {
-    if (!activeSessionId) {
+  const [stateSession, setStateSession] = useState(activeSessionId);
+  const generation = useRef<{ sessionId: string; controller: AbortController } | null>(null);
+  const sessionSignal = useCallback(() => {
+    const current = generation.current;
+    return current?.sessionId === activeSessionId ? current.controller.signal : undefined;
+  }, [activeSessionId]);
+
+  // Retire private state before React renders children under the new session.
+  if (stateSession !== activeSessionId) {
+    setStateSession(activeSessionId);
+    setConversation(null);
+    setMessages([]);
+    setStreamingText('');
+    setActiveSteps([]);
+    setActiveRunId(null);
+    setIsStreaming(false);
+    setIsReconnecting(false);
+    setResyncedNotice(false);
+    setRuntimeUnavailable(false);
+    setErrorBanner(null);
+    setActionNotice(null);
+    setA2UiMessages([]);
+    setProposals([]);
+  }
+
+  useLayoutEffect(() => {
+    if (!activeSessionId) return;
+    const controller = new AbortController();
+    generation.current = { sessionId: activeSessionId, controller };
+    return () => {
+      controller.abort();
       streamAbortRef.current?.abort();
       streamAbortRef.current = null;
-      setConversation(null);
-      setMessages([]);
-      setStreamingText('');
-      setActiveSteps([]);
-      setActiveRunId(null);
-      setIsStreaming(false);
-      setA2UiMessages([]);
-      setProposals([]);
-      return;
-    }
-
-    const controller = new AbortController();
-    void (async () => {
-      const res = await fetchActiveConversation(controller.signal);
-      if (controller.signal.aborted || !res.ok) return;
-      if (res.data.conversation) {
-        setConversation(res.data.conversation);
-        setMessages(res.data.messages);
-        if (res.data.a2uiMessages.length > 0) {
-          setA2UiMessages(res.data.a2uiMessages);
-        }
-      }
-    })();
-
-    return () => controller.abort();
+      generation.current = null;
+    };
   }, [activeSessionId]);
+
+  useEffect(() => {
+    const signal = sessionSignal();
+    if (!signal) return;
+    void (async () => {
+      const res = await fetchActiveConversation(signal);
+      if (signal.aborted || !res.ok || res.data.conversation?.sessionId !== activeSessionId) return;
+      setConversation(res.data.conversation);
+      setMessages(res.data.messages);
+      if (res.data.a2uiMessages.length > 0) setA2UiMessages(res.data.a2uiMessages);
+    })();
+  }, [activeSessionId, sessionSignal]);
 
   // Mark unapplied proposals stale locally if visitor contextVersion advances in conventional browsing
   useEffect(() => {
@@ -168,10 +186,12 @@ export function PersonalShopperProvider({
     );
   }, [expSnap.update]);
 
-  const attachRunStream = useCallback((runId: string) => {
+  const attachRunStream = useCallback((runId: string, session: AbortSignal) => {
+    if (session.aborted) return;
     streamAbortRef.current?.abort();
     const controller = new AbortController();
     streamAbortRef.current = controller;
+    const signal = AbortSignal.any([controller.signal, session]);
 
     setActiveRunId(runId);
     setIsStreaming(true);
@@ -183,7 +203,7 @@ export function PersonalShopperProvider({
     void (async () => {
       await consumeAgUiRunStream({
         runId,
-        signal: controller.signal,
+        signal,
         handlers: {
           onTextDelta: (delta) => {
             setStreamingText((prev) => prev + delta);
@@ -231,9 +251,10 @@ export function PersonalShopperProvider({
         },
       });
 
-      if (controller.signal.aborted) return;
+      if (signal.aborted) return;
 
-      const finalRes = await fetchRunResult(runId);
+      const finalRes = await fetchRunResult(runId, signal);
+      if (signal.aborted) return;
       if (finalRes.ok) {
         const assistantMsg = finalRes.data.assistantMessage;
         if (assistantMsg) {
@@ -272,7 +293,8 @@ export function PersonalShopperProvider({
   const sendPrompt = useCallback(
     async (rawPrompt: string) => {
       const trimmed = rawPrompt.trim();
-      if (!trimmed || !activeSessionId) return;
+      const signal = sessionSignal();
+      if (!trimmed || !signal) return;
 
       setErrorBanner(null);
       setActionNotice(null);
@@ -280,11 +302,13 @@ export function PersonalShopperProvider({
 
       let conv = conversation;
       if (!conv) {
-        const created = await createConversation({ reuseActive: true });
+        const created = await createConversation({ reuseActive: true }, signal);
+        if (signal.aborted) return;
         if (!created.ok) {
           setErrorBanner(created.error.message);
           return;
         }
+        if (created.data.sessionId !== activeSessionId) return;
         conv = created.data;
         setConversation(conv);
       }
@@ -319,7 +343,8 @@ export function PersonalShopperProvider({
         conversationId: conv.conversationId,
         message: trimmed,
         idempotencyKey: idemKey,
-      });
+      }, signal);
+      if (signal.aborted) return;
 
       if (!started.ok) {
         if (started.error.kind === 'unavailable' || started.error.kind === 'not_configured') {
@@ -331,17 +356,20 @@ export function PersonalShopperProvider({
       }
 
       // Refresh canonical message list so optimistic ID is replaced cleanly
-      const activeBundle = await fetchActiveConversation();
-      if (activeBundle.ok && activeBundle.data.conversation) {
+      const activeBundle = await fetchActiveConversation(signal);
+      if (signal.aborted) return;
+      if (activeBundle.ok && activeBundle.data.conversation?.sessionId === activeSessionId) {
         setMessages(activeBundle.data.messages);
       }
 
-      attachRunStream(started.data.run.runId);
+      if (started.data.run.sessionId === activeSessionId) attachRunStream(started.data.run.runId, signal);
     },
-    [activeSessionId, attachRunStream, conversation, messages.length],
+    [activeSessionId, attachRunStream, conversation, messages.length, sessionSignal],
   );
 
   const stopActiveRun = useCallback(async () => {
+    const signal = sessionSignal();
+    if (!signal) return;
     const runId = activeRunId;
     streamAbortRef.current?.abort();
     streamAbortRef.current = null;
@@ -350,12 +378,13 @@ export function PersonalShopperProvider({
     setStreamingText('');
     setActiveRunId(null);
     if (runId) {
-      await cancelAgentRun(runId);
+      await cancelAgentRun(runId, signal);
     }
-  }, [activeRunId]);
+  }, [activeRunId, sessionSignal]);
 
   const startNewConversation = useCallback(async () => {
-    if (!activeSessionId) return;
+    const signal = sessionSignal();
+    if (!signal) return;
     streamAbortRef.current?.abort();
     streamAbortRef.current = null;
     setIsStreaming(false);
@@ -367,21 +396,24 @@ export function PersonalShopperProvider({
     setA2UiMessages([]);
     setProposals([]);
 
-    const created = await createConversation({ reuseActive: false });
-    if (created.ok) {
+    const created = await createConversation({ reuseActive: false }, signal);
+    if (!signal.aborted && created.ok && created.data.sessionId === activeSessionId) {
       setConversation(created.data);
       setMessages([]);
     }
-  }, [activeSessionId]);
+  }, [activeSessionId, sessionSignal]);
 
   const publishProposal = useCallback(
     async (runId: string, proposalId: string, contextVersion: number) => {
+      const signal = sessionSignal();
+      if (!signal) return;
       setErrorBanner(null);
       const res = await publishRunComposition(runId, {
         proposalId,
         expectedContextVersion: contextVersion,
         idempotencyKey: makeClientKey(`pub-${proposalId}`),
-      });
+      }, signal);
+      if (signal.aborted) return;
       if (!res.ok) {
         if (res.error.kind === 'conflict') {
           setProposals((prev) =>
@@ -404,12 +436,13 @@ export function PersonalShopperProvider({
         setActionNotice(t('shopper.staleProposal'));
       }
     },
-    [],
+    [sessionSignal],
   );
 
   const handleA2UiAction = useCallback(
     async (envelope: A2UiRendererActionEnvelope) => {
-      if (!activeSessionId) return;
+      const signal = sessionSignal();
+      if (!activeSessionId || !signal) return;
       setActionNotice(null);
       setErrorBanner(null);
 
@@ -434,7 +467,8 @@ export function PersonalShopperProvider({
         sessionId: activeSessionId,
         envelope: enrichedEnvelope,
         idempotencyKey: makeClientKey(`act-${envelope.action.name}`),
-      });
+      }, signal);
+      if (signal.aborted) return;
 
       if (!res.ok) {
         setErrorBanner(res.error.message);
@@ -456,21 +490,22 @@ export function PersonalShopperProvider({
         router.push(res.data.navigationHref);
       }
       if (res.data.submittedMessageId && conversation) {
-        const activeBundle = await fetchActiveConversation();
-        if (activeBundle.ok) {
+        const activeBundle = await fetchActiveConversation(signal);
+        if (signal.aborted) return;
+        if (activeBundle.ok && activeBundle.data.conversation?.sessionId === activeSessionId) {
           setMessages(activeBundle.data.messages);
         }
         const followUp = await startConversationRun({
           conversationId: conversation.conversationId,
           triggerMessageId: res.data.submittedMessageId,
           idempotencyKey: makeClientKey('guided-run'),
-        });
-        if (followUp.ok) {
-          attachRunStream(followUp.data.run.runId);
+        }, signal);
+        if (!signal.aborted && followUp.ok && followUp.data.run.sessionId === activeSessionId) {
+          attachRunStream(followUp.data.run.runId, signal);
         }
       }
     },
-    [activeSessionId, attachRunStream, compare, conversation, router],
+    [activeSessionId, attachRunStream, compare, conversation, router, sessionSignal],
   );
 
   const value = useMemo<PersonalShopperContextValue>(

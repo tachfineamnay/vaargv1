@@ -58,6 +58,7 @@ async function assertActiveSessionOwnership(
   client: PoolClient,
   storeId: string,
   sessionId: string,
+  holdForRead = false,
 ): Promise<{ sessionId: string; customerId: string | null }> {
   const { rows } = await client.query<{
     session_id: string;
@@ -68,7 +69,7 @@ async function assertActiveSessionOwnership(
     `SELECT session_id, customer_id, status, expires_at
        FROM visitor_sessions
       WHERE store_id = $1 AND session_id = $2
-      LIMIT 1`,
+      ${holdForRead ? 'FOR SHARE' : 'LIMIT 1'}`,
     [storeId, sessionId],
   );
   const row = rows[0];
@@ -2178,6 +2179,15 @@ export async function markRunPublishedExperienceRevision(
 
 export async function appendAgentRunStreamEvent(
   pool: Pool,
+  params: Parameters<typeof appendAgentRunStreamEventInTransaction>[1],
+): Promise<PersistedAgUiStreamEnvelope> {
+  return scopedStoreTransaction(pool, params.storeId, (client) =>
+    appendAgentRunStreamEventInTransaction(client, params),
+  );
+}
+
+export async function appendAgentRunStreamEventInTransaction(
+  client: PoolClient,
   params: {
     storeId: string;
     runId: string;
@@ -2195,7 +2205,12 @@ export async function appendAgentRunStreamEvent(
     Math.max(32, params.maxRetainedEvents ?? MAX_RETAINED_EVENTS_PER_RUN),
   );
 
-  return scopedStoreTransaction(pool, params.storeId, async (client) => {
+  const locked = await client.query(
+    'SELECT run_id FROM agent_runs WHERE store_id=$1 AND run_id=$2 FOR UPDATE',
+    [params.storeId, params.runId],
+  );
+  if (!locked.rowCount) throw AppError.notFound('Agent run not found for stream event append');
+
     if (params.sourceKey) {
       const existing = await client.query(
         `SELECT event_seq::text AS event_seq, event_id, payload
@@ -2266,7 +2281,6 @@ export async function appendAgentRunStreamEvent(
       runId: params.runId,
       event: checked.event,
     };
-  });
 }
 
 export async function listAgentRunStreamEvents(
@@ -2283,18 +2297,19 @@ export async function listAgentRunStreamEvents(
   minRetainedSeq: number | null;
   latestEventSeq: number;
   resyncRequired: boolean;
+  hasTerminal: boolean;
 }> {
   const afterSeq = Math.max(0, Math.trunc(params.afterSeq ?? 0));
   const limit = Math.min(500, Math.max(1, Math.trunc(params.limit ?? 250)));
 
   return scopedStoreTransaction(pool, params.storeId, async (client) => {
-    await assertActiveSessionOwnership(client, params.storeId, params.sessionId);
+    await assertActiveSessionOwnership(client, params.storeId, params.sessionId, true);
 
     const runRes = await client.query<{ event_seq: string }>(
       `SELECT event_seq::text AS event_seq
          FROM agent_runs
         WHERE store_id = $1 AND session_id = $2 AND run_id = $3
-        LIMIT 1`,
+        FOR SHARE`,
       [params.storeId, params.sessionId, params.runId],
     );
     const runRow = runRes.rows[0];
@@ -2303,8 +2318,9 @@ export async function listAgentRunStreamEvents(
     }
     const latestEventSeq = Number(runRow.event_seq);
 
-    const minRes = await client.query<{ min_seq: string | null }>(
-      `SELECT MIN(event_seq)::text AS min_seq
+    const minRes = await client.query<{ min_seq: string | null; has_terminal: boolean }>(
+      `SELECT MIN(event_seq)::text AS min_seq,
+              COALESCE(bool_or(ag_ui_type IN ('RUN_FINISHED','RUN_ERROR')), false) AS has_terminal
          FROM agent_run_events
         WHERE store_id = $1 AND run_id = $2`,
       [params.storeId, params.runId],
@@ -2315,8 +2331,8 @@ export async function listAgentRunStreamEvents(
         : null;
 
     const resyncRequired =
-      afterSeq > 0 &&
-      ((minRetainedSeq === null && latestEventSeq > 0) ||
+      afterSeq > latestEventSeq ||
+      ((minRetainedSeq === null && latestEventSeq > afterSeq) ||
         (minRetainedSeq !== null && minRetainedSeq > afterSeq + 1));
 
     const { rows } = await client.query<{
@@ -2327,7 +2343,7 @@ export async function listAgentRunStreamEvents(
       `SELECT event_seq::text AS event_seq, event_id, payload
          FROM agent_run_events
         WHERE store_id = $1 AND run_id = $2 AND event_seq > $3
-        ORDER BY event_seq ASC
+        ORDER BY agent_run_events.event_seq ASC
         LIMIT $4`,
       [params.storeId, params.runId, afterSeq, limit],
     );
@@ -2335,14 +2351,8 @@ export async function listAgentRunStreamEvents(
     const events: PersistedAgUiStreamEnvelope[] = [];
     for (const r of rows) {
       const validated = validateSafeAgUiEvent(r.payload);
-      if (validated.ok) {
-        events.push({
-          eventSeq: Number(r.event_seq),
-          eventId: r.event_id,
-          runId: params.runId,
-          event: validated.event,
-        });
-      }
+      if (!validated.ok) throw AppError.unavailable('Corrupted persisted AG-UI event payload');
+      events.push({ eventSeq: Number(r.event_seq), eventId: r.event_id, runId: params.runId, event: validated.event });
     }
 
     return {
@@ -2350,6 +2360,7 @@ export async function listAgentRunStreamEvents(
       minRetainedSeq,
       latestEventSeq,
       resyncRequired,
+      hasTerminal: minRes.rows[0]?.has_terminal ?? false,
     };
   });
 }

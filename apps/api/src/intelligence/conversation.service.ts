@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { EventEmitter } from 'node:events';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { ServerResponse } from 'node:http';
 import { EventEncoder } from '@ag-ui/encoder';
 import { Inject, Injectable } from '@nestjs/common';
@@ -42,7 +43,6 @@ import {
   type ConversationMessage,
   type ConversationSummary,
   type ExplorationCriteria,
-  type PersistedAgUiStreamEnvelope,
   type PublishRunCompositionResult,
   type StructuredMessagePayload,
   type TenantContext,
@@ -68,15 +68,12 @@ import {
   getOwnedAgentRun,
   issueRunBridgeTicket,
   listActionProposalsForRun,
+  publishActionProposalAtomic,
   listAgentRunStreamEvents,
-  markProviderCallUnknown,
-  markRunPublishedExperienceRevision,
-  reconcileModelCallUsage,
-  reserveModelCallBudget,
+  scopedStoreTransaction,
   resolveProductSummaries,
   supersedeActiveConversationRuns,
   syncRoleDefinitionsAndProviderPolicies,
-  updateActionProposalResolution,
 } from '@vaarg/persistence';
 import { ExperienceService } from '../experience/experience.service.js';
 import { DatabaseClient } from '../infra/database-client.js';
@@ -136,7 +133,6 @@ function tryParseStructuredMasterOutput(rawText: string): {
 @Injectable()
 export class ConversationService {
   private readonly activeRunPumps = new Map<string, Promise<void>>();
-  private readonly runEventBus = new EventEmitter();
   private readonly actionReplayCache = new Map<
     string,
     { payloadHash: string; response: AgentUiActionResponse; expiresAt: number }
@@ -149,9 +145,7 @@ export class ConversationService {
     @Inject(PROVIDER_POLICY_REGISTRY) private readonly providerPolicies: ProviderPolicyRegistry,
     @Inject(HERMES_BRIDGE_SECRET_TOKEN) private readonly bridgeSecret: string | undefined,
     @Inject(AbuseLimitService) private readonly abuseLimit: AbuseLimitService,
-  ) {
-    this.runEventBus.setMaxListeners(200);
-  }
+  ) {}
 
   async createConversation(
     tenant: TenantContext,
@@ -447,32 +441,13 @@ export class ConversationService {
     });
     await this.stopSupersededExternalRuns(superseded);
 
-    const initialEstimate = this.providerPolicies.estimateReservationCostUsd(
-      modelPolicy,
-      Math.max(512, Math.ceil(latestUserMessage.content.length / 3) + 1024),
-      modelPolicy.maxOutputTokens,
-    );
-    // FIX04: stable logical provider-call identity. Hermes echoes this id, so
-    // the pre-request hook reservation dedupes to the SAME reservation instead
-    // of double-reserving (one reservation per logical provider call).
-    const initialProviderCallId = `vaarg-call:${created.run.runId}`;
-    const { reservationId } = await reserveModelCallBudget(pool, {
-      storeId: tenant.storeId,
-      rootRunId: created.run.runId,
-      runId: created.run.runId,
-      provider: modelPolicy.provider,
-      model: modelPolicy.model,
-      reservedTokens: initialEstimate.reservedTokens,
-      reservedCostUsd: initialEstimate.reservedCostUsd,
-      providerCallId: initialProviderCallId,
-    });
-
     const bridgeTicket = issueRunBridgeTicket(this.bridgeSecret ?? '', {
       storeId: tenant.storeId,
       rootRunId: created.run.runId,
       conversationId,
       sessionId: session.sessionId,
       preventiveHooksVerified: runtimeCaps.preventiveHooksVerified,
+      ...(runtimeCaps.runtimeBinding ? { runtime: runtimeCaps.runtimeBinding } : {}),
       ttlMs: effectiveBudgetPolicy.maxDurationMs,
     });
 
@@ -506,8 +481,6 @@ export class ConversationService {
       timeoutMs: modelPolicy.timeoutMs,
       bridgeMetadata: {
         'X-Vaarg-Bridge-Ticket': bridgeTicket,
-        'X-Vaarg-Initial-Reservation': reservationId,
-        'X-Vaarg-Provider-Call-Id': initialProviderCallId,
         'X-Vaarg-Run-Provider': modelPolicy.provider,
         'X-Vaarg-Run-Model': modelPolicy.model,
       },
@@ -539,7 +512,7 @@ export class ConversationService {
       stale: false,
     });
 
-    await this.recordAndBroadcastAgUiEvent(tenant.storeId, bound.runId, 'lifecycle:run_started', {
+    await this.recordAgUiEvent(tenant.storeId, bound.runId, 'lifecycle:run_started', {
       type: EventType.RUN_STARTED,
       threadId: conversationId,
       runId: bound.runId,
@@ -547,7 +520,7 @@ export class ConversationService {
       timestamp: Date.now(),
     } as unknown as AGUIEvent);
 
-    await this.recordAndBroadcastAgUiEvent(tenant.storeId, bound.runId, 'state:initial', {
+    await this.recordAgUiEvent(tenant.storeId, bound.runId, 'state:initial', {
       type: EventType.STATE_SNAPSHOT,
       snapshot: initialState,
       timestamp: Date.now(),
@@ -601,7 +574,7 @@ export class ConversationService {
         .catch(() => undefined);
     }
 
-    await this.recordAndBroadcastAgUiEvent(
+    await this.recordAgUiEvent(
       tenant.storeId,
       cancelled.rootRun.runId,
       'lifecycle:run_cancelled',
@@ -638,13 +611,19 @@ export class ConversationService {
       storeId: tenant.storeId,
       sessionId: session.sessionId,
       conversationId: current.conversationId,
-      personalizationGranted: isPurposeGranted(consent, 'personalization'),
+      personalizationGranted: isPurposeGranted(liveContext.consent, 'personalization'),
       maxMessages: 20,
     });
     const assistantMessage =
       history.messages.find((m) => m.runId === current.runId && m.role === 'assistant') ?? null;
 
-    const proposals = await listActionProposalsForRun(pool, tenant.storeId, current.runId);
+    const persisted = await listActionProposalsForRun(pool, tenant.storeId, current.runId);
+    const personalization = isPurposeGranted(liveContext.consent, 'personalization');
+    const proposals = personalization ? persisted : persisted.map((proposal) =>
+      proposal.proposalType === 'experience_composition' && proposal.payload.mode === 'adaptive'
+        ? { ...proposal, payload: {} }
+        : proposal,
+    );
     const staleBlocked =
       current.status === 'superseded' || liveContext.contextVersion > current.contextVersion;
 
@@ -678,7 +657,7 @@ export class ConversationService {
       proposals,
       compositionProposal: staleBlocked ? null : compositionProposal,
       criteriaUpdated: null,
-      consentSnapshot: consent,
+      consentSnapshot: liveContext.consent,
       delegationStatus,
       errorCode: current.errorCode,
       errorMessage: current.errorMessage,
@@ -702,162 +681,34 @@ export class ConversationService {
   }
 
   /**
-   * Task 0.1 — Explicit CSRF-protected, idempotent POST action (`POST /v1/agent/runs/:runId/publish`)
-   * that settles an active run (if needed) and publishes its validated composition proposal via CAS.
+   * Publish a persisted proposal from a completed run in one transaction.
    */
   async publishRunComposition(
     tenant: TenantContext,
     session: VisitorSession,
-    consent: ConsentState,
+    _consent: ConsentState,
     runId: string,
     rawInput: unknown = {},
     headerIdempotencyKey?: string,
   ): Promise<PublishRunCompositionResult> {
-    const parsedInput = publishRunCompositionInputSchema.safeParse(rawInput ?? {});
-    if (!parsedInput.success) {
-      throw AppError.badRequest(
-        `INVALID_PUBLISH_INPUT: ${parsedInput.error.issues.map((i) => i.message).join('; ')}`,
-      );
-    }
-    const input = parsedInput.data;
-    void headerIdempotencyKey;
-
-    const synced = await this.reconcileAndSettleRun(tenant, session, consent, runId);
-    const pool = this.database.getPool();
-    const proposals = await listActionProposalsForRun(pool, tenant.storeId, synced.run.runId);
-
-    const targetProposal = input.proposalId
-      ? proposals.find(
-          (p) => p.proposalId === input.proposalId && p.proposalType === 'experience_composition',
-        )
-      : [...proposals].reverse().find((p) => p.proposalType === 'experience_composition');
-
-    if (!targetProposal) {
-      throw AppError.notFound('COMPOSITION_PROPOSAL_NOT_FOUND: Run has no composition proposal');
+    const parsed = publishRunCompositionInputSchema.safeParse(rawInput ?? {});
+    const header = publishRunCompositionInputSchema.safeParse({ idempotencyKey: headerIdempotencyKey });
+    if (!parsed.success || !header.success) throw AppError.badRequest('INVALID_PUBLISH_INPUT');
+    const input = parsed.data;
+    const headerKey = header.data.idempotencyKey;
+    if (headerKey && input.idempotencyKey && headerKey !== input.idempotencyKey) {
+      throw AppError.badRequest('IDEMPOTENCY_KEY_MISMATCH');
     }
 
-    const compParsed = adaptiveCompositionSchema.safeParse(targetProposal.payload);
-    if (!compParsed.success || !withinCompositionLimits(compParsed.data)) {
-      throw AppError.unprocessable('INVALID_COMPOSITION_PROPOSAL');
-    }
-    const comp = compParsed.data;
-
-    if (targetProposal.status === 'applied' && targetProposal.appliedExperienceRevision !== null) {
-      return publishRunCompositionResultSchema.parse({
-        published: true,
-        replayed: true,
-        runId: synced.run.runId,
-        proposalId: targetProposal.proposalId,
-        contextVersion: comp.contextVersion,
-        experienceRevision: targetProposal.appliedExperienceRevision,
-        composition: {
-          ...comp,
-          experienceRevision: targetProposal.appliedExperienceRevision,
-        },
-      });
-    }
-
-    const liveContext = await this.experience.getContext(tenant, session, consent);
-    const expectedContextVersion = input.expectedContextVersion ?? synced.run.contextVersion;
-
-    if (
-      synced.run.status === 'superseded' ||
-      liveContext.contextVersion !== expectedContextVersion ||
-      comp.contextVersion !== liveContext.contextVersion
-    ) {
-      await updateActionProposalResolution(pool, {
-        storeId: tenant.storeId,
-        proposalId: targetProposal.proposalId,
-        status: 'stale',
-      });
-      if (
-        input.expectedContextVersion !== undefined &&
-        liveContext.contextVersion !== input.expectedContextVersion
-      ) {
-        throw AppError.conflict(
-          'STALE_COMPOSITION_PROPOSAL: Visitor context advanced; refresh before publishing',
-        );
-      }
-      return publishRunCompositionResultSchema.parse({
-        published: false,
-        replayed: false,
-        runId: synced.run.runId,
-        proposalId: targetProposal.proposalId,
-        contextVersion: liveContext.contextVersion,
-        experienceRevision: liveContext.experienceRevision,
-        composition: comp,
-      });
-    }
-
-    const publishedRevision = await this.experience.tryPublishCompositionProposal({
+    const outcome = await publishActionProposalAtomic(this.database.getPool(), {
       storeId: tenant.storeId,
-      country: tenant.country,
-      language: tenant.language,
-      currency: tenant.currency,
       sessionId: session.sessionId,
-      expectedContextVersion: synced.run.contextVersion,
-      composition: comp,
+      runId,
+      proposalId: input.proposalId,
+      expectedContextVersion: input.expectedContextVersion,
+      idempotencyKey: headerKey ?? input.idempotencyKey,
     });
-
-    if (publishedRevision === null) {
-      await updateActionProposalResolution(pool, {
-        storeId: tenant.storeId,
-        proposalId: targetProposal.proposalId,
-        status: 'stale',
-      });
-      return publishRunCompositionResultSchema.parse({
-        published: false,
-        replayed: false,
-        runId: synced.run.runId,
-        proposalId: targetProposal.proposalId,
-        contextVersion: liveContext.contextVersion,
-        experienceRevision: liveContext.experienceRevision,
-        composition: comp,
-      });
-    }
-
-    await updateActionProposalResolution(pool, {
-      storeId: tenant.storeId,
-      proposalId: targetProposal.proposalId,
-      status: 'applied',
-      appliedExperienceRevision: publishedRevision,
-    });
-    await markRunPublishedExperienceRevision(pool, {
-      storeId: tenant.storeId,
-      runId: synced.run.runId,
-      proposalId: targetProposal.proposalId,
-      experienceRevision: publishedRevision,
-    }).catch(() => undefined);
-
-    await this.recordAndBroadcastAgUiEvent(
-      tenant.storeId,
-      synced.run.runId,
-      `publish:${targetProposal.proposalId}:${publishedRevision}`,
-      {
-        type: EventType.CUSTOM,
-        name: VAARG_AGUI_CUSTOM_EVENTS.CONTEXT_SYNC,
-        value: {
-          runId: synced.run.runId,
-          proposalId: targetProposal.proposalId,
-          contextVersion: comp.contextVersion,
-          experienceRevision: publishedRevision,
-        },
-        timestamp: Date.now(),
-      } as unknown as AGUIEvent,
-    );
-
-    return publishRunCompositionResultSchema.parse({
-      published: true,
-      replayed: false,
-      runId: synced.run.runId,
-      proposalId: targetProposal.proposalId,
-      contextVersion: comp.contextVersion,
-      experienceRevision: publishedRevision,
-      composition: {
-        ...comp,
-        experienceRevision: publishedRevision,
-      },
-    });
+    return publishRunCompositionResultSchema.parse(outcome);
   }
 
   /**
@@ -874,6 +725,7 @@ export class ConversationService {
     afterSeqQuery: string | undefined;
     rawResponse: ServerResponse;
     abortSignal: AbortSignal;
+    onReady?: () => void;
   }): Promise<void> {
     const { tenant, session, consent, runId, rawResponse, abortSignal } = params;
     const pool = this.database.getPool();
@@ -893,6 +745,7 @@ export class ConversationService {
     const afterSeq = parseAgUiStreamCursor(rawCursor, runId);
 
     const encoder = new EventEncoder();
+    params.onReady?.();
     rawResponse.writeHead(200, {
       'content-type': `${encoder.getContentType()}; charset=utf-8`,
       'cache-control': 'private, no-store, no-transform',
@@ -900,156 +753,87 @@ export class ConversationService {
       'x-accel-buffering': 'no',
     });
 
-    const writeEnvelope = (env: PersistedAgUiStreamEnvelope): boolean => {
-      if (rawResponse.writableEnded || rawResponse.destroyed) return false;
-      rawResponse.write(`id: ${env.eventId}\n${encoder.encodeSSE(env.event)}`);
-      return env.event.type === EventType.RUN_FINISHED || env.event.type === EventType.RUN_ERROR;
+    const signal = AbortSignal.any([abortSignal, AbortSignal.timeout(60_000)]);
+    const write = async (frame: string) => {
+      signal.throwIfAborted();
+      if (rawResponse.destroyed || rawResponse.writableEnded) throw new Error('SSE closed');
+      if (!rawResponse.write(frame)) {
+        await once(rawResponse, 'drain', { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) });
+      }
     };
+    const emit = (event: AGUIEvent) => write(encoder.encodeSSE(event));
+    let cursor = afterSeq;
+    let heartbeatAt = Date.now() + 15_000;
+    let nextPumpCheck = 0;
+    try {
+      while (!signal.aborted) {
+        const page = await listAgentRunStreamEvents(pool, {
+          storeId: tenant.storeId, sessionId: session.sessionId, runId, afterSeq: cursor, limit: 128,
+        });
+        if (page.resyncRequired) {
+          const context = await this.experience.getContext(tenant, session, consent);
+          await emit({
+            type: EventType.CUSTOM, name: VAARG_AGUI_CUSTOM_EVENTS.RESYNC_REQUIRED,
+            value: { runId, requestedAfterSeq: cursor, minRetainedSeq: page.minRetainedSeq,
+              latestEventSeq: page.latestEventSeq },
+            timestamp: Date.now(),
+          });
+          await emit({
+            type: EventType.STATE_SNAPSHOT,
+            snapshot: this.buildStreamSnapshot(tenant, session, run, context),
+            timestamp: Date.now(),
+          });
+          cursor = cursor > page.latestEventSeq ? 0 : (page.minRetainedSeq ?? page.latestEventSeq + 1) - 1;
+        }
 
-    const writeEphemeralEvent = (event: AGUIEvent) => {
-      if (rawResponse.writableEnded || rawResponse.destroyed) return;
-      rawResponse.write(encoder.encodeSSE(event));
-    };
+        for (const event of page.events) {
+          if (event.eventSeq !== cursor + 1) throw AppError.unavailable('STREAM_CURSOR_GAP');
+          await write(`id: ${event.eventId}\n${encoder.encodeSSE(event.event)}`);
+          cursor = event.eventSeq;
+          if (event.event.type === EventType.RUN_FINISHED || event.event.type === EventType.RUN_ERROR) return;
+        }
+        if (page.hasTerminal && cursor >= page.latestEventSeq) {
+          const owned = await getOwnedAgentRun(pool, { storeId: tenant.storeId, sessionId: session.sessionId, runId });
+          if (isTerminalAgentRunStatus(owned.status)) {
+            await emit(this.terminalStreamEvent(owned));
+            return;
+          }
+        }
+        if (cursor < page.latestEventSeq) {
+          if (page.events.length === 0) throw AppError.unavailable('STREAM_CURSOR_GAP');
+          continue;
+        }
 
-    let lastSentSeq = afterSeq;
-    const backlog = await listAgentRunStreamEvents(pool, {
-      storeId: tenant.storeId,
-      sessionId: session.sessionId,
-      runId,
-      afterSeq,
-      limit: 400,
-    });
-
-    if (backlog.resyncRequired) {
-      const liveContext = await this.experience.getContext(tenant, session, consent);
-      const snapshot = this.buildAgUiStateSnapshot({
-        sessionId: session.sessionId,
-        conversationId: run.conversationId,
-        runId: run.runId,
-        contextVersion: liveContext.contextVersion,
-        experienceRevision: liveContext.experienceRevision,
-        market: {
-          country: tenant.country,
-          language: tenant.language,
-          currency: tenant.currency,
-        },
-        exploration: liveContext.exploration,
-        personalizationGranted: isPurposeGranted(consent, 'personalization'),
-        delegationStatus: 'NOT_REQUESTED',
-        activeProposalIds: [],
-        publishedExperienceRevision: run.publishedExperienceRevision,
-        stale: liveContext.contextVersion > run.contextVersion,
-      });
-
-      writeEphemeralEvent({
-        type: EventType.CUSTOM,
-        name: VAARG_AGUI_CUSTOM_EVENTS.RESYNC_REQUIRED,
-        value: {
+        if (Date.now() >= nextPumpCheck) {
+          nextPumpCheck = Date.now() + 1000;
+          const owned = await getOwnedAgentRun(pool, { storeId: tenant.storeId, sessionId: session.sessionId, runId });
+          const context = await this.experience.getContext(tenant, session, consent);
+          this.ensureRunStreamPump(tenant, session, context.consent, owned, 'NOT_REQUESTED',
+            this.buildStreamSnapshot(tenant, session, owned, context));
+        }
+        if (Date.now() >= heartbeatAt) {
+          await write(': keepalive\n\n');
+          heartbeatAt = Date.now() + 15_000;
+        }
+        await delay(250, undefined, { signal });
+      }
+    } catch (error) {
+      if (!signal.aborted && !rawResponse.destroyed) {
+        console.error('[vaarg] AG-UI delivery interrupted', {
           runId,
-          requestedAfterSeq: afterSeq,
-          minRetainedSeq: backlog.minRetainedSeq,
-          latestEventSeq: backlog.latestEventSeq,
-        },
-        timestamp: Date.now(),
-      } as unknown as AGUIEvent);
-
-      writeEphemeralEvent({
-        type: EventType.STATE_SNAPSHOT,
-        snapshot,
-        timestamp: Date.now(),
-      } as unknown as AGUIEvent);
-    }
-
-    for (const env of backlog.events) {
-      lastSentSeq = Math.max(lastSentSeq, env.eventSeq);
-      const sawTerminal = writeEnvelope(env);
-      if (sawTerminal) {
-        rawResponse.end();
-        return;
-      }
-    }
-
-    if (isTerminalAgentRunStatus(run.status)) {
-      if (lastSentSeq === 0) {
-        // Synthesize deterministic terminal replay for runs completed prior to stream attach
-        const outcomeType = run.status === 'cancelled' ? 'cancelled' : 'success';
-        if (run.status === 'completed' || run.status === 'cancelled') {
-          writeEphemeralEvent({
-            type: EventType.RUN_FINISHED,
-            threadId: run.conversationId,
-            runId: run.runId,
-            outcome: { type: outcomeType },
-            timestamp: Date.now(),
-          } as unknown as AGUIEvent);
-        } else {
-          writeEphemeralEvent({
-            type: EventType.RUN_ERROR,
-            message: redactSensitiveText(run.errorMessage ?? 'Agent run ended with an error', 300),
-            code: run.errorCode ?? run.status.toUpperCase(),
-            timestamp: Date.now(),
-          } as unknown as AGUIEvent);
+          reason: redactSensitiveText(error instanceof Error ? error.message : 'Unknown delivery failure', 200),
+        });
+        const code = error instanceof AppError && ['unauthorized', 'not_found'].includes(error.kind)
+          ? 'SESSION_NOT_ACTIVE' : 'STREAM_PERSISTENCE_UNAVAILABLE';
+        try {
+          await emit({ type: EventType.RUN_ERROR, message: 'Shopper stream interrupted', code, timestamp: Date.now() });
+        } catch {
+          rawResponse.destroy();
         }
       }
-      rawResponse.end();
-      return;
+    } finally {
+      if (!rawResponse.writableEnded && !rawResponse.destroyed) rawResponse.end();
     }
-
-    // Ensure background single-flight pump is active for non-terminal run
-    const liveContext = await this.experience.getContext(tenant, session, consent);
-    const snap = this.buildAgUiStateSnapshot({
-      sessionId: session.sessionId,
-      conversationId: run.conversationId,
-      runId: run.runId,
-      contextVersion: liveContext.contextVersion,
-      experienceRevision: liveContext.experienceRevision,
-      market: {
-        country: tenant.country,
-        language: tenant.language,
-        currency: tenant.currency,
-      },
-      exploration: liveContext.exploration,
-      personalizationGranted: isPurposeGranted(consent, 'personalization'),
-      delegationStatus: 'NOT_REQUESTED',
-      activeProposalIds: [],
-      publishedExperienceRevision: run.publishedExperienceRevision,
-      stale: liveContext.contextVersion > run.contextVersion,
-    });
-    void this.ensureRunStreamPump(tenant, session, consent, run, 'NOT_REQUESTED', snap);
-
-    await new Promise<void>((resolve) => {
-      const channel = `run:${runId}`;
-      const cleanup = () => {
-        clearInterval(heartbeat);
-        this.runEventBus.off(channel, onEvent);
-        abortSignal.removeEventListener('abort', onAbort);
-        if (!rawResponse.writableEnded && !rawResponse.destroyed) {
-          rawResponse.end();
-        }
-        resolve();
-      };
-
-      const onAbort = () => cleanup();
-      const onEvent = (env: PersistedAgUiStreamEnvelope) => {
-        if (env.eventSeq <= lastSentSeq) return;
-        lastSentSeq = env.eventSeq;
-        const terminal = writeEnvelope(env);
-        if (terminal) {
-          cleanup();
-        }
-      };
-
-      const heartbeat = setInterval(() => {
-        if (rawResponse.writableEnded || rawResponse.destroyed) {
-          cleanup();
-          return;
-        }
-        rawResponse.write(`: keepalive ${Date.now()}\n\n`);
-      }, 15_000);
-
-      this.runEventBus.on(channel, onEvent);
-      abortSignal.addEventListener('abort', onAbort, { once: true });
-      rawResponse.once('close', onAbort);
-    });
   }
 
   /**
@@ -1361,6 +1145,43 @@ export class ConversationService {
   // Internal Single-Flight AG-UI Stream & Reconciliation Pump
   // =========================================================================
 
+  private buildStreamSnapshot(
+    tenant: TenantContext,
+    session: VisitorSession,
+    run: AgentRunRecord,
+    context: Awaited<ReturnType<ExperienceService['getContext']>>,
+  ): VaargAgUiStateSnapshot {
+    return this.buildAgUiStateSnapshot({
+      sessionId: session.sessionId, conversationId: run.conversationId, runId: run.runId,
+      contextVersion: context.contextVersion, experienceRevision: context.experienceRevision,
+      market: { country: tenant.country, language: tenant.language, currency: tenant.currency },
+      exploration: context.exploration,
+      personalizationGranted: isPurposeGranted(context.consent, 'personalization'),
+      delegationStatus: 'NOT_REQUESTED', activeProposalIds: [],
+      publishedExperienceRevision: run.publishedExperienceRevision,
+      stale: context.contextVersion > run.contextVersion,
+    });
+  }
+
+  private terminalStreamEvent(run: AgentRunRecord): AGUIEvent {
+    if (run.status === 'completed' || run.status === 'cancelled') {
+      return {
+        type: EventType.RUN_FINISHED, threadId: run.conversationId, runId: run.runId,
+        outcome: { type: run.status === 'cancelled' ? 'cancelled' : 'success' }, timestamp: Date.now(),
+      };
+    }
+    return {
+      type: EventType.RUN_ERROR, message: redactSensitiveText(run.errorMessage ?? 'Agent run ended', 300),
+      code: run.errorCode ?? run.status.toUpperCase(), timestamp: Date.now(),
+    };
+  }
+
+  private recordTerminalEvent(storeId: string, run: AgentRunRecord): Promise<void> {
+    const event = this.terminalStreamEvent(run);
+    const result = event.type === EventType.RUN_FINISHED ? 'finished' : 'error';
+    return this.recordAgUiEvent(storeId, run.runId, `lifecycle:${result}:${run.status}`, event);
+  }
+
   private ensureRunStreamPump(
     tenant: TenantContext,
     session: VisitorSession,
@@ -1369,27 +1190,80 @@ export class ConversationService {
     delegationStatus: 'ENABLED' | 'DISABLED_CAPABILITY_LIMITATION' | 'NOT_REQUESTED',
     initialState: VaargAgUiStateSnapshot,
   ): Promise<void> {
-    const existing = this.activeRunPumps.get(run.runId);
+    const key = `vaarg:agui:${tenant.storeId}:${run.runId}`;
+    const existing = this.activeRunPumps.get(key);
     if (existing) return existing;
-
-    if (
-      !run.hermesRunId ||
-      typeof (this.agentPort as Partial<AgentPort>).observeRun !== 'function'
-    ) {
+    if (this.activeRunPumps.size >= 3) return Promise.resolve();
+    const terminal = isTerminalAgentRunStatus(run.status);
+    if (!terminal && (!run.hermesRunId || typeof this.agentPort.observeRun !== 'function')) {
       return Promise.resolve();
     }
 
-    const pump = this.pumpRunEventsAndSettle(
-      tenant,
-      session,
-      consent,
-      run,
-      delegationStatus,
-      initialState,
-    ).finally(() => {
-      this.activeRunPumps.delete(run.runId);
-    });
-    this.activeRunPumps.set(run.runId, pump);
+    const pump = (async () => {
+      const pool = this.database.getPool();
+      const client = await pool.connect();
+      const owner = new AbortController();
+      let locked = false;
+      const lost = () => owner.abort();
+      client.once('error', lost);
+      try {
+        locked = (await client.query<{ locked: boolean }>(
+          'SELECT pg_try_advisory_lock(hashtextextended($1,0)) AS locked', [key],
+        )).rows[0]?.locked === true;
+        if (!locked) return;
+        const owned = await getOwnedAgentRun(pool, {
+          storeId: tenant.storeId, sessionId: session.sessionId, runId: run.runId,
+        });
+        if (isTerminalAgentRunStatus(owned.status)) {
+          await this.recordTerminalEvent(tenant.storeId, owned);
+          return;
+        }
+        // Hermes exposes no stable replay cursor. Only the first owner consumes deltas.
+        const first = await scopedStoreTransaction(pool, tenant.storeId, async (transaction) =>
+          transaction.query(
+            `UPDATE agent_runs SET stream_pump_started=true WHERE store_id=$1 AND run_id=$2
+             AND stream_pump_started=false AND session_id=$3`,
+            [tenant.storeId, owned.runId, session.sessionId],
+          ),
+        );
+        if (first.rowCount) {
+          await this.pumpRunEventsAndSettle(tenant, session, consent, owned, delegationStatus,
+            initialState, owner.signal);
+        } else {
+          const page = await listAgentRunStreamEvents(pool, {
+            storeId: tenant.storeId, sessionId: session.sessionId, runId: owned.runId, limit: 1,
+          });
+          await this.recordAgUiEvent(tenant.storeId, owned.runId, 'stream:restart', {
+            type: EventType.CUSTOM, name: VAARG_AGUI_CUSTOM_EVENTS.RESYNC_REQUIRED,
+            value: { runId: owned.runId, requestedAfterSeq: page.latestEventSeq,
+              minRetainedSeq: page.minRetainedSeq, latestEventSeq: page.latestEventSeq },
+            timestamp: Date.now(),
+          });
+          const settled = await this.reconcileAndSettleRun(tenant, session, consent, owned.runId);
+          if (isTerminalAgentRunStatus(settled.run.status)) await this.recordTerminalEvent(tenant.storeId, settled.run);
+        }
+      } finally {
+        try {
+          if (locked && !owner.signal.aborted) {
+            await client.query('SELECT pg_advisory_unlock(hashtextextended($1,0))', [key]);
+          }
+        } finally {
+          client.removeListener('error', lost);
+          // A dedicated lock holder must never return with an uncertain lock.
+          client.release(true);
+        }
+      }
+    })().catch(async () => {
+      try {
+        await this.recordAgUiEvent(tenant.storeId, run.runId, 'lifecycle:error:pump', {
+          type: EventType.RUN_ERROR, message: 'Shopper event processing interrupted',
+          code: 'STREAM_PROCESSING_INTERRUPTED', timestamp: Date.now(),
+        });
+      } catch {
+        // Reads surface an unavailable database; the next owner can recover persisted state.
+      }
+    }).finally(() => this.activeRunPumps.delete(key));
+    this.activeRunPumps.set(key, pump);
     return pump;
   }
 
@@ -1400,6 +1274,7 @@ export class ConversationService {
     run: AgentRunRecord,
     delegationStatus: 'ENABLED' | 'DISABLED_CAPABILITY_LIMITATION' | 'NOT_REQUESTED',
     initialState: VaargAgUiStateSnapshot,
+    ownership: AbortSignal,
   ): Promise<void> {
     const messageStreamId = `msg-${run.runId}`;
     let messageStarted = false;
@@ -1416,12 +1291,16 @@ export class ConversationService {
       for await (const item of this.agentPort.observeRun({
         internalRunId: run.runId,
         externalRunId: run.hermesRunId!,
-        signal: abortController.signal,
+        signal: AbortSignal.any([abortController.signal, ownership]),
       })) {
+        ownership.throwIfAborted();
+        await getOwnedAgentRun(this.database.getPool(), {
+          storeId: tenant.storeId, sessionId: session.sessionId, runId: run.runId,
+        });
         if (item.type === 'message.delta' && item.delta) {
           if (!messageStarted) {
             messageStarted = true;
-            await this.recordAndBroadcastAgUiEvent(tenant.storeId, run.runId, 'msg:start', {
+            await this.recordAgUiEvent(tenant.storeId, run.runId, 'msg:start', {
               type: EventType.TEXT_MESSAGE_START,
               messageId: messageStreamId,
               role: 'assistant',
@@ -1429,7 +1308,7 @@ export class ConversationService {
             } as unknown as AGUIEvent);
           }
           deltaIdx += 1;
-          await this.recordAndBroadcastAgUiEvent(
+          await this.recordAgUiEvent(
             tenant.storeId,
             run.runId,
             `msg:delta:${deltaIdx}`,
@@ -1447,7 +1326,7 @@ export class ConversationService {
           toolIdx += 1;
           const callId = item.toolCallId ?? `${run.runId}:tc:${toolIdx}`;
           const stepName = `tool:${item.tool}`;
-          await this.recordAndBroadcastAgUiEvent(
+          await this.recordAgUiEvent(
             tenant.storeId,
             run.runId,
             `step:start:${callId}`,
@@ -1457,7 +1336,7 @@ export class ConversationService {
               timestamp: Date.now(),
             } as unknown as AGUIEvent,
           );
-          await this.recordAndBroadcastAgUiEvent(tenant.storeId, run.runId, `tc:start:${callId}`, {
+          await this.recordAgUiEvent(tenant.storeId, run.runId, `tc:start:${callId}`, {
             type: EventType.TOOL_CALL_START,
             toolCallId: callId,
             toolCallName: item.tool,
@@ -1471,7 +1350,7 @@ export class ConversationService {
           const callId = item.toolCallId ?? `${run.runId}:tc:${Math.max(1, toolIdx)}`;
           const stepName = `tool:${item.tool}`;
           const statusLabel = item.failed ? 'failed' : 'succeeded';
-          await this.recordAndBroadcastAgUiEvent(
+          await this.recordAgUiEvent(
             tenant.storeId,
             run.runId,
             `tc:end:${callId}:${statusLabel}`,
@@ -1481,7 +1360,7 @@ export class ConversationService {
               timestamp: Date.now(),
             } as unknown as AGUIEvent,
           );
-          await this.recordAndBroadcastAgUiEvent(
+          await this.recordAgUiEvent(
             tenant.storeId,
             run.runId,
             `tc:res:${callId}:${statusLabel}`,
@@ -1500,7 +1379,7 @@ export class ConversationService {
               timestamp: Date.now(),
             } as unknown as AGUIEvent,
           );
-          await this.recordAndBroadcastAgUiEvent(
+          await this.recordAgUiEvent(
             tenant.storeId,
             run.runId,
             `step:end:${callId}:${statusLabel}`,
@@ -1514,7 +1393,7 @@ export class ConversationService {
         }
 
         if (item.type === 'subagent.start') {
-          await this.recordAndBroadcastAgUiEvent(
+          await this.recordAgUiEvent(
             tenant.storeId,
             run.runId,
             `subagent:start:${item.subagentId}`,
@@ -1528,7 +1407,7 @@ export class ConversationService {
         }
 
         if (item.type === 'subagent.complete') {
-          await this.recordAndBroadcastAgUiEvent(
+          await this.recordAgUiEvent(
             tenant.storeId,
             run.runId,
             `subagent:end:${item.subagentId}`,
@@ -1541,14 +1420,16 @@ export class ConversationService {
           continue;
         }
       }
-    } catch {
-      // Upstream stream ended or timed out; reconcile authoritative state below
+    } catch (error) {
+      if (error instanceof AppError && error.message === 'STREAM_PERSISTENCE_UNAVAILABLE') throw error;
+      // Reconcile authoritative state after the upstream observer stops.
     } finally {
       clearTimeout(timeoutHandle);
     }
 
+    ownership.throwIfAborted();
     if (messageStarted) {
-      await this.recordAndBroadcastAgUiEvent(tenant.storeId, run.runId, 'msg:end', {
+      await this.recordAgUiEvent(tenant.storeId, run.runId, 'msg:end', {
         type: EventType.TEXT_MESSAGE_END,
         messageId: messageStreamId,
         timestamp: Date.now(),
@@ -1557,6 +1438,7 @@ export class ConversationService {
 
     try {
       const settled = await this.reconcileAndSettleRun(tenant, session, consent, run.runId);
+      if (!isTerminalAgentRunStatus(settled.run.status)) return;
       const pool = this.database.getPool();
       const proposals = await listActionProposalsForRun(
         pool,
@@ -1576,7 +1458,7 @@ export class ConversationService {
       ).catch(() => []);
 
       for (let idx = 0; idx < a2uiMessages.length; idx += 1) {
-        await this.recordAndBroadcastAgUiEvent(
+        await this.recordAgUiEvent(
           tenant.storeId,
           settled.run.runId,
           `a2ui:final:${idx}`,
@@ -1590,7 +1472,7 @@ export class ConversationService {
       }
 
       for (const prop of proposals) {
-        await this.recordAndBroadcastAgUiEvent(
+        await this.recordAgUiEvent(
           tenant.storeId,
           settled.run.runId,
           `proposal:${prop.proposalId}`,
@@ -1631,7 +1513,7 @@ export class ConversationService {
       const delta = computeAgUiStateDelta(currentState, nextState);
       currentState = nextState;
       if (delta.length > 0) {
-        await this.recordAndBroadcastAgUiEvent(
+        await this.recordAgUiEvent(
           tenant.storeId,
           settled.run.runId,
           'state:final_delta',
@@ -1643,52 +1525,10 @@ export class ConversationService {
         );
       }
 
-      if (settled.run.status === 'completed' || settled.run.status === 'cancelled') {
-        await this.recordAndBroadcastAgUiEvent(
-          tenant.storeId,
-          settled.run.runId,
-          `lifecycle:finished:${settled.run.status}`,
-          {
-            type: EventType.RUN_FINISHED,
-            threadId: settled.run.conversationId,
-            runId: settled.run.runId,
-            outcome: {
-              type: settled.run.status === 'cancelled' ? 'cancelled' : 'success',
-            },
-            timestamp: Date.now(),
-          } as unknown as AGUIEvent,
-        );
-      } else {
-        await this.recordAndBroadcastAgUiEvent(
-          tenant.storeId,
-          settled.run.runId,
-          `lifecycle:error:${settled.run.status}`,
-          {
-            type: EventType.RUN_ERROR,
-            message: redactSensitiveText(
-              settled.run.errorMessage ?? 'Agent run terminated with an error',
-              300,
-            ),
-            code: settled.run.errorCode ?? settled.run.status.toUpperCase(),
-            timestamp: Date.now(),
-          } as unknown as AGUIEvent,
-        );
-      }
-    } catch (err) {
-      await this.recordAndBroadcastAgUiEvent(
-        tenant.storeId,
-        run.runId,
-        'lifecycle:error:reconcile',
-        {
-          type: EventType.RUN_ERROR,
-          message: redactSensitiveText(
-            err instanceof Error ? err.message : 'Agent stream reconciliation failed',
-            300,
-          ),
-          code: 'STREAM_RECONCILIATION_FAILED',
-          timestamp: Date.now(),
-        } as unknown as AGUIEvent,
-      );
+      await this.recordTerminalEvent(tenant.storeId, settled.run);
+    } catch (error) {
+      if (error instanceof AppError && error.message === 'STREAM_PERSISTENCE_UNAVAILABLE') throw error;
+      throw AppError.unavailable('STREAM_RECONCILIATION_FAILED');
     }
   }
 
@@ -1701,6 +1541,8 @@ export class ConversationService {
     structuredPayload: StructuredMessagePayload | null,
   ): Promise<A2UiAgentToRendererMessage[]> {
     const pool = this.database.getPool();
+    const liveContext = await this.experience.getContext(tenant, session, consent);
+    const personalized = isPurposeGranted(liveContext.consent, 'personalization');
     const proposals = await listActionProposalsForRun(pool, tenant.storeId, runId);
     const compProp = [...proposals]
       .reverse()
@@ -1712,7 +1554,9 @@ export class ConversationService {
 
     if (compProp) {
       const parsed = adaptiveCompositionSchema.safeParse(compProp.payload);
-      if (parsed.success && withinCompositionLimits(parsed.data)) {
+      if (parsed.success && withinCompositionLimits(parsed.data)
+        && parsed.data.contextVersion === liveContext.contextVersion
+        && (personalized || parsed.data.mode !== 'adaptive')) {
         return compileCompositionToA2UiMessages({
           composition: parsed.data,
           surfaceKind: 'shopper',
@@ -1735,12 +1579,11 @@ export class ConversationService {
       );
       const summaries = Array.from(summaryMap.values());
       if (summaries.length > 0) {
-        const liveContext = await this.experience.getContext(tenant, session, consent);
         const groundedComposition = adaptiveCompositionSchema.parse({
           sessionId: session.sessionId,
           contextVersion: liveContext.contextVersion,
           experienceRevision: liveContext.experienceRevision,
-          mode: isPurposeGranted(consent, 'personalization') ? 'adaptive' : 'baseline',
+          mode: personalized ? 'adaptive' : 'ssr',
           adaptationReason: 'product_signal',
           freshness: new Date().toISOString(),
           sections: [
@@ -1805,36 +1648,23 @@ export class ConversationService {
     return this.agUiEventFailures;
   }
 
-  private async recordAndBroadcastAgUiEvent(
+  private async recordAgUiEvent(
     storeId: string,
     runId: string,
     sourceKey: string,
     event: AGUIEvent,
-  ): Promise<boolean> {
+  ): Promise<void> {
     try {
-      const persisted = await appendAgentRunStreamEvent(this.database.getPool(), {
+      await appendAgentRunStreamEvent(this.database.getPool(), {
         storeId,
         runId,
         event,
         sourceKey,
       });
-      if (persisted) {
-        this.runEventBus.emit(`run:${runId}`, persisted);
-      }
-      return true;
-    } catch (err) {
-      // FIX06: never silently drop a stream event failure. Surface it with a
-      // redacted, bounded log line and a counter so the failure is observable
-      // without tearing down an in-flight stream.
+    } catch {
       this.agUiEventFailures += 1;
-      const reason =
-        err instanceof Error
-          ? err.message.slice(0, 200)
-          : String(err).slice(0, 200);
-      console.error(
-        `[vaarg] AG-UI event persistence failed store=${storeId} run=${runId} source=${sourceKey}: ${reason}`,
-      );
-      return false;
+      console.error('[vaarg] AG-UI event persistence failed', { storeId, runId, sourceKey });
+      throw AppError.unavailable('STREAM_PERSISTENCE_UNAVAILABLE');
     }
   }
 
@@ -1898,37 +1728,7 @@ export class ConversationService {
       };
     }
 
-    if (snapshot.usage && current.budget.consumedModelCalls === 0) {
-      const measuredCost = this.providerPolicies.computeMeasuredCostUsd(expectedPolicy, {
-        inputTokens: snapshot.usage.inputTokens,
-        outputTokens: snapshot.usage.outputTokens,
-        cacheReadTokens: snapshot.usage.cacheReadTokens,
-        cacheWriteTokens: snapshot.usage.cacheWriteTokens,
-      });
-      await reconcileModelCallUsage(pool, {
-        storeId: tenant.storeId,
-        rootRunId: current.rootRunId,
-        runId: current.runId,
-        provider: expectedPolicy.provider,
-        model: expectedPolicy.model,
-        providerCallId: `vaarg-call:${current.runId}`,
-        inputTokens: snapshot.usage.inputTokens,
-        outputTokens: snapshot.usage.outputTokens,
-        cacheReadTokens: snapshot.usage.cacheReadTokens,
-        cacheWriteTokens: snapshot.usage.cacheWriteTokens,
-        measuredCostUsd: measuredCost,
-        ...(snapshot.runtime?.routeSource ? { routeSource: snapshot.runtime.routeSource } : {}),
-      });
-    } else if (!snapshot.usage && current.budget.reservedModelCalls > 0) {
-      // FIX04: provider usage evidence is missing — explicitly record UNKNOWN
-      // rather than silently reporting zero usage or leaking the reservation.
-      await markProviderCallUnknown(pool, {
-        storeId: tenant.storeId,
-        rootRunId: current.rootRunId,
-        providerCallId: `vaarg-call:${current.runId}`,
-        reason: 'provider_usage_unavailable_at_settlement',
-      });
-    }
+
 
     const parsedOutput =
       snapshot.status === 'completed' && snapshot.output

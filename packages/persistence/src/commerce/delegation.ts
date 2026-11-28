@@ -11,7 +11,7 @@ export function issueCatalogDelegation(raw: CatalogDelegation, secret: string): 
   const signature=createHmac('sha256',secret).update(payload).digest('base64url');
   return `${payload}.${signature}`;
 }
-export function verifyCatalogDelegation(ticket: string, secret: string): CatalogDelegation {
+export function verifyCatalogDelegation(ticket: string, secret: string, options?: { allowExpired?: boolean }): CatalogDelegation {
   try {
     secretSchema.parse(secret);
     if (ticket.length>4096) throw new Error();
@@ -21,7 +21,7 @@ export function verifyCatalogDelegation(ticket: string, secret: string): Catalog
     const expected=createHmac('sha256',secret).update(parts[0]!).digest();
     if (actual.length!==expected.length || !timingSafeEqual(actual,expected)) throw new Error();
     const claims=schema.parse(JSON.parse(Buffer.from(parts[0]!, 'base64url').toString('utf8')));
-    if (!validTime(claims.expiresAt)) throw new Error();
+    if (!validTime(claims.expiresAt) && !(options?.allowExpired && claims.expiresAt <= Date.now())) throw new Error();
     return claims;
   } catch { throw new Error('UNAUTHORIZED'); }
 }

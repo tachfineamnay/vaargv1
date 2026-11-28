@@ -28,6 +28,11 @@ export const embeddingBatchResultSchema = z.strictObject({
 export type EmbeddingBatchResult = z.infer<typeof embeddingBatchResultSchema>;
 
 export interface EmbeddingRequestOptions {
+  admission?: {
+    storeId: string;
+    scopeKey: string;
+    purpose: 'query_embedding' | 'document_embedding' | 'background_reindex';
+  };
   signal?: AbortSignal;
   /** Per-call timeout bound (ms). */
   timeoutMs?: number;

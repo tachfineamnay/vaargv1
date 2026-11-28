@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -12,38 +13,54 @@ import {
   createConversationRecord,
   createMasterAgentRunRecord,
   listAgentRunStreamEvents,
+  runMigrations,
   syncRoleDefinitionsAndProviderPolicies,
 } from '../../src/index.js';
 
-const DATABASE_URL = process.env.DATABASE_URL;
+const DATABASE_URL = process.env.FL06_TEST_DATABASE_URL;
+if (DATABASE_URL) {
+  const parsed = new URL(DATABASE_URL);
+  if (!['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname) ||
+    parsed.pathname !== '/vaarg_fl06_test') throw new Error('Dedicated local FL06 database required');
+}
 
 describe.skipIf(!DATABASE_URL)('FL07 PostgreSQL Integration — RLS Stream Events, Dedup & Resync', () => {
   let pool: Pool;
-  const storeA = '00000000-0000-4000-8000-00000000f701';
-  const storeB = '00000000-0000-4000-8000-00000000f702';
-  const sessionA = '00000000-0000-4000-8000-00000000f711';
-  const sessionB = '00000000-0000-4000-8000-00000000f712';
+  let admin: Pool;
+  const storeA = randomUUID();
+  const storeB = randomUUID();
+  const sessionA = randomUUID();
+  const sessionB = randomUUID();
 
   beforeAll(async () => {
-    pool = new Pool({ connectionString: DATABASE_URL });
+    await runMigrations(DATABASE_URL!);
+    admin = new Pool({ connectionString: DATABASE_URL });
+    const role = `fl07sse_${randomUUID().replaceAll('-', '')}`;
+    await admin.query(`CREATE ROLE ${role} LOGIN PASSWORD 'synthetic-test-password-only'`);
+    await admin.query(`GRANT vaarg_app TO ${role}`);
+    const runtime = new URL(DATABASE_URL!);
+    runtime.username = role;
+    runtime.password = 'synthetic-test-password-only';
+    pool = new Pool({ connectionString: runtime.toString() });
   });
 
   afterAll(async () => {
     await pool?.end();
+    await admin?.end();
   });
 
   it('enforces idempotent sourceKey append, bounded retention resync flag, and cross-store RLS isolation on agent_run_events', async () => {
-    await pool.query(
-      `INSERT INTO stores (store_id, slug, display_name, primary_domain, default_currency, status)
-       VALUES ($1, 'fl07-a', 'FL07 Store A', 'fl07-a.example.test', 'EUR', 'active'),
-              ($2, 'fl07-b', 'FL07 Store B', 'fl07-b.example.test', 'EUR', 'active')
+    await admin.query(
+      `INSERT INTO stores (store_id, slug, name, status)
+       VALUES ($1, $1::uuid::text, 'FL07 Store A', 'active'),
+              ($2, $2::uuid::text, 'FL07 Store B', 'active')
        ON CONFLICT (store_id) DO NOTHING`,
       [storeA, storeB],
     );
-    await pool.query(
+    await admin.query(
       `INSERT INTO visitor_sessions (session_id, store_id, token_hash, status, context, expires_at)
-       VALUES ($1, $2, 'hash-fl07-a', 'active', '{}', now() + interval '1 day'),
-              ($3, $4, 'hash-fl07-b', 'active', '{}', now() + interval '1 day')
+       VALUES ($1, $2, $1::uuid::text, 'active', 'storefront', now() + interval '1 day'),
+              ($3, $4, $3::uuid::text, 'active', 'storefront', now() + interval '1 day')
        ON CONFLICT (session_id) DO NOTHING`,
       [sessionA, storeA, sessionB, storeB],
     );
@@ -77,19 +94,13 @@ describe.skipIf(!DATABASE_URL)('FL07 PostgreSQL Integration — RLS Stream Event
       timestamp: Date.now(),
     } as unknown as AGUIEvent;
 
-    const first = await appendAgentRunStreamEvent(pool, {
+    const events = await Promise.all(Array.from({ length: 8 }, () => appendAgentRunStreamEvent(pool, {
       storeId: storeA,
       runId: created.run.runId,
       event: startedEvent,
       sourceKey: 'lifecycle:start',
-    });
-    const duplicate = await appendAgentRunStreamEvent(pool, {
-      storeId: storeA,
-      runId: created.run.runId,
-      event: startedEvent,
-      sourceKey: 'lifecycle:start',
-    });
-    expect(duplicate.eventSeq).toBe(first.eventSeq);
+    })));
+    expect(events.map((event) => event.eventSeq)).toEqual(Array(8).fill(1));
 
     const listedA = await listAgentRunStreamEvents(pool, {
       storeId: storeA,
@@ -109,5 +120,9 @@ describe.skipIf(!DATABASE_URL)('FL07 PostgreSQL Integration — RLS Stream Event
         afterSeq: 0,
       }),
     ).rejects.toThrow();
+    await admin.query("UPDATE visitor_sessions SET status='revoked' WHERE session_id=$1", [sessionA]);
+    await expect(listAgentRunStreamEvents(pool, {
+      storeId: storeA, sessionId: sessionA, runId: created.run.runId, afterSeq: 1,
+    })).rejects.toThrow('revoked');
   });
 });

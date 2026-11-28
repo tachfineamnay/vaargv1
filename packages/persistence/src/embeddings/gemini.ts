@@ -1,4 +1,6 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import type { Pool } from 'pg';
+import { claimProviderAdmission, releaseProviderAdmission } from '../intelligence/provider-admission.js';
 import {
   EMBEDDING_DIMENSION,
   EmbeddingUnavailableError,
@@ -39,6 +41,8 @@ export interface GeminiEmbeddingConfig {
   timeoutMs: number;
   /** Maximum retries for retryable failures (bounded, excluding first try). */
   maxRetries: number;
+  maxCostPerRequestUsd?: number;
+  maxRequestBytes?: number;
   /** Injectable fetch for tests; defaults to global fetch. */
   fetchImpl?: typeof fetch;
   /** Injectable sleep for retry backoff tests. */
@@ -66,8 +70,15 @@ export function loadGeminiEmbeddingConfig(
   if (!Number.isInteger(maxRetries) || maxRetries < 0 || maxRetries > 5) {
     throw new Error('INVALID_GEMINI_EMBEDDING_MAX_RETRIES');
   }
+  const price = Number(env.GEMINI_EMBEDDING_MAX_COST_PER_REQUEST_USD);
+  const bytes = Number(env.GEMINI_EMBEDDING_MAX_REQUEST_BYTES);
+  const approved = env.VAARG_EMBEDDING_PROVIDER === 'gemini'
+    && !!env.GEMINI_EMBEDDING_MODEL?.trim() && !!env.GEMINI_EMBEDDING_MODEL_VERSION?.trim()
+    && Number.isFinite(price) && price >= 0.000001
+    && Number.isInteger(bytes) && bytes >= 128 && bytes <= 1024 * 1024;
   return {
-    apiKey: env.GEMINI_API_KEY && env.GEMINI_API_KEY.trim() ? env.GEMINI_API_KEY.trim() : undefined,
+    apiKey: approved ? env.GEMINI_API_KEY?.trim() || undefined : undefined,
+    ...(approved ? { maxCostPerRequestUsd: price, maxRequestBytes: bytes } : {}),
     model: (env.GEMINI_EMBEDDING_MODEL ?? DEFAULT_GEMINI_EMBEDDING_MODEL).trim(),
     modelVersion: (env.GEMINI_EMBEDDING_MODEL_VERSION ?? 'v1').trim(),
     dimension,
@@ -80,14 +91,12 @@ export function loadGeminiEmbeddingConfig(
 // --- Response validation (no trust in provider payloads) -------------------
 
 interface GeminiEmbeddingResponse {
-  content?: {
-    embeddings?: Array<{ values?: unknown }>;
-  };
+  embeddings?: Array<{ values?: unknown }>;
 }
 
 function parseEmbeddingResponse(raw: unknown, expected: number, count: number): number[][] {
   if (!raw || typeof raw !== 'object') throw new Error('EMBEDDING_INVALID_RESPONSE');
-  const parsed = (raw as GeminiEmbeddingResponse).content?.embeddings;
+  const parsed = (raw as GeminiEmbeddingResponse).embeddings;
   if (!Array.isArray(parsed) || parsed.length !== count) {
     throw new Error('EMBEDDING_INVALID_RESPONSE');
   }
@@ -111,12 +120,22 @@ function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+type GeminiEmbeddingHooks = {
+  fetchImpl?: typeof fetch;
+  sleepImpl?: (ms: number) => Promise<void>;
+  beforeQuery?: (storeId: string) => Promise<void>;
+  admit?: (params: Parameters<typeof claimProviderAdmission>[1]) => Promise<boolean>;
+  settle?: (params: Parameters<typeof releaseProviderAdmission>[1]) => Promise<void>;
+};
+
 export class GeminiEmbeddingAdapter implements EmbeddingPort {
   private readonly config: GeminiEmbeddingConfig;
   private readonly fetchImpl: typeof fetch;
   private readonly sleepImpl: (ms: number) => Promise<void>;
 
-  constructor(config: GeminiEmbeddingConfig, hooks?: { fetchImpl?: typeof fetch; sleepImpl?: (ms: number) => Promise<void> }) {
+  private readonly queryCache = new Map<string, { vector: number[]; expires: number }>();
+
+  constructor(config: GeminiEmbeddingConfig, private readonly hooks?: GeminiEmbeddingHooks) {
     if (!Number.isInteger(config.dimension) || config.dimension < 1) {
       throw new Error('INVALID_EMBEDDING_DIMENSION');
     }
@@ -126,11 +145,12 @@ export class GeminiEmbeddingAdapter implements EmbeddingPort {
   }
 
   availability(): EmbeddingAvailability {
-    return this.config.apiKey ? 'READY' : 'NOT_CONFIGURED';
+    return this.config.apiKey && this.config.maxCostPerRequestUsd && this.config.maxRequestBytes
+      && this.hooks?.admit && this.hooks.settle ? 'READY' : 'NOT_CONFIGURED';
   }
 
   identity(): EmbeddingIdentity | null {
-    if (!this.config.apiKey) return null;
+    if (this.availability() !== 'READY') return null;
     return {
       provider: 'gemini',
       model: this.config.model,
@@ -140,10 +160,24 @@ export class GeminiEmbeddingAdapter implements EmbeddingPort {
   }
 
   async embedQuery(text: string, options?: EmbeddingRequestOptions): Promise<number[]> {
+    const scope = options?.admission;
+    const identity = this.identity();
+    if (options?.signal?.aborted) throw new Error('ABORTED');
+    if (!scope || scope.purpose !== 'query_embedding' || !identity) {
+      throw new EmbeddingUnavailableError('NOT_CONFIGURED', 'Query embedding admission is unavailable');
+    }
+    const key = createHash('sha256').update(JSON.stringify([scope.storeId, scope.scopeKey, identity, text])).digest('hex');
+    const cached = this.queryCache.get(key);
+    if (cached && cached.expires > Date.now()) return [...cached.vector];
     const result = await this.embedBatch([text], options);
     const vector = result.vectors[0];
     if (!vector) throw new Error('EMBEDDING_INVALID_RESPONSE');
-    return vector;
+    if (this.queryCache.size >= 256) {
+      const oldest = this.queryCache.keys().next().value;
+      if (oldest) this.queryCache.delete(oldest);
+    }
+    this.queryCache.set(key, { vector, expires: Date.now() + 60_000 });
+    return [...vector];
   }
 
   async embedDocuments(
@@ -156,6 +190,9 @@ export class GeminiEmbeddingAdapter implements EmbeddingPort {
       return { vectors: [], identity, contentHashes: [] };
     }
     if (texts.length > 256) throw new Error('EMBEDDING_BATCH_TOO_LARGE');
+    if (!options?.admission || options.admission.purpose === 'query_embedding') {
+      throw new EmbeddingUnavailableError('NOT_CONFIGURED', 'Document embedding admission is unavailable');
+    }
     return this.embedBatch(texts, options);
   }
 
@@ -192,7 +229,7 @@ export class GeminiEmbeddingAdapter implements EmbeddingPort {
     for (let attempt = 0; attempt <= this.config.maxRetries; attempt += 1) {
       if (options?.signal?.aborted) throw new Error('ABORTED');
       try {
-        return await this.requestOnce(texts, timeoutMs, options?.signal);
+        return await this.requestOnce(texts, timeoutMs, options);
       } catch (error) {
         lastError = error;
         if (options?.signal?.aborted) throw error;
@@ -217,19 +254,43 @@ export class GeminiEmbeddingAdapter implements EmbeddingPort {
   private async requestOnce(
     texts: string[],
     timeoutMs: number,
-    signal?: AbortSignal,
+    options?: EmbeddingRequestOptions,
   ): Promise<number[][]> {
+    const signal = options?.signal;
+    const scope = options?.admission;
+    const { maxCostPerRequestUsd, maxRequestBytes } = this.config;
+    if (!scope || !maxCostPerRequestUsd || !maxRequestBytes || !this.hooks?.admit || !this.hooks.settle) {
+      throw new EmbeddingUnavailableError('NOT_CONFIGURED', 'Provider budget is unavailable');
+    }
+    const body = JSON.stringify({
+      requests: texts.map((text) => ({
+        model: `models/${this.config.model}`,
+        content: { role: 'user', parts: [{ text }] },
+        outputDimensionality: this.config.dimension,
+      })),
+    });
+    if (Buffer.byteLength(body) > maxRequestBytes) throw new Error('EMBEDDING_REQUEST_TOO_LARGE');
+    if (scope.purpose === 'query_embedding') await this.hooks.beforeQuery?.(scope.storeId);
+    if (signal?.aborted) throw new Error('ABORTED');
+    const providerCallId = randomUUID();
+    const admitted = await this.hooks.admit({
+      ...scope, provider: 'gemini', model: this.config.model, providerCallId,
+      reservedCostUsd: maxCostPerRequestUsd, timeoutMs,
+    });
+    if (!admitted) throw new EmbeddingUnavailableError('NOT_CONFIGURED', 'Provider budget denied the call');
+
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(new Error('EMBEDDING_TIMEOUT')), timeoutMs);
     const onAbort = () => controller.abort(signal?.reason ?? new Error('ABORTED'));
     if (signal) {
       if (signal.aborted) {
-        clearTimeout(timer);
-        throw new Error('ABORTED');
+        controller.abort(signal.reason);
+      } else {
+        signal.addEventListener('abort', onAbort, { once: true });
       }
-      signal.addEventListener('abort', onAbort, { once: true });
     }
     try {
+      if (controller.signal.aborted) throw new Error('ABORTED');
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.config.model)}:batchEmbedContents`;
       const response = await this.fetchImpl(endpoint, {
         method: 'POST',
@@ -237,13 +298,7 @@ export class GeminiEmbeddingAdapter implements EmbeddingPort {
           'content-type': 'application/json',
           'x-goog-api-key': this.config.apiKey ?? '',
         },
-        body: JSON.stringify({
-          requests: texts.map((text) => ({
-            model: `models/${this.config.model}`,
-            content: { role: 'user', parts: [{ text }] },
-            outputDimensionality: this.config.dimension,
-          })),
-        }),
+        body,
         signal: controller.signal,
       });
       if (!response.ok) {
@@ -269,6 +324,7 @@ export class GeminiEmbeddingAdapter implements EmbeddingPort {
     } finally {
       clearTimeout(timer);
       if (signal) signal.removeEventListener('abort', onAbort);
+      await this.hooks.settle({ storeId: scope.storeId, providerCallId, measuredCostUsd: null });
     }
   }
 }
@@ -276,7 +332,11 @@ export class GeminiEmbeddingAdapter implements EmbeddingPort {
 /** Factory: returns a NOT_CONFIGURED adapter when no key exists (never fake). */
 export function createGeminiEmbeddingPort(
   config: GeminiEmbeddingConfig,
-  hooks?: { fetchImpl?: typeof fetch; sleepImpl?: (ms: number) => Promise<void> },
+  dependencies?: { pool: Pool; beforeQuery?: (storeId: string) => Promise<void> },
 ): EmbeddingPort {
-  return new GeminiEmbeddingAdapter(config, hooks);
+  return new GeminiEmbeddingAdapter(config, dependencies ? {
+    admit: (params) => claimProviderAdmission(dependencies.pool, params),
+    settle: (params) => releaseProviderAdmission(dependencies.pool, params),
+    ...(dependencies.beforeQuery ? { beforeQuery: dependencies.beforeQuery } : {}),
+  } : undefined);
 }

@@ -23,7 +23,7 @@ describe('FL07 Persistence — Cryptographic Confinement Attestation, Streaming 
     );
   });
 
-  it('certifies confinement via out-of-band signed runtime attestation even when Hermes strips plugin headers, and preserves delta whitespace', async () => {
+  it('authenticates a signed runtime identity while keeping inference disabled, and preserves delta whitespace', async () => {
     const server = createServer((req: IncomingMessage, res: ServerResponse) => {
       if (req.url === '/v1/capabilities') {
         // Upstream Hermes strips custom headers; self-reported JSON alone MUST NOT certify confinement!
@@ -85,6 +85,9 @@ describe('FL07 Persistence — Cryptographic Confinement Attestation, Streaming 
       HERMES_BASE_URL: `http://127.0.0.1:${port}`,
       HERMES_API_SERVER_KEY: API_KEY_SECRET,
       HERMES_TOOL_BRIDGE_SECRET: BRIDGE_SECRET,
+      HERMES_EXPECTED_RUNTIME_INSTANCE: 'hermes-instance-1',
+      HERMES_EXPECTED_CONFIGURATION_SHA256: '1'.repeat(64),
+      HERMES_EXPECTED_TOOL_ALLOWLIST: 'delegate_task,search_catalog',
     });
     const adapter = new HermesAgentAdapter(cfg, fetch, registry);
 
@@ -95,7 +98,9 @@ describe('FL07 Persistence — Cryptographic Confinement Attestation, Streaming 
 
     // 2. Rejects forged signature on ConfinementAttestationRegistry
     const nowMs = Date.now();
+    const binding = cfg.expectedRuntime!;
     const basePayload = {
+      binding, nonce: registry.issueChallenge(binding),
       runtimeInstanceId: 'hermes-instance-1',
       hermesVersion: '0.23.4',
       pluginVersion: '1.1.0',
@@ -117,15 +122,16 @@ describe('FL07 Persistence — Cryptographic Confinement Attestation, Streaming 
       }),
     ).toThrow();
 
-    // 3. Accepts valid cryptographic HMAC-SHA256 attestation and certifies runtimeCapabilities()
+    // 3. Identity attestation cannot make an observer hook preventive.
     const validSig = signRuntimeAttestationPayload(BRIDGE_SECRET, basePayload);
     registry.recordVerifiedAttestation(BRIDGE_SECRET, {
       ...basePayload,
       signature: validSig,
     });
     const certified = await adapter.runtimeCapabilities();
-    expect(certified.status).toBe('AVAILABLE');
-    expect(certified.preventiveHooksVerified).toBe(true);
+    expect(certified.status).toBe('UNSAFE_CONFINEMENT');
+    expect(certified.preventiveHooksVerified).toBe(false);
+    expect(certified.runSubmission).toBe(false);
 
     // 4. Streaming delta preserves natural inter-word spacing and strips hidden reasoning
     const deltas: string[] = [];

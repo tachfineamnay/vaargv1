@@ -321,8 +321,21 @@ export const hermesBridgeSubagentStartSchema = z
   .strict();
 export type HermesBridgeSubagentStartRequest = z.infer<typeof hermesBridgeSubagentStartSchema>;
 
+export const hermesRuntimeBindingSchema = z.strictObject({
+  runtimeInstanceId: z.string().min(1).max(120),
+  endpoint: z.url(),
+  configurationDigest: z.string().regex(/^[a-f0-9]{64}$/),
+  allowedTools: z.array(z.string().regex(/^[a-z0-9_-]{1,100}$/)).max(128),
+  hermesVersion: z.literal('0.23.4'),
+  hermesCommit: z.literal('8fc0374447313e276f6b9a2764bfc750190c966a'),
+  pluginVersion: z.literal('1.1.0'),
+});
+export type HermesRuntimeBinding = z.infer<typeof hermesRuntimeBindingSchema>;
+
 export const hermesBridgeRuntimeAttestSchema = z
   .object({
+    binding: hermesRuntimeBindingSchema.optional(),
+    nonce: z.string().uuid().optional(),
     runtimeInstanceId: z.string().min(1).max(120),
     hermesVersion: z.string().min(1).max(64),
     pluginVersion: z.string().min(1).max(64),

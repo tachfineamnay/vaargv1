@@ -245,8 +245,8 @@ export class HatchetWorkflowDispatcher implements WorkflowOrchestrationPort {
       existing.hatchetWorkflowRunId &&
       (existing.status === 'submitted' || existing.status === 'running')
     ) {
-      try {
-        const rawStatus = await this.driver.getRunStatus(existing.hatchetWorkflowRunId);
+      const rawStatus = await this.driver.getRunStatus(existing.hatchetWorkflowRunId).catch(() => null);
+      if (rawStatus !== null) {
         const mapped = mapHatchetStatusToExecutionStatus(rawStatus);
         const summaryStatus =
           existing.resultSummary && typeof existing.resultSummary.status === 'string'
@@ -269,10 +269,9 @@ export class HatchetWorkflowDispatcher implements WorkflowOrchestrationPort {
             executionId,
             status: effectiveMapped,
           });
-          if (updated) return updated;
+          if (!updated) throw AppError.unavailable('WORKFLOW_LIFECYCLE_RECORD_MISSING');
+          return updated;
         }
-      } catch {
-        // Return durable PostgreSQL record when Hatchet query transiently fails
       }
     }
 
@@ -291,6 +290,7 @@ export class HatchetWorkflowDispatcher implements WorkflowOrchestrationPort {
       existing.status === 'completed' ||
       existing.status === 'failed' ||
       existing.status === 'cancelled' ||
+      existing.status === 'authorization_expired' ||
       existing.status === 'not_implemented'
     ) {
       return existing;

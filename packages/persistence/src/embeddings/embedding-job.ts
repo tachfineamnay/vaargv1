@@ -30,6 +30,7 @@ export interface EmbeddingJobOptions {
   /** Stop after this many documents (bounded run). */
   maxDocuments?: number;
   signal?: AbortSignal;
+  admissionPurpose?: 'document_embedding' | 'background_reindex';
 }
 
 export interface EmbeddingJobResult {
@@ -122,7 +123,11 @@ export async function runEmbeddingJob(
   try {
     embeddedBatch = await embedding.embedDocuments(
       pending.map(documentText),
-      options.signal ? { signal: options.signal } : {},
+      {
+        ...(options.signal ? { signal: options.signal } : {}),
+        admission: { storeId: scope.storeId, purpose: options.admissionPurpose ?? 'document_embedding',
+          scopeKey: `${scope.storeId}:${scope.country}:${scope.language}` },
+      },
     );
   } catch (error) {
     if (options.signal?.aborted || (error instanceof Error && error.message === 'ABORTED')) {

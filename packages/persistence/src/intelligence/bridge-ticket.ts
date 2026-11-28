@@ -1,7 +1,9 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   ACTIVE_TOOL_CAPABILITIES,
   AppError,
+  hermesRuntimeBindingSchema,
+  type HermesRuntimeBinding,
   type HermesBridgeRuntimeAttestRequest,
 } from '@vaarg/shared';
 import { z } from 'zod';
@@ -14,6 +16,7 @@ const bridgeTicketPayloadSchema = z
     conversationId: z.string().uuid(),
     sessionId: z.string().uuid(),
     preventiveHooksVerified: z.boolean(),
+    runtime: hermesRuntimeBindingSchema.extend({ nonce: z.string().uuid() }).optional(),
     iat: z.number().int().positive(),
     exp: z.number().int().positive(),
   })
@@ -51,6 +54,7 @@ export function issueRunBridgeTicket(
     conversationId: claims.conversationId,
     sessionId: claims.sessionId,
     preventiveHooksVerified: claims.preventiveHooksVerified,
+    ...(claims.runtime ? { runtime: claims.runtime } : {}),
     iat: Math.floor(nowMs / 1000),
     exp: Math.floor((nowMs + ttlMs) / 1000) + 5,
   };
@@ -149,7 +153,9 @@ export function signRuntimeAttestationPayload(
 ): string {
   assertSecret(secret);
   const canonical = [
-    'vaarg-runtime-attest:v1',
+    'vaarg-runtime-attest:v2',
+    payload.nonce ?? '',
+    payload.binding ? canonicalBinding(payload.binding) : '',
     payload.runtimeInstanceId,
     payload.hermesVersion,
     payload.pluginVersion,
@@ -168,6 +174,10 @@ export function verifyRuntimeAttestationPayload(
 ): { verified: boolean; reason: string | null } {
   if (!secret || secret.trim().length < 32) {
     return { verified: false, reason: 'HERMES_TOOL_BRIDGE_SECRET is not configured' };
+  }
+  if (!payload.binding || !payload.nonce || payload.runtimeInstanceId !== payload.binding.runtimeInstanceId
+    || payload.hermesVersion !== payload.binding.hermesVersion || payload.pluginVersion !== payload.binding.pluginVersion) {
+    return { verified: false, reason: 'Runtime identity, pinned versions and challenge are required' };
   }
   if (Math.abs(nowMs - payload.timestampMs) > 120_000) {
     return { verified: false, reason: 'Runtime attestation timestamp is stale or skewed' };
@@ -197,25 +207,43 @@ export function verifyRuntimeAttestationPayload(
   return { verified: true, reason: null };
 }
 
-export interface AttestedRuntimeLease {
-  runtimeInstanceId: string;
-  hermesVersion: string;
-  pluginVersion: string;
-  verifiedAtMs: number;
-  expiresAtMs: number;
+function canonicalBinding(binding: HermesRuntimeBinding): string {
+  return JSON.stringify([
+    binding.endpoint, binding.runtimeInstanceId, binding.configurationDigest,
+    [...binding.allowedTools].sort(), binding.hermesVersion, binding.hermesCommit, binding.pluginVersion,
+  ]);
 }
 
 /**
- * Server-held registry of cryptographically verified `vaarg-confinement` plugin
- * runtime attestations. Prevents unverified self-reported capability payloads
- * from ever certifying confinement.
+ * These upstream hooks are observers. A signature authenticates identity, but
+ * cannot prove preventive provider or child isolation for the pinned runtime.
  */
-export class ConfinementAttestationRegistry {
-  private readonly leases = new Map<string, AttestedRuntimeLease>();
-  private readonly leaseTtlMs: number;
+export function pinnedHermesSupportsPreventiveEnforcement(): boolean {
+  return false;
+}
 
-  constructor(leaseTtlMs = 300_000) {
-    this.leaseTtlMs = leaseTtlMs;
+export interface AttestedRuntimeLease {
+  binding: HermesRuntimeBinding;
+  nonce: string;
+  expiresAtMs: number;
+}
+
+export class ConfinementAttestationRegistry {
+  private readonly challenges = new Map<string, AttestedRuntimeLease>();
+  private readonly leases = new Map<string, AttestedRuntimeLease>();
+
+  constructor(private readonly leaseTtlMs = 120_000) {}
+
+  issueChallenge(binding: HermesRuntimeBinding, nowMs = Date.now()): string {
+    for (const entries of [this.challenges, this.leases]) {
+      for (const [key, item] of entries) if (item.expiresAtMs <= nowMs) entries.delete(key);
+    }
+    if (this.challenges.size >= 128) throw AppError.unavailable('Too many active Hermes challenges');
+    const nonce = randomUUID();
+    this.challenges.set(nonce, {
+      binding: hermesRuntimeBindingSchema.parse(binding), nonce, expiresAtMs: nowMs + 30_000,
+    });
+    return nonce;
   }
 
   recordVerifiedAttestation(
@@ -224,30 +252,37 @@ export class ConfinementAttestationRegistry {
     nowMs = Date.now(),
   ): AttestedRuntimeLease {
     const check = verifyRuntimeAttestationPayload(secret, payload, nowMs);
-    if (!check.verified) {
-      throw AppError.forbidden(
-        `INVALID_RUNTIME_ATTESTATION: ${check.reason ?? 'Confinement attestation rejected'}`,
-      );
+    const challenge = payload.nonce ? this.challenges.get(payload.nonce) : undefined;
+    if (!check.verified || !challenge || !payload.binding || challenge.expiresAtMs <= nowMs
+        || canonicalBinding(challenge.binding) !== canonicalBinding(payload.binding)) {
+      throw AppError.forbidden('INVALID_RUNTIME_ATTESTATION: identity or one-time challenge rejected');
     }
-    const lease: AttestedRuntimeLease = {
-      runtimeInstanceId: payload.runtimeInstanceId,
-      hermesVersion: payload.hermesVersion,
-      pluginVersion: payload.pluginVersion,
-      verifiedAtMs: nowMs,
-      expiresAtMs: nowMs + this.leaseTtlMs,
-    };
-    this.leases.set(payload.runtimeInstanceId, lease);
+    this.challenges.delete(challenge.nonce);
+    const lease = { ...challenge, expiresAtMs: nowMs + this.leaseTtlMs };
+    this.leases.set(canonicalBinding(lease.binding), lease);
     return lease;
   }
 
-  hasFreshAttestation(nowMs = Date.now()): boolean {
-    for (const [id, lease] of this.leases.entries()) {
-      if (lease.expiresAtMs <= nowMs) {
-        this.leases.delete(id);
-      } else {
-        return true;
-      }
-    }
-    return false;
+  freshAttestation(expected: HermesRuntimeBinding, nowMs = Date.now()): AttestedRuntimeLease | undefined {
+    const lease = this.leases.get(canonicalBinding(expected));
+    return lease && lease.expiresAtMs > nowMs ? lease : undefined;
   }
+
+  hasFreshAttestation(expected: HermesRuntimeBinding, nonce?: string, nowMs = Date.now()): boolean {
+    const lease = this.freshAttestation(expected, nowMs);
+    return !!lease && (!nonce || lease.nonce === nonce);
+  }
+}
+
+export function expectedHermesBinding(env: NodeJS.ProcessEnv): HermesRuntimeBinding | undefined {
+  const binding = hermesRuntimeBindingSchema.safeParse({
+    endpoint: (env.HERMES_API_URL ?? env.HERMES_BASE_URL)?.trim().replace(/\/+$/, ''),
+    runtimeInstanceId: env.HERMES_EXPECTED_RUNTIME_INSTANCE,
+    configurationDigest: env.HERMES_EXPECTED_CONFIGURATION_SHA256,
+    allowedTools: env.HERMES_EXPECTED_TOOL_ALLOWLIST?.split(',').map((tool) => tool.trim()),
+    hermesVersion: '0.23.4',
+    hermesCommit: '8fc0374447313e276f6b9a2764bfc750190c966a',
+    pluginVersion: '1.1.0',
+  });
+  return binding.success ? binding.data : undefined;
 }

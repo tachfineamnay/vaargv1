@@ -1,4 +1,4 @@
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import { randomUUID } from 'node:crypto';
 import { AppError } from '@vaarg/shared';
 import { z } from 'zod';
@@ -51,44 +51,38 @@ export async function recordAnonymousConsent(
   const source = anonymousConsentSourceSchema.parse(params.source);
 
   await scopedStoreTransaction(pool, params.storeId, async (client) => {
-    // Session must exist and belong to this store (fail closed).
-    const sess = await client.query<{ session_id: string }>(
-      `SELECT session_id FROM visitor_sessions
-        WHERE store_id = $1 AND session_id = $2`,
+    const session = await client.query<{ customer_id: string | null }>(
+      `SELECT customer_id FROM visitor_sessions
+        WHERE store_id=$1 AND session_id=$2 AND status='active'
+          AND expires_at>clock_timestamp() FOR UPDATE`,
       [params.storeId, params.sessionId],
     );
-    if (sess.rows.length === 0) {
-      throw AppError.notFound('UNKNOWN_VISITOR_SESSION');
+    if (!session.rows[0] || session.rows[0].customer_id) {
+      throw AppError.unauthorized('Active anonymous visitor session required');
     }
 
-    const recordId = randomUUID();
+    const previous = purpose === 'personalization'
+      ? await readAnonymousConsentState(client, params.storeId, params.sessionId)
+      : null;
+    const projection = await client.query<{ version: number }>(
+      `INSERT INTO anonymous_consent_projections
+         (store_id, session_id, purpose, granted, version, expires_at)
+       VALUES ($1,$2,$3,$4,1,$5)
+       ON CONFLICT (store_id,session_id,purpose) DO UPDATE SET
+         granted=EXCLUDED.granted, expires_at=EXCLUDED.expires_at, updated_at=now(),
+         version=anonymous_consent_projections.version+1
+       RETURNING version`,
+      [params.storeId, params.sessionId, purpose, params.granted, params.expiresAt],
+    );
     await client.query(
-      `INSERT INTO anonymous_consent_records (
-         store_id, record_id, session_id, purpose, granted, source, note,
-         version, expires_at
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,1,$8)`,
-      [
-        params.storeId,
-        recordId,
-        params.sessionId,
-        purpose,
-        params.granted,
-        source,
-        params.note?.slice(0, 400) ?? null,
-        params.expiresAt,
-      ],
+      `INSERT INTO anonymous_consent_records
+         (store_id, record_id, session_id, purpose, granted, source, note, version, expires_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [params.storeId, randomUUID(), params.sessionId, purpose, params.granted, source,
+        params.note?.slice(0, 400) ?? null, projection.rows[0]!.version, params.expiresAt],
     );
 
-    await client.query(
-      `INSERT INTO anonymous_consent_projections (
-         store_id, session_id, purpose, granted, version
-       ) VALUES ($1,$2,$3,$4,1)
-       ON CONFLICT (store_id, session_id, purpose) DO UPDATE
-         SET granted = EXCLUDED.granted, version = anonymous_consent_projections.version + 1`,
-      [params.storeId, params.sessionId, purpose, params.granted],
-    );
-
-    if (purpose === 'personalization' && !params.granted) {
+    if (purpose === 'personalization' && (!params.granted || !previous?.personalization)) {
       // Atomic personalization tombstone for the anonymous session: expire
       // its experience revision so stale version-zero work cannot survive.
       await client.query(
@@ -119,46 +113,30 @@ export async function recordAnonymousConsent(
   });
 }
 
-/** Read the effective anonymous consent state for a session. */
+export async function readAnonymousConsentState(
+  client: PoolClient,
+  storeId: string,
+  sessionId: string,
+): Promise<AnonymousConsentState> {
+  const { rows } = await client.query<{ purpose: AnonymousConsentPurpose; granted: boolean }>(
+    `SELECT p.purpose, p.granted FROM anonymous_consent_projections p
+       JOIN visitor_sessions s ON s.store_id=p.store_id AND s.session_id=p.session_id
+      WHERE p.store_id=$1 AND p.session_id=$2 AND p.expires_at>clock_timestamp()
+        AND s.customer_id IS NULL AND s.status='active' AND s.expires_at>clock_timestamp()`,
+    [storeId, sessionId],
+  );
+  const state: AnonymousConsentState = { analytics: null, personalization: null };
+  for (const decision of rows) state[decision.purpose] = decision.granted;
+  return state;
+}
+
 export async function getAnonymousConsentState(
   pool: Pool,
   params: { storeId: string; sessionId: string },
 ): Promise<AnonymousConsentState> {
-  return scopedStoreTransaction(pool, params.storeId, async (client) => {
-    const { rows } = await client.query<{ purpose: string; granted: boolean }>(
-      `SELECT purpose, granted
-         FROM anonymous_consent_projections
-        WHERE store_id = $1 AND session_id = $2`,
-      [params.storeId, params.sessionId],
-    );
-    // The projection table has no expires_at column; expiry is enforced on
-    // the append-only records. Recompute the effective state from unexpired
-    // records so a withdrawn/expired grant never reports as granted.
-    const { rows: recs } = await client.query<{
-      purpose: AnonymousConsentPurpose;
-      granted: boolean;
-      expires_at: Date;
-    }>(
-      `SELECT purpose, granted, expires_at
-         FROM anonymous_consent_records
-        WHERE store_id = $1 AND session_id = $2
-        ORDER BY created_at DESC, record_id DESC`,
-      [params.storeId, params.sessionId],
-    );
-    const state: AnonymousConsentState = { analytics: null, personalization: null };
-    for (const rec of recs) {
-      if (rec.expires_at.getTime() <= Date.now()) continue;
-      if (state[rec.purpose] === null) state[rec.purpose] = rec.granted;
-    }
-    // Fail closed: only fall back to the projection when NO records exist at
-    // all. An expired/withdrawn grant never reports as granted.
-    if (recs.length === 0) {
-      const proj = new Map(rows.map((r) => [r.purpose, r.granted]));
-      state.analytics = proj.get('analytics') ?? null;
-      state.personalization = proj.get('personalization') ?? null;
-    }
-    return state;
-  });
+  return scopedStoreTransaction(pool, params.storeId, (client) =>
+    readAnonymousConsentState(client, params.storeId, params.sessionId),
+  );
 }
 
 /** Full append-only anonymous consent history for a session. */

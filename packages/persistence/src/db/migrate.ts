@@ -61,7 +61,14 @@ export async function runMigrations(connectionString: string, dir = MIGRATIONS_D
       if (applied.has(file)) { result.skipped.push(file); continue; }
       await client.query('BEGIN');
       try {
-        await client.query(sql);
+        // 0016 shipped a partial UNIQUE clause inside CREATE TABLE, which
+        // PostgreSQL cannot parse. Keep its historical bytes and checksum.
+        const executable = file === '0016_fl07_fix_consolidation.sql'
+          && checksum === '2b3c3246b30e1f11f9eb6c1d6175f0305b3fecd478913d242c7d1c4ce5d1b860'
+          ? sql.replace('UNIQUE (store_id, idempotency_key) WHERE idempotency_key IS NOT NULL,',
+                        'UNIQUE (store_id, idempotency_key),')
+          : sql;
+        await client.query(executable);
         await client.query('REVOKE ALL ON schema_migrations FROM vaarg_app');
         await client.query('INSERT INTO schema_migrations (version, checksum) VALUES ($1, $2)', [file, checksum]);
         await client.query('COMMIT');

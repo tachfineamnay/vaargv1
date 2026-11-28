@@ -232,14 +232,14 @@ describe('FL06 persistence: provider policy, bridge tickets, confined Hermes ada
     expect(uncertifiedCaps.status).toBe('UNSAFE_CONFINEMENT');
     expect(uncertifiedCaps.preventiveHooksVerified).toBe(false);
 
-    // 3. Reports AVAILABLE + delegationSupported ONLY when cryptographically attested and confined
+    // 3. A legacy nonce/version signature cannot enable the pinned observer hooks.
     signConfinement = true;
     const goodCaps = await adapter.runtimeCapabilities();
-    expect(goodCaps.status).toBe('AVAILABLE');
-    expect(goodCaps.preventiveHooksVerified).toBe(true);
-    expect(goodCaps.delegationSupported).toBe(true);
+    expect(goodCaps.status).toBe('UNSAFE_CONFINEMENT');
+    expect(goodCaps.preventiveHooksVerified).toBe(false);
+    expect(goodCaps.delegationSupported).toBe(false);
 
-    const handle = await adapter.startRun({
+    await expect(adapter.startRun({
       internalRunId: '00000000-0000-4000-8000-000000000011',
       hermesSessionKey: 'vaarg-session-1',
       idempotencyKey: 'idem-run-1',
@@ -254,8 +254,7 @@ describe('FL06 persistence: provider policy, bridge tickets, confined Hermes ada
       delegationEnabled: true,
       timeoutMs: 15_000,
       maxOutputTokens: 1024,
-    });
-    expect(handle.externalRunId).toBe('hermes-run-1');
+    })).rejects.toThrow('UNSAFE_RUNTIME_CONFINEMENT');
 
     const observedEvents: AgentRunEvent[] = [];
     for await (const ev of adapter.observeRun({

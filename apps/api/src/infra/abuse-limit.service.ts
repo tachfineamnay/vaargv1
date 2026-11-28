@@ -8,8 +8,7 @@ import {
 } from '@vaarg/shared';
 import {
   assertEnforcementAvailable,
-  countAbuseLimitEvents,
-  recordAbuseDecision,
+  admitAbuseOperation,
 } from '@vaarg/persistence';
 import { DatabaseClient } from './database-client.js';
 import { ValkeyClient } from './valkey-client.js';
@@ -30,9 +29,13 @@ import { ValkeyClient } from './valkey-client.js';
 
 /** Atomic fixed-window INCR + EXPIRE; returns the new count. */
 const WINDOW_INCR_SCRIPT = `
-local n = redis.call('INCR', KEYS[1])
-if n == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
-return n
+local counts = {}
+for i, key in ipairs(KEYS) do
+  local n = redis.call('INCR', key)
+  if n == 1 then redis.call('EXPIRE', key, ARGV[i]) end
+  counts[i] = n
+end
+return counts
 `;
 
 const DEFAULT_ABUSE_LIMIT_POLICY: AbuseLimitPolicy = abuseLimitPolicySchema.parse({
@@ -81,93 +84,41 @@ export class AbuseLimitService {
     const parsedPurpose = abusePurposeSchema.parse(purpose);
     const policy = this.policy[parsedPurpose]!;
 
-    const identityBucket = abuseBucketKey({
-      storeId,
-      purpose: parsedPurpose,
-      scope: 'identity',
-      identityKey,
-    });
-    const aggregateBucket = abuseBucketKey({
-      storeId,
-      purpose: parsedPurpose,
-      scope: 'aggregate',
-    });
-
-    const identityWindow = policy.identity?.windowSeconds ?? policy.aggregate.windowSeconds;
-    const identityLimit = policy.identity?.maxEvents ?? Number.POSITIVE_INFINITY;
-    const aggregateLimit = policy.aggregate.maxEvents;
-
-    let identityCount: number;
-    let aggregateCount: number;
+    const aggregate = {
+      key: abuseBucketKey({ storeId, purpose: parsedPurpose, scope: 'aggregate' }),
+      limit: policy.aggregate.maxEvents,
+      windowSeconds: policy.aggregate.windowSeconds,
+    };
+    const identity = policy.identity ? {
+      key: abuseBucketKey({ storeId, purpose: parsedPurpose, scope: 'identity', identityKey }),
+      limit: policy.identity.maxEvents,
+      windowSeconds: policy.identity.windowSeconds,
+    } : undefined;
+    const buckets = identity ? [aggregate, identity] : [aggregate];
+    let deniedByValkey = false;
     try {
-      [identityCount, aggregateCount] = await this.countBuckets(
-        storeId,
-        identityBucket,
-        aggregateBucket,
-        identityWindow,
-        policy.aggregate.windowSeconds,
+      const reply = await this.valkey.getRateClient().eval(
+        WINDOW_INCR_SCRIPT, buckets.length, ...buckets.map(({ key }) => key),
+        ...buckets.map(({ windowSeconds }) => windowSeconds),
       );
-    } catch (err) {
-      // Both Valkey and PostgreSQL failed → fail closed for sensitive ops.
-      assertEnforcementAvailable(false);
-      throw err;
-    }
-
-    const denied =
-      identityCount > identityLimit || aggregateCount > aggregateLimit;
-
-    await recordAbuseDecision(this.database.getPool(), {
-      storeId,
-      purpose: parsedPurpose,
-      identityKey,
-      identityBucketKey: identityBucket,
-      aggregateBucketKey: aggregateBucket,
-      identityWindowSeconds: identityWindow,
-      aggregateWindowSeconds: policy.aggregate.windowSeconds,
-      outcome: denied ? 'denied' : 'allowed',
-    }).catch(() => undefined);
-
-    if (denied) {
-      throw new HttpException('Too many requests', 429);
-    }
-  }
-
-  /**
-   * Count both buckets. Valkey is the fast path; PostgreSQL is the durable
-   * fallback. A Valkey failure degrades to the PG count; a PG failure after
-   * a Valkey failure throws (fail closed).
-   */
-  private async countBuckets(
-    storeId: string,
-    identityBucket: string,
-    aggregateBucket: string,
-    identityWindow: number,
-    aggregateWindow: number,
-  ): Promise<[number, number]> {
-    const pool = this.database.getPool();
-    const [identityCount, aggregateCount] = await Promise.all([
-      this.countOne(pool, storeId, identityBucket, identityWindow),
-      this.countOne(pool, storeId, aggregateBucket, aggregateWindow),
-    ]);
-    return [identityCount, aggregateCount];
-  }
-
-  private async countOne(
-    pool: ReturnType<DatabaseClient['getPool']>,
-    storeId: string,
-    bucketKey: string,
-    windowSeconds: number,
-  ): Promise<number> {
-    try {
-      const raw = await this.valkey
-        .getRateClient()
-        .eval(WINDOW_INCR_SCRIPT, 1, bucketKey, windowSeconds);
-      const n = Number(raw);
-      if (Number.isInteger(n) && n >= 0) return n;
-      // Unexpected Valkey payload → fall through to the durable authority.
+      if (Array.isArray(reply) && reply.length === buckets.length &&
+          reply.every((count) => Number.isSafeInteger(count) && count > 0)) {
+        deniedByValkey = buckets.some(({ limit }, index) => Number(reply[index]) > limit);
+      }
     } catch {
-      // Valkey unavailable → use the PostgreSQL durable ledger count.
+      // The durable transaction remains authoritative while Valkey is offline.
     }
-    return countAbuseLimitEvents(pool, { storeId, bucketKey, windowSeconds });
+
+    let admitted: boolean;
+    try {
+      admitted = await admitAbuseOperation(this.database.getPool(), {
+        storeId, purpose: parsedPurpose, identity, aggregate, deniedByValkey,
+      });
+    } catch (error) {
+      if (deniedByValkey) throw new HttpException('Too many requests', 429);
+      assertEnforcementAvailable(false);
+      throw error;
+    }
+    if (!admitted) throw new HttpException('Too many requests', 429);
   }
 }

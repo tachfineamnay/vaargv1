@@ -22,7 +22,8 @@ import {
   reserveModelCallBudget,
   resolveRunIdentityForHermesSession,
   verifyRunBridgeTicket,
-  verifyRuntimeAttestationPayload,
+  expectedHermesBinding,
+  pinnedHermesSupportsPreventiveEnforcement,
   verifySharedBridgeSecret,
 } from '@vaarg/persistence';
 import { DatabaseClient } from '../infra/database-client.js';
@@ -52,7 +53,23 @@ export class HermesBridgeController {
 
   private authenticateBridge(request: FastifyRequest, bridgeTicket: string) {
     verifySharedBridgeSecret(this.bridgeSecret, request.headers.authorization);
-    return verifyRunBridgeTicket(this.bridgeSecret!, bridgeTicket);
+    const claims = verifyRunBridgeTicket(this.bridgeSecret!, bridgeTicket);
+    const expected = expectedHermesBinding(process.env);
+    if (!expected || !claims.runtime
+      || !this.attestationRegistry?.hasFreshAttestation(expected, claims.runtime.nonce)
+      || !this.attestationRegistry.hasFreshAttestation(claims.runtime, claims.runtime.nonce)) {
+      throw AppError.forbidden('INVALID_BRIDGE_RUNTIME: Run ticket identity or lease does not match');
+    }
+    return claims;
+  }
+
+  @Post('hermes-bridge/guard/runtime-challenge')
+  @Header('Cache-Control', 'private, no-store')
+  requestRuntimeChallenge(@Req() request: FastifyRequest) {
+    verifySharedBridgeSecret(this.bridgeSecret, request.headers.authorization);
+    const binding = expectedHermesBinding(process.env);
+    if (!binding || !this.attestationRegistry) throw AppError.unavailable('Hermes identity is not configured');
+    return { nonce: this.attestationRegistry.issueChallenge(binding), binding };
   }
 
   @Post('hermes-bridge/guard/runtime-attest')
@@ -64,29 +81,12 @@ export class HermesBridgeController {
       throw AppError.badRequest('Invalid runtime confinement attestation payload');
     }
 
-    if (this.attestationRegistry) {
-      const lease = this.attestationRegistry.recordVerifiedAttestation(
-        this.bridgeSecret,
-        parsed.data,
-      );
-      return {
-        attested: true,
-        runtimeInstanceId: lease.runtimeInstanceId,
-        preventiveHooksVerified: true,
-      };
-    }
-
-    const check = verifyRuntimeAttestationPayload(this.bridgeSecret, parsed.data);
-    if (!check.verified) {
-      throw AppError.forbidden(
-        `INVALID_RUNTIME_ATTESTATION: ${check.reason ?? 'Confinement attestation rejected'}`,
-      );
-    }
-
+    if (!this.attestationRegistry) throw AppError.unavailable('Hermes identity is not configured');
+    const lease = this.attestationRegistry.recordVerifiedAttestation(this.bridgeSecret, parsed.data);
     return {
       attested: true,
-      runtimeInstanceId: parsed.data.runtimeInstanceId,
-      preventiveHooksVerified: true,
+      runtimeInstanceId: lease.binding.runtimeInstanceId,
+      preventiveHooksVerified: pinnedHermesSupportsPreventiveEnforcement(),
     };
   }
 
@@ -98,6 +98,9 @@ export class HermesBridgeController {
       throw AppError.badRequest('Invalid LLM reservation payload');
     }
     const claims = this.authenticateBridge(request, parsed.data.bridgeTicket);
+    if (!pinnedHermesSupportsPreventiveEnforcement()) {
+      throw AppError.unavailable('UNSAFE_RUNTIME_CONFINEMENT: Pinned Hermes hooks are observers');
+    }
     const pool = this.database.getPool();
     const identity = await resolveRunIdentityForHermesSession(pool, {
       storeId: claims.storeId,
@@ -210,6 +213,9 @@ export class HermesBridgeController {
       throw AppError.badRequest('Invalid subagent-start payload');
     }
     const claims = this.authenticateBridge(request, parsed.data.bridgeTicket);
+    if (!pinnedHermesSupportsPreventiveEnforcement()) {
+      throw AppError.unavailable('UNSAFE_RUNTIME_CONFINEMENT: Pinned Hermes hooks are observers');
+    }
     if (!claims.preventiveHooksVerified) {
       throw AppError.forbidden(
         'DELEGATION_DISABLED_CAPABILITY_LIMITATION: Preventive confinement hooks were not attested at run start',

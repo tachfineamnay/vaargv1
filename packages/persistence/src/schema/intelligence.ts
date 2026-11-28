@@ -464,6 +464,7 @@ export const actionProposals = pgTable(
     requiresConfirmation: boolean('requires_confirmation').notNull().default(true),
     contextVersion: bigint('context_version', { mode: 'number' }).notNull(),
     appliedExperienceRevision: bigint('applied_experience_revision', { mode: 'number' }),
+    appliedComposition: jsonb('applied_composition').$type<Record<string, unknown>>(),
     payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
     correlationId: varchar('correlation_id', { length: 128 }).notNull(),
     idempotencyKey: varchar('idempotency_key', { length: 200 }),
@@ -510,7 +511,7 @@ export const workflowExecutions = pgTable(
     concurrencyKey: varchar('concurrency_key', { length: 200 }),
     hatchetWorkflowRunId: varchar('hatchet_workflow_run_id', { length: 200 }),
     outboxEventId: uuid('outbox_event_id'),
-    status: text('status').notNull(),
+    status: text('status').$type<import('@vaarg/shared').WorkflowExecutionStatus>().notNull(),
     payloadHash: char('payload_hash', { length: 64 }).notNull(),
     inputRedacted: jsonb('input_redacted').$type<Record<string, unknown>>().notNull().default({}),
     resultSummary: jsonb('result_summary').$type<Record<string, unknown>>(),
@@ -591,7 +592,7 @@ export const proposalPublications = pgTable(
       columns: [table.storeId, table.publicationId],
     }),
     uniqueIndex('proposal_publications_idempotency_uidx')
-      .on(table.storeId, table.idempotencyKey)
+      .on(table.storeId, table.sessionId, table.idempotencyKey)
       .where(sql`${table.idempotencyKey} IS NOT NULL`),
     foreignKey({
       name: 'proposal_publications_store_run_fk',

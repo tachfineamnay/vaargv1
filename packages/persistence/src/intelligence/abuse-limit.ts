@@ -125,6 +125,45 @@ export async function recordAbuseDecision(
   });
 }
 
+/**
+ * Serialize both bucket checks and their durable decision on the store/purpose
+ * aggregate. Every admission uses this authority, including across Valkey restarts.
+ */
+export async function admitAbuseOperation(pool: Pool, params: {
+  storeId: string;
+  purpose: AbusePurpose;
+  aggregate: { key: string; limit: number; windowSeconds: number };
+  identity?: { key: string; limit: number; windowSeconds: number } | undefined;
+  deniedByValkey: boolean;
+}): Promise<boolean> {
+  const { storeId, purpose, aggregate, identity } = params;
+  return scopedStoreTransaction(pool, storeId, async (client) => {
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [aggregate.key]);
+    const buckets = identity ? [aggregate, identity] : [aggregate];
+    const keys = buckets.map((bucket) => bucket.key);
+    const windows = buckets.map((bucket) => bucket.windowSeconds);
+    const { rows } = await client.query<{ bucket_key: string; count: string }>(
+      `SELECT b.bucket_key, count(e.event_id)::text AS count
+       FROM unnest($2::text[], $3::integer[]) AS b(bucket_key, seconds)
+       LEFT JOIN abuse_limit_events e ON e.store_id=$1 AND e.bucket_key=b.bucket_key
+         AND e.outcome='allowed' AND e.observed_at>clock_timestamp()-make_interval(secs=>b.seconds)
+       GROUP BY b.bucket_key`,
+      [storeId, keys, windows],
+    );
+    const counts = new Map(rows.map((row) => [row.bucket_key, Number(row.count)]));
+    const denied = params.deniedByValkey || buckets.some(({ key, limit }) => (counts.get(key) ?? 0) >= limit);
+    await client.query(
+      `INSERT INTO abuse_limit_events
+         (store_id,event_id,bucket_key,bucket_window,purpose,outcome,observed_at,retention_expires_at)
+       SELECT $1,b.id,b.key,b.label,$2,$3,clock_timestamp(),clock_timestamp()+interval '1 hour'
+       FROM unnest($4::uuid[], $5::text[], $6::text[]) AS b(id,key,label)`,
+      [storeId, purpose, denied ? 'denied' : 'allowed', buckets.map(() => randomUUID()),
+        keys, windows.map(abuseWindowLabel)],
+    );
+    return !denied;
+  });
+}
+
 /** Fail-closed guard: throw when enforcement cannot be performed at all. */
 export function assertEnforcementAvailable(available: boolean): void {
   if (!available) {

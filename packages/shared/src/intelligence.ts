@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { consentStateSchema } from './application.js';
 import { adaptiveCompositionSchema } from './composition.js';
 import { explorationCriteriaSchema } from './experience.js';
+import type { HermesRuntimeBinding } from './tool-broker.js';
 
 export const HERMES_PINNED_VERSION = '0.23.4' as const;
 export const HERMES_PINNED_COMMIT = '8fc0374447313e276f6b9a2764bfc750190c966a' as const;
@@ -667,6 +668,7 @@ export interface CancelAgentRunResult {
 }
 
 export interface AgentRuntimeCapabilities {
+  runtimeBinding?: HermesRuntimeBinding & { nonce: string };
   status: 'AVAILABLE' | 'NOT_CONFIGURED' | 'UNAVAILABLE' | 'UNSAFE_CONFINEMENT';
   runtimeName: 'hermes';
   pinnedVersion: string;

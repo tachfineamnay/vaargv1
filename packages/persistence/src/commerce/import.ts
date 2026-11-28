@@ -19,19 +19,24 @@ async function saveReceipt(client: PoolClient, input: ImportInput, jobId: string
   await client.query('INSERT INTO catalog_job_receipts(store_id,country,language,job_id,action,generation,phase,cursor,cursor_history,started_at,completed_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)', [input.storeId,input.country,input.language,jobId,action,state.generation,state.phase,state.cursor,state.cursor_history,state.started_at,state.completed_at]);
 }
 /** Claim a bounded lease, fetch outside the database, then compare-and-set the checkpoint. */
-export async function importCatalogPage(pool: Pool, commerce: CommercePort, raw: ImportInput, signal?: AbortSignal, jobId?: string): Promise<ImportRow> {
+export async function importCatalogPage(pool: Pool, commerce: CommercePort, raw: ImportInput, signal?: AbortSignal, jobId?: string, expectedGeneration?: string): Promise<ImportRow> {
   const input = inputSchema.parse(raw);
   if (signal?.aborted) throw new Error('CANCELLED');
   if (jobId) z.uuid().parse(jobId);
+  if (expectedGeneration) z.uuid().parse(expectedGeneration);
   const args = [input.storeId, input.country, input.language];
   const token = randomUUID();
   const leaseMs = 120000;
   const current = await scoped(pool, input, async client => {
-    if (jobId) { const receipt = await jobReceipt(client, input, jobId, 'step'); if (receipt) return { ...receipt, replayed: true }; }
-    await client.query(`INSERT INTO catalog_imports(store_id,country,language,generation,phase) VALUES ($1,$2,$3,$4,'products') ON CONFLICT DO NOTHING`, [...args, randomUUID()]);
-    const claimed = await client.query<ImportRow>(`UPDATE catalog_imports SET lease_token=$4,lease_until=clock_timestamp()+($5::int * interval '1 millisecond') WHERE store_id=$1 AND country=$2 AND language=$3 AND phase<>'complete' AND (lease_until IS NULL OR lease_until<=clock_timestamp()) RETURNING generation,phase,cursor,cursor_history,started_at,completed_at`, [...args, token, leaseMs]);
+    if (jobId) { const receipt = await jobReceipt(client, input, jobId, 'step'); if (receipt) {
+      if (expectedGeneration && receipt.generation !== expectedGeneration) throw new Error('CATALOG_GENERATION_MISMATCH');
+      return { ...receipt, replayed: true };
+    } }
+    if (!expectedGeneration) await client.query(`INSERT INTO catalog_imports(store_id,country,language,generation,phase) VALUES ($1,$2,$3,$4,'products') ON CONFLICT DO NOTHING`, [...args, randomUUID()]);
+    const claimed = await client.query<ImportRow>(`UPDATE catalog_imports SET lease_token=$4,lease_until=clock_timestamp()+($5::int * interval '1 millisecond') WHERE store_id=$1 AND country=$2 AND language=$3 AND ($6::uuid IS NULL OR generation=$6) AND phase<>'complete' AND (lease_until IS NULL OR lease_until<=clock_timestamp()) RETURNING generation,phase,cursor,cursor_history,started_at,completed_at`, [...args, token, leaseMs, expectedGeneration ?? null]);
     if (claimed.rows[0]) return claimed.rows[0];
     const state = (await client.query<ImportRow>('SELECT generation,phase,cursor,cursor_history,started_at,completed_at FROM catalog_imports WHERE store_id=$1 AND country=$2 AND language=$3', args)).rows[0];
+    if (expectedGeneration && state?.generation !== expectedGeneration) throw new Error('CATALOG_GENERATION_MISMATCH');
     if (state?.phase === 'complete') { if (jobId) await saveReceipt(client, input, jobId, 'step', state); return { ...state, replayed: true }; }
     throw new Error('IMPORT_BUSY');
   });
@@ -68,13 +73,20 @@ export async function importCatalogPage(pool: Pool, commerce: CommercePort, raw:
   }
 }
 /** Starts a new sweep only after completion; interrupted sweeps resume unchanged. */
-export async function startCatalogSweep(pool: Pool, raw: ImportInput, jobId?: string): Promise<void> {
+export async function startCatalogSweep(pool: Pool, raw: ImportInput, jobId?: string): Promise<string> {
   const input = inputSchema.parse(raw);
   if (jobId) z.uuid().parse(jobId);
-  await scoped(pool, input, async (client) => {
-    if (jobId && await jobReceipt(client, input, jobId, 'start')) return;
+  return scoped(pool, input, async (client) => {
+    const prior = jobId ? await jobReceipt(client, input, jobId, 'start') : null;
+    if (prior) return prior.generation;
     await client.query(`INSERT INTO catalog_imports(store_id,country,language,generation,phase) VALUES($1,$2,$3,$4,'products') ON CONFLICT (store_id,country,language) DO UPDATE SET generation=EXCLUDED.generation,phase='products',cursor=NULL,cursor_history=ARRAY[]::text[],started_at=now(),completed_at=NULL WHERE catalog_imports.phase='complete'`, [input.storeId, input.country, input.language, randomUUID()]);
-    if (jobId) { const state = (await client.query<ImportRow>('SELECT generation,phase,cursor,cursor_history,started_at,completed_at FROM catalog_imports WHERE store_id=$1 AND country=$2 AND language=$3', [input.storeId,input.country,input.language])).rows[0]; if (!state) throw new Error('IMPORT_NOT_FOUND'); await saveReceipt(client,input,jobId,'start',state); }
+    const state = (await client.query<ImportRow>(
+      'SELECT generation,phase,cursor,cursor_history,started_at,completed_at FROM catalog_imports WHERE store_id=$1 AND country=$2 AND language=$3 FOR SHARE',
+      [input.storeId, input.country, input.language],
+    )).rows[0];
+    if (!state) throw new Error('IMPORT_NOT_FOUND');
+    if (jobId) await saveReceipt(client, input, jobId, 'start', state);
+    return state.generation;
   });
 }
 
