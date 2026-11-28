@@ -6,3 +6,4 @@ export * from './integration.js';
 export * from './experience.js';
 export * from './catalog.js';
 export * from './intelligence.js';
+export * from './cart.js';

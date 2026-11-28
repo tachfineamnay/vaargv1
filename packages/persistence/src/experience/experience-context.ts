@@ -72,14 +72,26 @@ export function isOptionalBehavioralEvent(type: string): boolean {
 
 /** Serialize writers even before the first revision exists. Customer lock is
  * shared with consent updates; identity is always re-read under RLS. */
-export async function lockActiveExperience(client: PoolClient, storeId: string, sessionId: string): Promise<string | null> {
+export async function lockActiveExperience(
+  client: PoolClient,
+  storeId: string,
+  sessionId: string,
+): Promise<string | null> {
   const identity = await client.query<{ customer_id: string | null }>(
-    'SELECT customer_id FROM visitor_sessions WHERE store_id=$1 AND session_id=$2', [storeId, sessionId]);
+    'SELECT customer_id FROM visitor_sessions WHERE store_id=$1 AND session_id=$2',
+    [storeId, sessionId],
+  );
   const customerId = identity.rows[0]?.customer_id ?? null;
-  if (customerId) await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`experience:${storeId}:${customerId}`]);
+  if (customerId)
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+      `experience:${storeId}:${customerId}`,
+    ]);
   const active = await client.query<{ customer_id: string | null }>(
-    `SELECT customer_id FROM visitor_sessions WHERE store_id=$1 AND session_id=$2 AND status='active' AND expires_at>clock_timestamp() FOR UPDATE`, [storeId, sessionId]);
-  if (!active.rows[0] || active.rows[0].customer_id !== customerId) throw AppError.unauthorized('SESSION_NOT_ACTIVE');
+    `SELECT customer_id FROM visitor_sessions WHERE store_id=$1 AND session_id=$2 AND status='active' AND expires_at>clock_timestamp() FOR UPDATE`,
+    [storeId, sessionId],
+  );
+  if (!active.rows[0] || active.rows[0].customer_id !== customerId)
+    throw AppError.unauthorized('SESSION_NOT_ACTIVE');
   return customerId;
 }
 
@@ -91,7 +103,8 @@ export async function readExperienceConsent(
   customerId: string | null,
 ): Promise<ConsentState> {
   const consent = emptyConsentState();
-  if (!customerId) return { ...consent, ...await readAnonymousConsentState(client, storeId, sessionId) };
+  if (!customerId)
+    return { ...consent, ...(await readAnonymousConsentState(client, storeId, sessionId)) };
 
   const { rows } = await client.query<{ purpose: keyof ConsentState; granted: boolean }>(
     'SELECT purpose, granted FROM marketing_permissions WHERE store_id=$1 AND customer_id=$2',
@@ -111,8 +124,15 @@ function toContext(
 ): ExperienceContext {
   const state = (row?.state ?? {}) as Partial<ExperienceContext>;
   return {
-    store: { storeId: scope.storeId, market: { country: scope.country, language: scope.language, currency: scope.currency } },
-    session: { sessionId: session.sessionId, status: session.status, customerId: session.customerId },
+    store: {
+      storeId: scope.storeId,
+      market: { country: scope.country, language: scope.language, currency: scope.currency },
+    },
+    session: {
+      sessionId: session.sessionId,
+      status: session.status,
+      customerId: session.customerId,
+    },
     customerId: session.customerId,
     market: { country: scope.country, language: scope.language, currency: scope.currency },
     consent,
@@ -186,11 +206,22 @@ export async function loadExperienceContext(
 ): Promise<ExperienceContext> {
   return scopedCatalogTransaction(pool, scope, async (client) => {
     const customerId = await lockActiveExperience(client, scope.storeId, session.sessionId);
-    const consent = await readExperienceConsent(client, scope.storeId, session.sessionId, customerId);
+    const consent = await readExperienceConsent(
+      client,
+      scope.storeId,
+      session.sessionId,
+      customerId,
+    );
     const row = await readRevision(client, scope, session.sessionId);
-    const context = toContext(scope, { ...session, customerId }, consent,
-      isExpired(row) && row ? { ...row, state: {} } : row);
-    return consent.personalization ? context : { ...context, intentSignals: [], recentlyViewed: [] };
+    const context = toContext(
+      scope,
+      { ...session, customerId },
+      consent,
+      isExpired(row) && row ? { ...row, state: {} } : row,
+    );
+    return consent.personalization
+      ? context
+      : { ...context, intentSignals: [], recentlyViewed: [] };
   });
 }
 
@@ -216,7 +247,12 @@ export async function ingestInteractionEvents(
 
   return scopedCatalogTransaction(pool, scope, async (client) => {
     const customerId = await lockActiveExperience(client, scope.storeId, session.sessionId);
-    const consent = await readExperienceConsent(client, scope.storeId, session.sessionId, customerId);
+    const consent = await readExperienceConsent(
+      client,
+      scope.storeId,
+      session.sessionId,
+      customerId,
+    );
     const personal = consent.personalization === true;
     // Locked read: concurrent ingestion/withdrawal serializes here.
     const locked = await readRevisionForUpdate(client, scope, session.sessionId);
@@ -265,8 +301,10 @@ export async function ingestInteractionEvents(
     const duplicates = persistable.length - insertedRows.length;
 
     // 2. Reduce ONLY newly accepted events in server sequence order.
-    insertedRows.sort((a, b) => BigInt(a.seq) < BigInt(b.seq) ? -1 : BigInt(a.seq) > BigInt(b.seq) ? 1 : 0);
-    const ordered = insertedRows.map(row => row.event);
+    insertedRows.sort((a, b) =>
+      BigInt(a.seq) < BigInt(b.seq) ? -1 : BigInt(a.seq) > BigInt(b.seq) ? 1 : 0,
+    );
+    const ordered = insertedRows.map((row) => row.event);
 
     // Duplicate-only (or optional-only without consent): no version bump,
     // no preference change, no signal rewrite — return current state.
@@ -311,26 +349,33 @@ export async function ingestInteractionEvents(
 
     // Persist inferred signals (consent-gated; bounded, retention-limited).
     if (personal) {
-      await client.query(
-        `DELETE FROM intent_signals WHERE store_id=$1 AND session_id=$2`,
-        [scope.storeId, session.sessionId],
-      );
+      await client.query(`DELETE FROM intent_signals WHERE store_id=$1 AND session_id=$2`, [
+        scope.storeId,
+        session.sessionId,
+      ]);
       for (const signal of reduced.context.intentSignals) {
         await client.query(
           `INSERT INTO intent_signals (store_id, signal_id, session_id, kind, subject, weight, inferred, expires_at)
            VALUES ($1, gen_random_uuid(), $2, $3, $4, $5, true, now() + ($6::text || ' milliseconds')::interval)
            ON CONFLICT (store_id, session_id, kind, subject) DO UPDATE
              SET weight = EXCLUDED.weight, observed_at = now(), expires_at = EXCLUDED.expires_at`,
-          [scope.storeId, session.sessionId, signal.kind, signal.subject, signal.weight, String(retentionMs)],
+          [
+            scope.storeId,
+            session.sessionId,
+            signal.kind,
+            signal.subject,
+            signal.weight,
+            String(retentionMs),
+          ],
         );
       }
     } else {
       // No personalization consent: clear any previously derived signals so
       // an earlier grant without withdrawal cannot linger.
-      await client.query(
-        `DELETE FROM intent_signals WHERE store_id=$1 AND session_id=$2`,
-        [scope.storeId, session.sessionId],
-      );
+      await client.query(`DELETE FROM intent_signals WHERE store_id=$1 AND session_id=$2`, [
+        scope.storeId,
+        session.sessionId,
+      ]);
     }
 
     return {
@@ -384,7 +429,12 @@ export async function withdrawPersonalization(
         await lockActiveExperience(client, scope.storeId, session.sessionId);
         const locked = await readRevisionForUpdate(client, scope, session.sessionId);
         const expired = isExpired(locked);
-        const current = toContext(scope, session, emptyConsentState(), expired && locked ? { ...locked, state: {} } : locked);
+        const current = toContext(
+          scope,
+          session,
+          emptyConsentState(),
+          expired && locked ? { ...locked, state: {} } : locked,
+        );
         const cleared = applyConsentWithdrawal(current);
         const persist = await client.query(
           `INSERT INTO experience_revisions (store_id, session_id, state, context_version, experience_revision, expires_at)
@@ -404,14 +454,15 @@ export async function withdrawPersonalization(
           ],
         );
         if ((persist.rowCount ?? 0) === 0) throw new Error('CONTEXT_VERSION_CONFLICT');
-        await client.query(
-          `DELETE FROM intent_signals WHERE store_id=$1 AND session_id=$2`,
-          [scope.storeId, session.sessionId],
-        );
+        await client.query(`DELETE FROM intent_signals WHERE store_id=$1 AND session_id=$2`, [
+          scope.storeId,
+          session.sessionId,
+        ]);
         return cleared;
       });
     } catch (error) {
-      if (error instanceof Error && error.message === 'CONTEXT_VERSION_CONFLICT' && attempt < 2) continue;
+      if (error instanceof Error && error.message === 'CONTEXT_VERSION_CONFLICT' && attempt < 2)
+        continue;
       throw error;
     }
   }
@@ -439,8 +490,11 @@ export async function publishExperienceRevision(
       if (!consent.personalization) return null;
     }
     // Bootstrap version zero proposals as well as previously ingested contexts.
-    await client.query(`INSERT INTO experience_revisions (store_id,session_id,state,context_version,experience_revision,expires_at)
-      VALUES ($1,$2,'{}',0,0,now()+interval '7 days') ON CONFLICT DO NOTHING`, [scope.storeId, sessionId]);
+    await client.query(
+      `INSERT INTO experience_revisions (store_id,session_id,state,context_version,experience_revision,expires_at)
+      VALUES ($1,$2,'{}',0,0,now()+interval '7 days') ON CONFLICT DO NOTHING`,
+      [scope.storeId, sessionId],
+    );
     const result = await client.query<{ experience_revision: string }>(
       `UPDATE experience_revisions
        SET experience_revision = experience_revision + 1, updated_at = now()
@@ -467,14 +521,14 @@ export async function detachExperienceState(
   sessionId: string,
 ): Promise<void> {
   await scopedCatalogTransaction(pool, scope, async (client) => {
-    await client.query(
-      `DELETE FROM intent_signals WHERE store_id=$1 AND session_id=$2`,
-      [scope.storeId, sessionId],
-    );
-    await client.query(
-      `DELETE FROM experience_revisions WHERE store_id=$1 AND session_id=$2`,
-      [scope.storeId, sessionId],
-    );
+    await client.query(`DELETE FROM intent_signals WHERE store_id=$1 AND session_id=$2`, [
+      scope.storeId,
+      sessionId,
+    ]);
+    await client.query(`DELETE FROM experience_revisions WHERE store_id=$1 AND session_id=$2`, [
+      scope.storeId,
+      sessionId,
+    ]);
   });
 }
 
@@ -507,10 +561,16 @@ export class ExperienceContextCache {
     }
   }
 
-  async set(storeId: string, sessionId: string, context: ExperienceContext, ttlSeconds: number): Promise<void> {
+  async set(
+    storeId: string,
+    sessionId: string,
+    context: ExperienceContext,
+    ttlSeconds: number,
+  ): Promise<void> {
     if (context.session.sessionId !== sessionId) return;
     if (!this.client.eval) return; // No non-atomic GET/SET fallback.
-    await this.client.eval(`
+    await this.client.eval(
+      `
       local old = redis.call('GET', KEYS[1])
       if old then
         local ok, current = pcall(cjson.decode, old)
@@ -520,8 +580,12 @@ export class ExperienceContextCache {
            (current.contextVersion == incoming.contextVersion and current.experienceRevision > incoming.experienceRevision) then return 0 end
       end
       redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
-      return 1`, 1, experienceCacheKey(storeId, sessionId), JSON.stringify(context),
-      String(Math.max(1, Math.min(ttlSeconds, 86400))));
+      return 1`,
+      1,
+      experienceCacheKey(storeId, sessionId),
+      JSON.stringify(context),
+      String(Math.max(1, Math.min(ttlSeconds, 86400))),
+    );
   }
 
   async invalidate(storeId: string, sessionId: string): Promise<void> {
@@ -536,11 +600,30 @@ export class ExperienceContextCache {
  * (worker/cron) invoke this per store; it never touches other stores.
  */
 export async function purgeExpiredExperience(pool: Pool, storeId: string): Promise<number> {
-  const result = await scopedStoreTransaction(pool, storeId, (client) =>
-    client.query<{ purge_expired_experience: string }>(
+  return scopedStoreTransaction(pool, storeId, async (client) => {
+    const result = await client.query<{ purge_expired_experience: string }>(
       'SELECT purge_expired_experience($1) AS purge_expired_experience',
       [storeId],
-    ),
-  );
-  return Number(result.rows[0]?.purge_expired_experience ?? '0');
+    );
+    const attempts = await client.query(
+      'DELETE FROM checkout_attempts WHERE store_id=$1 AND expires_at<=now()',
+      [storeId],
+    );
+    const operations = await client.query(
+      "DELETE FROM cart_operations WHERE store_id=$1 AND expires_at<=now() AND status IN ('APPLIED','REJECTED')",
+      [storeId],
+    );
+    // Only expired owning links cascade unresolved fences. Never erase a live
+    // operation merely because the worker that dispatched it is unavailable.
+    const links = await client.query(
+      'DELETE FROM cart_links WHERE store_id=$1 AND expires_at<=now()',
+      [storeId],
+    );
+    return (
+      Number(result.rows[0]?.purge_expired_experience ?? '0') +
+      (attempts.rowCount ?? 0) +
+      (operations.rowCount ?? 0) +
+      (links.rowCount ?? 0)
+    );
+  });
 }

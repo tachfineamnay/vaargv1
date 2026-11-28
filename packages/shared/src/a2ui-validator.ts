@@ -390,7 +390,10 @@ function verifyResolvedCatalogAndUrls(
   component: ResolvedVaargA2UiComponent,
   options: A2UiValidationOptions,
 ): A2UiValidationResult<true> {
-  const checkProduct = (product: { id: string; image: { url: string } | null }): A2UiValidationResult<true> => {
+  const checkProduct = (product: {
+    id: string;
+    image: { url: string } | null;
+  }): A2UiValidationResult<true> => {
     if (options.verifiedProductIds && !options.verifiedProductIds.has(product.id)) {
       return {
         ok: false,
@@ -414,7 +417,10 @@ function verifyResolvedCatalogAndUrls(
     handle: string;
     image: { url: string } | null;
   }): A2UiValidationResult<true> => {
-    if (options.verifiedCollectionHandles && !options.verifiedCollectionHandles.has(collection.handle)) {
+    if (
+      options.verifiedCollectionHandles &&
+      !options.verifiedCollectionHandles.has(collection.handle)
+    ) {
       return {
         ok: false,
         code: 'UNVERIFIED_CATALOG_REFERENCE',
@@ -529,10 +535,7 @@ function validateComponentTree(
         path: id,
       };
     }
-    if (
-      rawComp['@catalogId'] !== undefined &&
-      rawComp['@catalogId'] !== VAARG_A2UI_CATALOG_ID
-    ) {
+    if (rawComp['@catalogId'] !== undefined && rawComp['@catalogId'] !== VAARG_A2UI_CATALOG_ID) {
       return {
         ok: false,
         code: 'UNAUTHORIZED_CATALOG_ID',
@@ -571,6 +574,9 @@ function validateComponentTree(
         'ProductComparator',
         'SuggestionChips',
         'GuidedQuestions',
+        'CartSummary',
+        'EngravingConfigurator',
+        'BundleBuilder',
       ]);
       if (typeof compType !== 'string' || !knownTypes.has(compType)) {
         return {
@@ -774,14 +780,12 @@ export function applyAndValidateA2UiSurfaceMessages(
         };
       }
 
-      if (
-        options.personalizationGranted === false &&
-        metadata.personalizationApplied === true
-      ) {
+      if (options.personalizationGranted === false && metadata.personalizationApplied === true) {
         return {
           ok: false,
           code: 'CONSENT_WITHDRAWN',
-          message: 'Personalized A2UI surface rejected because personalization consent is withdrawn',
+          message:
+            'Personalized A2UI surface rejected because personalization consent is withdrawn',
           path: 'createSurface.metadata.personalizationApplied',
         };
       }
@@ -912,8 +916,7 @@ export function applyAndValidateA2UiSurfaceMessages(
       const treeRes = validateComponentTree(components, surface.dataModel, options);
       if (!treeRes.ok) return treeRes;
 
-      const totalBytes =
-        utf8ByteLength(surface.dataModel) + utf8ByteLength(components);
+      const totalBytes = utf8ByteLength(surface.dataModel) + utf8ByteLength(components);
       if (totalBytes > A2UI_LIMITS.maxTotalSurfaceBytes) {
         return {
           ok: false,

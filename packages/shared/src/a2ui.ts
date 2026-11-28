@@ -44,6 +44,9 @@ export const ACTIVE_VAARG_A2UI_COMPONENTS = [
   'ProductComparator',
   'SuggestionChips',
   'GuidedQuestions',
+  'CartSummary',
+  'EngravingConfigurator',
+  'BundleBuilder',
 ] as const;
 export const activeVaargA2UiComponentNameSchema = z.enum(ACTIVE_VAARG_A2UI_COMPONENTS);
 export type ActiveVaargA2UiComponentName = z.infer<typeof activeVaargA2UiComponentNameSchema>;
@@ -52,13 +55,7 @@ export type ActiveVaargA2UiComponentName = z.infer<typeof activeVaargA2UiCompone
  * Future FL08–FL10 component contracts — typed for forward compatibility,
  * intentionally NOT registered as active renderable capabilities in FL07.
  */
-export const FUTURE_VAARG_A2UI_COMPONENTS = [
-  'EngravingConfigurator',
-  'BundleBuilder',
-  'CartSummary',
-  'OrderTracking',
-  'SupportCard',
-] as const;
+export const FUTURE_VAARG_A2UI_COMPONENTS = ['OrderTracking', 'SupportCard'] as const;
 export const futureVaargA2UiComponentNameSchema = z.enum(FUTURE_VAARG_A2UI_COMPONENTS);
 export type FutureVaargA2UiComponentName = z.infer<typeof futureVaargA2UiComponentNameSchema>;
 
@@ -168,7 +165,9 @@ const baseResolvedComponentFields = {
   id: a2uiComponentIdSchema,
   '@catalogId': z.literal(VAARG_A2UI_CATALOG_ID).optional(),
   '@accessibility': a2uiAccessibilitySchema.optional(),
-  '@metadata': z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
+  '@metadata': z
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))
+    .optional(),
 };
 
 export const resolvedAdaptiveBentoComponentSchema = z
@@ -265,7 +264,11 @@ export const resolvedProductComparatorComponentSchema = z
 
 export const a2uiSuggestionChipItemSchema = z
   .object({
-    id: z.string().min(1).max(80).regex(/^[a-z0-9][a-z0-9_-]*$/i),
+    id: z
+      .string()
+      .min(1)
+      .max(80)
+      .regex(/^[a-z0-9][a-z0-9_-]*$/i),
     label: z.string().min(1).max(80),
     href: internalHrefSchema.optional(),
     action: a2uiActionEventSchema.optional(),
@@ -286,7 +289,11 @@ export const resolvedSuggestionChipsComponentSchema = z
 
 export const a2uiGuidedQuestionOptionSchema = z
   .object({
-    id: z.string().min(1).max(80).regex(/^[a-z0-9][a-z0-9_-]*$/i),
+    id: z
+      .string()
+      .min(1)
+      .max(80)
+      .regex(/^[a-z0-9][a-z0-9_-]*$/i),
     label: z.string().min(1).max(120),
     description: z.string().max(200).optional(),
     action: a2uiActionEventSchema,
@@ -297,10 +304,45 @@ export const resolvedGuidedQuestionsComponentSchema = z
   .object({
     ...baseResolvedComponentFields,
     component: z.literal('GuidedQuestions'),
-    questionId: z.string().min(1).max(80).regex(/^[a-z0-9][a-z0-9_-]*$/i),
+    questionId: z
+      .string()
+      .min(1)
+      .max(80)
+      .regex(/^[a-z0-9][a-z0-9_-]*$/i),
     title: z.string().min(1).max(120),
     prompt: z.string().min(1).max(300),
     options: z.array(a2uiGuidedQuestionOptionSchema).min(1).max(6),
+  })
+  .strict();
+
+export const futureEngravingConfiguratorContractSchema = z
+  .object({
+    ...baseResolvedComponentFields,
+    component: z.literal('EngravingConfigurator'),
+    productId: z.string().startsWith('gid://shopify/Product/'),
+    availability: z.literal('ENGRAVING_UNAVAILABLE'),
+    proposalOnly: z.literal(true),
+  })
+  .strict();
+
+export const futureBundleBuilderContractSchema = z
+  .object({
+    ...baseResolvedComponentFields,
+    component: z.literal('BundleBuilder'),
+    compatibility: z.literal('UNKNOWN'),
+    bundleKey: z.string().min(1).max(80),
+    slotProductIds: z.array(z.string().startsWith('gid://shopify/Product/')).min(1).max(8),
+    proposalOnly: z.literal(true),
+  })
+  .strict();
+
+export const futureCartSummaryContractSchema = z
+  .object({
+    ...baseResolvedComponentFields,
+    component: z.literal('CartSummary'),
+    cartId: z.uuid(),
+    revision: z.number().int().nonnegative().safe(),
+    lineCount: z.number().int().nonnegative(),
   })
   .strict();
 
@@ -315,41 +357,15 @@ export const resolvedVaargA2UiComponentSchema = z.discriminatedUnion('component'
   resolvedProductComparatorComponentSchema,
   resolvedSuggestionChipsComponentSchema,
   resolvedGuidedQuestionsComponentSchema,
+  futureEngravingConfiguratorContractSchema,
+  futureBundleBuilderContractSchema,
+  futureCartSummaryContractSchema,
 ]);
 export type ResolvedVaargA2UiComponent = z.infer<typeof resolvedVaargA2UiComponentSchema>;
 
 // ============================================================================
 // Future FL08–FL10 Component Contracts (Typed Only — Not Registered as Active)
 // ============================================================================
-
-export const futureEngravingConfiguratorContractSchema = z
-  .object({
-    ...baseResolvedComponentFields,
-    component: z.literal('EngravingConfigurator'),
-    productId: z.string().startsWith('gid://shopify/Product/'),
-    maxCharacters: z.number().int().min(1).max(120),
-    proposalOnly: z.literal(true),
-  })
-  .strict();
-
-export const futureBundleBuilderContractSchema = z
-  .object({
-    ...baseResolvedComponentFields,
-    component: z.literal('BundleBuilder'),
-    bundleKey: z.string().min(1).max(80),
-    slotProductIds: z.array(z.string().startsWith('gid://shopify/Product/')).min(1).max(8),
-    proposalOnly: z.literal(true),
-  })
-  .strict();
-
-export const futureCartSummaryContractSchema = z
-  .object({
-    ...baseResolvedComponentFields,
-    component: z.literal('CartSummary'),
-    cartId: z.string().min(1).max(200),
-    lineCount: z.number().int().nonnegative(),
-  })
-  .strict();
 
 export const futureOrderTrackingContractSchema = z
   .object({
@@ -370,9 +386,6 @@ export const futureSupportCardContractSchema = z
   .strict();
 
 export const FUTURE_A2UI_COMPONENT_CONTRACTS = Object.freeze({
-  EngravingConfigurator: { availableIn: 'FL08', schema: futureEngravingConfiguratorContractSchema },
-  BundleBuilder: { availableIn: 'FL08', schema: futureBundleBuilderContractSchema },
-  CartSummary: { availableIn: 'FL08', schema: futureCartSummaryContractSchema },
   OrderTracking: { availableIn: 'FL09', schema: futureOrderTrackingContractSchema },
   SupportCard: { availableIn: 'FL10', schema: futureSupportCardContractSchema },
 });
@@ -483,7 +496,7 @@ export const VAARG_A2UI_CATALOG_DEFINITION = Object.freeze({
   $id: VAARG_A2UI_CATALOG_ID,
   title: 'VAARG V1 Storefront A2UI 1.0 Component Catalog',
   description:
-    'Deterministic, XSS-safe, catalog-grounded VAARG storefront A2UI 1.0 catalog (active FL07 components only; arbitrary renderer functions disabled).',
+    'Deterministic, XSS-safe, catalog-grounded VAARG storefront A2UI 1.0 catalog (FL07 navigation and constrained FL08 commerce components; arbitrary renderer functions disabled).',
   protocolVersion: A2UI_PROTOCOL_VERSION,
   catalogId: VAARG_A2UI_CATALOG_ID,
   catalogVersion: VAARG_A2UI_CATALOG_VERSION,

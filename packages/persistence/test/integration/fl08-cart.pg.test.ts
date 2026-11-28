@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../src/db/migrate.js';
-import { claimCartOperation, startCartOperation, finishCartOperation, recordCartEffect, reconcileCartOperation, readCartReference } from '../../src/commerce/cart-operations.js';
+import { claimCartOperation, startCartOperation, finishCartOperation, recordCartEffect, reconcileCartOperation, readCartReference, cartRecoveryOperation, abandonUnknownCartCreation } from '../../src/commerce/cart-operations.js';
 import { createCartReferenceCipher } from '../../src/commerce/cart-reference.js';
 import { createCartApplication } from '../../src/commerce/cart-application.js';
 import { createShopifyCart } from '../../src/commerce/shopify-cart.js';
@@ -179,5 +179,26 @@ run('FL08 durable cart operations', () => {
     expect((await service.add(scope, 'ambiguous', input)).status).toBe('UNKNOWN');
     expect(adds).toBe(3);
   });
+  it('recovers never-dispatched PENDING work and fences abandoned unreferenced creates without crossing market scope', async () => {
+    const session = randomUUID();
+    await admin.query("INSERT INTO visitor_sessions(store_id,session_id,token_hash,status,expires_at) VALUES ($1,$2,$3,'active',now()+interval '1 hour')", [storeId, session, `synthetic-${session}`]);
+    const scope = { storeId, sessionId: session, country: 'FR', language: 'FR', currency: 'EUR' };
+    const pending = await claimCartOperation(app, scope, { idempotencyKey: 'pending-recovery', kind: 'CREATE', payload: {} });
+    await admin.query("UPDATE cart_operations SET created_at=now()-interval '1 minute' WHERE store_id=$1 AND operation_id=$2", [storeId,pending.operationId]);
+    await expect(cartRecoveryOperation(app, { ...scope, currency: 'USD' })).rejects.toThrow('CART_MARKET_MISMATCH');
+    expect((await claimCartOperation(app, scope, { idempotencyKey: 'pending-recovery', kind: 'CREATE', payload: {} })).status).toBe('PENDING');
+    await cartRecoveryOperation(app, scope);
+    expect((await startCartOperation(app, scope, pending.operationId!, randomUUID())).status).toBe('UNAVAILABLE');
+    const next = await claimCartOperation(app, scope, { idempotencyKey: 'new-create', kind: 'CREATE', payload: {} });
+    const owner = randomUUID();
+    const execution = await startCartOperation(app, scope, next.operationId!, owner);
+    await admin.query("UPDATE cart_operations SET lease_until=now()-interval '1 second' WHERE store_id=$1 AND operation_id=$2", [storeId,next.operationId]);
+    expect(await abandonUnknownCartCreation(app, scope)).toBe(true);
+    const cipher = createCartReferenceCipher('v1',Buffer.alloc(32,7));
+    expect(await finishCartOperation(app, scope, next.operationId!, owner, execution.fence!, { status: 'APPLIED', providerReference: 'gid://shopify/Cart/orphan?key=secret' }, cipher)).toBe(false);
+    expect((await readCartReference(app,scope,cipher))?.reference).toBeNull();
+    expect((await claimCartOperation(app,scope,{ idempotencyKey: 'explicit-fresh-intent', kind: 'CREATE', payload: {} })).status).toBe('CLAIMED');
+  });
+
 });
 

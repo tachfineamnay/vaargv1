@@ -129,7 +129,25 @@ describe('FL07 A2UI 1.0 Catalog, Compiler & Fail-Closed Security Validator', () 
     expect(compiled.validatedSurface.componentsById.size).toBe(5);
   });
 
-  it('rejects unknown components, future FL08 components, renderer RPC, XSS/HTML, cycles, cross-session surfaces, and unverified products', () => {
+  it('compiles constrained FL08 commerce through strict surface validation without renderer mutations', () => {
+    const bundle = compileCompositionToA2UiMessages({
+      composition: sampleComposition,
+      commerce: { cartId: SESSION_ID, revision: 3, lineCount: 1, productId: PRODUCT_GID_1 },
+    });
+    const components = [...bundle.validatedSurface.componentsById.values()];
+    expect(components.some((c) => c.component === 'CartSummary')).toBe(true);
+    expect(components.find((c) => c.component === 'EngravingConfigurator')).toMatchObject({
+      availability: 'ENGRAVING_UNAVAILABLE',
+      proposalOnly: true,
+    });
+    expect(components.find((c) => c.component === 'BundleBuilder')).toMatchObject({
+      compatibility: 'UNKNOWN',
+      proposalOnly: true,
+    });
+    expect(JSON.stringify(bundle.messages)).not.toContain('gid://shopify/Cart/');
+  });
+
+  it('rejects unknown components, future order components, renderer RPC, XSS/HTML, cycles, cross-session surfaces, and unverified products', () => {
     const valid = compileCompositionToA2UiMessages({
       composition: sampleComposition,
       surfaceKind: 'adaptive',
@@ -158,12 +176,14 @@ describe('FL07 A2UI 1.0 Catalog, Compiler & Fail-Closed Security Validator', () 
     expect(consentWithdrawn.ok).toBe(false);
     if (!consentWithdrawn.ok) expect(consentWithdrawn.code).toBe('CONSENT_WITHDRAWN');
 
-    // 4. Future FL08 component rejection
+    // 4. FL09 remains unavailable after constrained FL08 activation
     const futureComp = structuredClone(valid.messages);
-    const updateMsg = futureComp[2] as { updateComponents: { components: Array<Record<string, unknown>> } };
+    const updateMsg = futureComp[2] as {
+      updateComponents: { components: Array<Record<string, unknown>> };
+    };
     updateMsg.updateComponents.components.push({
       id: 'sec-cart',
-      component: 'CartSummary',
+      component: 'OrderTracking',
     });
     (updateMsg.updateComponents.components[0]!.children as string[]).push('sec-cart');
     const futureRes = applyAndValidateA2UiSurfaceMessages(futureComp, {
@@ -187,7 +207,9 @@ describe('FL07 A2UI 1.0 Catalog, Compiler & Fail-Closed Security Validator', () 
 
     // 6. Executable script / HTML injection rejection
     const xssMessages = structuredClone(valid.messages);
-    const xssUpdate = xssMessages[2] as { updateComponents: { components: Array<Record<string, unknown>> } };
+    const xssUpdate = xssMessages[2] as {
+      updateComponents: { components: Array<Record<string, unknown>> };
+    };
     xssUpdate.updateComponents.components[1]!.title = '<script>alert(1)</script>';
     const xssRes = applyAndValidateA2UiSurfaceMessages(xssMessages, {
       expectedSessionId: SESSION_ID,

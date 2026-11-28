@@ -1,3 +1,4 @@
+import { CartModule } from '../cart/cart.module.js';
 import { Module } from '@nestjs/common';
 import {
   ConfinementAttestationRegistry,
@@ -28,6 +29,7 @@ import { ToolBrokerService } from './tool-broker.service.js';
 @Module({
   imports: [
     InfraModule,
+    CartModule,
     TenantModule,
     IdentityModule,
     SessionsModule,
@@ -59,7 +61,8 @@ import { ToolBrokerService } from './tool-broker.service.js';
     {
       provide: WORKFLOW_ORCHESTRATION_PORT,
       inject: [DatabaseClient],
-      useFactory: (db: DatabaseClient) => HatchetWorkflowDispatcher.fromEnv(db.getPool(), process.env),
+      useFactory: (db: DatabaseClient) =>
+        HatchetWorkflowDispatcher.fromEnv(db.getPool(), process.env),
     },
   ],
   exports: [

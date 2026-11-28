@@ -49,3 +49,4 @@ export * from './intelligence/intelligence-repository.js';
 export * from './orchestration/workflow-repository.js';
 export * from './orchestration/hatchet-config.js';
 export * from './orchestration/hatchet-dispatcher.js';
+export * from './commerce/cart-proposals.js';

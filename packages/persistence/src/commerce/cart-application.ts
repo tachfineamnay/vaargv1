@@ -1,37 +1,83 @@
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { z } from 'zod';
-import { cartAddRequestSchema, cartViewSchema, type CartAddRequest } from '@vaarg/shared';
-import { claimCartOperation, finishCartOperation, readCartReference, startCartOperation } from './cart-operations.js';
+import {
+  cartAddRequestSchema,
+  cartChangeRequestSchema,
+  checkoutRequestSchema,
+  cartViewSchema,
+  type CartAddRequest,
+  type CartChangeRequest,
+  type CheckoutRequest,
+} from '@vaarg/shared';
+import {
+  claimCartOperation,
+  finishCartOperation,
+  readCartReference,
+  startCartOperation,
+  recordCartEffect,
+  reconcileCartOperation,
+  cartRecoveryOperation,
+  abandonUnknownCartCreation,
+} from './cart-operations.js';
 import type { createCartReferenceCipher } from './cart-reference.js';
+import { scopedStoreTransaction } from './scope.js';
+import { cartEffectDigest, normalizeCartAmount, validateCheckoutUrl } from './cart-effect.js';
 import type { createShopifyCart } from './shopify-cart.js';
 
-const scopeSchema = z.strictObject({ storeId: z.uuid(), sessionId: z.uuid(), country: z.string().regex(/^[A-Z]{2}$/), language: z.string().regex(/^[A-Z]{2,3}$/), currency: z.string().regex(/^[A-Z]{3}$/) });
+const scopeSchema = z.strictObject({
+  storeId: z.uuid(),
+  sessionId: z.uuid(),
+  country: z.string().regex(/^[A-Z]{2}$/),
+  language: z.string().regex(/^[A-Z]{2,3}$/),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+});
 const keySchema = z.string().regex(/^[A-Za-z0-9:._-]{1,200}$/);
 type Scope = z.infer<typeof scopeSchema>;
 type Port = Extract<ReturnType<typeof createShopifyCart>, { status: 'READY' }>['port'];
 type Cipher = ReturnType<typeof createCartReferenceCipher>;
 
 /** Server-side orchestration; provider references and checkout URLs never enter its shopper DTO. */
-export function createCartApplication(dependencies: { pool: Pool; port: Port; cipher: Cipher; lineKey: Buffer }) {
-  if (!Buffer.isBuffer(dependencies.lineKey) || dependencies.lineKey.length !== 32) throw new Error('INVALID_CART_KEY');
-  const lineKey = createHmac('sha256', dependencies.lineKey).update('vaarg-cart-line-reference-v1').digest();
+export function createCartApplication(dependencies: {
+  pool: Pool;
+  port: Port;
+  cipher: Cipher;
+  lineKey: Buffer;
+  checkoutHosts?: readonly string[];
+}) {
+  if (!Buffer.isBuffer(dependencies.lineKey) || dependencies.lineKey.length !== 32)
+    throw new Error('INVALID_CART_KEY');
+  const lineKey = createHmac('sha256', dependencies.lineKey)
+    .update('vaarg-cart-line-reference-v1')
+    .digest();
   async function getCart(rawScope: Scope, signal?: AbortSignal) {
     const scope = scopeSchema.parse(rawScope);
     const current = await readCartReference(dependencies.pool, scope, dependencies.cipher);
     if (!current) return { status: 'EMPTY' as const };
     if (current.pending) return { status: 'UNKNOWN' as const };
     if (!current.reference) return { status: 'EMPTY' as const };
-    const cart = await dependencies.port.read({ country: scope.country, language: scope.language }, current.reference, signal);
+    const cart = await dependencies.port.read(
+      { country: scope.country, language: scope.language },
+      current.reference,
+      signal,
+    );
     if (!cart) return { status: 'EXPIRED' as const };
     const latest = await readCartReference(dependencies.pool, scope, dependencies.cipher);
-    if (!latest || latest.pending || latest.version !== current.version || latest.reference !== current.reference) return { status: 'STALE' as const };
+    if (
+      !latest ||
+      latest.pending ||
+      latest.version !== current.version ||
+      latest.reference !== current.reference
+    )
+      return { status: 'STALE' as const };
     return cartViewSchema.parse({
       status: 'READY' as const,
       version: current.version,
       currency: scope.currency,
-      lines: cart.lines.nodes.map(line => ({
-        lineRef: createHmac('sha256', lineKey).update(`${scope.storeId}:${current.cartLinkId}:${line.id}`).digest('hex'),
+      lines: cart.lines.nodes.map((line) => ({
+        lineRef: createHmac('sha256', lineKey)
+          .update(`${scope.storeId}:${current.cartLinkId}:${line.id}`)
+          .digest('hex'),
         productId: line.merchandise.product.id,
         variantId: line.merchandise.id,
         title: line.merchandise.product.title,
@@ -51,91 +97,430 @@ export function createCartApplication(dependencies: { pool: Pool; port: Port; ci
   async function ensureCart(rawScope: Scope, rawKey: string, signal?: AbortSignal) {
     const scope = scopeSchema.parse(rawScope);
     const key = keySchema.parse(rawKey);
-    const claimed = await claimCartOperation(dependencies.pool, scope, { idempotencyKey: key, kind: 'CREATE', payload: {} });
-    if (claimed.status === 'CONFLICT') return { status: 'CONFLICT' as const };
-    if (claimed.status === 'ALREADY_EXISTS' || claimed.status === 'APPLIED') return getCart(scope, signal);
-    if (claimed.status !== 'CLAIMED' || !claimed.operationId) return { status: 'UNKNOWN' as const };
+    const claimed = await claimCartOperation(dependencies.pool, scope, {
+      idempotencyKey: key,
+      kind: 'CREATE',
+      payload: {},
+    });
+    if (claimed.status === 'CONFLICT' || claimed.status === 'REJECTED')
+      return { status: claimed.status };
+    if (claimed.status === 'ALREADY_EXISTS' || claimed.status === 'APPLIED')
+      return getCart(scope, signal);
+    if ((claimed.status !== 'CLAIMED' && claimed.status !== 'PENDING') || !claimed.operationId)
+      return { status: 'UNKNOWN' as const };
     const owner = randomUUID();
-    const execution = await startCartOperation(dependencies.pool, scope, claimed.operationId, owner);
-    if (execution.status !== 'EXECUTING' || execution.fence === undefined) return { status: 'UNKNOWN' as const };
+    const execution = await startCartOperation(
+      dependencies.pool,
+      scope,
+      claimed.operationId,
+      owner,
+    );
+    if (execution.status !== 'EXECUTING' || execution.fence === undefined)
+      return { status: 'UNKNOWN' as const };
     let providerReference: string | undefined;
     try {
-      const result = await dependencies.port.create({ country: scope.country, language: scope.language }, signal);
+      const result = await dependencies.port.create(
+        { country: scope.country, language: scope.language },
+        signal,
+      );
       if (result.cart && result.userErrors.length === 0) providerReference = result.cart.id;
-    } catch { /* Once dispatch may have begun, failure is ambiguous. */ }
-    const finished = await finishCartOperation(dependencies.pool, scope, claimed.operationId, owner, execution.fence,
-      providerReference ? { status: 'APPLIED', providerReference } : { status: 'UNKNOWN' }, dependencies.cipher);
+    } catch {
+      /* Once dispatch may have begun, failure is ambiguous. */
+    }
+    const finished = await finishCartOperation(
+      dependencies.pool,
+      scope,
+      claimed.operationId,
+      owner,
+      execution.fence,
+      providerReference ? { status: 'APPLIED', providerReference } : { status: 'UNKNOWN' },
+      dependencies.cipher,
+    );
     if (!finished || !providerReference) return { status: 'UNKNOWN' as const };
     return getCart(scope, signal);
   }
-  async function add(rawScope: Scope, rawKey: string, rawInput: CartAddRequest, signal?: AbortSignal) {
+  async function refresh(rawScope: Scope, signal?: AbortSignal) {
+    const scope = scopeSchema.parse(rawScope);
+    const operationId = await cartRecoveryOperation(dependencies.pool, scope);
+    const current = await readCartReference(dependencies.pool, scope, dependencies.cipher);
+    if (operationId && current?.reference) {
+      const observed = await dependencies.port.read(
+        { country: scope.country, language: scope.language },
+        current.reference,
+        signal,
+      );
+      if (observed)
+        await reconcileCartOperation(
+          dependencies.pool,
+          scope,
+          operationId,
+          cartEffectDigest(
+            lineKey,
+            { ...scope, cartLinkId: current.cartLinkId, version: current.version },
+            observed.lines.nodes,
+          ),
+        );
+    }
+    return getCart(scope, signal);
+  }
+  async function add(scope: Scope, key: string, input: CartAddRequest, signal?: AbortSignal) {
+    return mutate(scope, key, { action: 'ADD', ...cartAddRequestSchema.parse(input) }, signal);
+  }
+  async function change(scope: Scope, key: string, input: CartChangeRequest, signal?: AbortSignal) {
+    return mutate(scope, key, cartChangeRequestSchema.parse(input), signal);
+  }
+  async function mutate(
+    rawScope: Scope,
+    rawKey: string,
+    input: ({ action: 'ADD' } & CartAddRequest) | CartChangeRequest,
+    signal?: AbortSignal,
+  ) {
     const scope = scopeSchema.parse(rawScope);
     const key = keySchema.parse(rawKey);
-    const input = cartAddRequestSchema.parse(rawInput);
-    const createKey = `init:${createHash('sha256').update(key).digest('hex')}`;
-    const initialized = await ensureCart(scope, createKey, signal);
-    if (initialized.status !== 'READY') return initialized;
-    const claimed = await claimCartOperation(dependencies.pool, scope, { idempotencyKey: key, kind: 'ADD', payload: input });
-    if (claimed.status === 'CONFLICT') return cartViewSchema.parse({ status: 'CONFLICT' });
+    let current = await readCartReference(dependencies.pool, scope, dependencies.cipher);
+    if (!current?.reference && input.action === 'ADD') {
+      const initialized = await ensureCart(
+        scope,
+        `init:${createHash('sha256').update(key).digest('hex')}`,
+        signal,
+      );
+      if (initialized.status !== 'READY') return initialized;
+      current = await readCartReference(dependencies.pool, scope, dependencies.cipher);
+    }
+    if (!current?.reference)
+      return cartViewSchema.parse({ status: current?.pending ? 'UNKNOWN' : 'EMPTY' });
+    const claimed = await claimCartOperation(dependencies.pool, scope, {
+      idempotencyKey: key,
+      kind: input.action,
+      payload: input,
+    });
     if (claimed.status === 'APPLIED') {
       const view = await getCart(scope, signal);
-      return view.status === 'READY' ? cartViewSchema.parse({ ...view, warnings: claimed.warnings ?? [] }) : view;
+      return view.status === 'READY'
+        ? cartViewSchema.parse({ ...view, warnings: claimed.warnings ?? [] })
+        : view;
     }
-    if (claimed.status === 'REJECTED') return cartViewSchema.parse({ status: 'REJECTED' });
-    if (claimed.status !== 'CLAIMED' || !claimed.operationId) return cartViewSchema.parse({ status: 'UNKNOWN' });
+    if (claimed.status === 'CONFLICT' || claimed.status === 'REJECTED')
+      return cartViewSchema.parse({ status: claimed.status });
+    if ((claimed.status !== 'CLAIMED' && claimed.status !== 'PENDING') || !claimed.operationId)
+      return cartViewSchema.parse({ status: 'UNKNOWN' });
     const owner = randomUUID();
-    const execution = await startCartOperation(dependencies.pool, scope, claimed.operationId, owner);
-    if (execution.status !== 'EXECUTING' || execution.fence === undefined) return cartViewSchema.parse({ status: 'UNKNOWN' });
-    const operationId = claimed.operationId; const fence = execution.fence;
-    const operationSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000);
-    const reject = async (status: 'UNAVAILABLE' | 'QUANTITY_INVALID' | 'EXPIRED' | 'REJECTED', currentPrice?: { amount: string; currencyCode: string }) => {
-      const completed = await finishCartOperation(dependencies.pool, scope, operationId, owner, fence, { status: 'REJECTED' }, dependencies.cipher);
-      if (!completed) return cartViewSchema.parse({ status: 'UNKNOWN' });
-      return currentPrice ? cartViewSchema.parse({ status: 'PRICE_CHANGED', currentPrice }) : cartViewSchema.parse({ status });
+    const operationId = claimed.operationId;
+    const execution = await startCartOperation(dependencies.pool, scope, operationId, owner);
+    if (execution.status !== 'EXECUTING' || execution.fence === undefined)
+      return cartViewSchema.parse({ status: 'UNKNOWN' });
+    const fence = execution.fence;
+    const reject = async (
+      status: 'UNAVAILABLE' | 'QUANTITY_INVALID' | 'EXPIRED' | 'REJECTED' | 'STALE',
+      currentPrice?: { amount: string; currencyCode: string },
+    ) => {
+      const finished = await finishCartOperation(
+        dependencies.pool,
+        scope,
+        operationId,
+        owner,
+        fence,
+        { status: 'REJECTED' },
+        dependencies.cipher,
+      );
+      return !finished
+        ? cartViewSchema.parse({ status: 'UNKNOWN' })
+        : currentPrice
+          ? cartViewSchema.parse({ status: 'PRICE_CHANGED', currentPrice })
+          : cartViewSchema.parse({ status });
     };
-    let reference: string; let beforeQuantity: number;
+    const operationSignal = signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(20000)])
+      : AbortSignal.timeout(20000);
+    const context = { country: scope.country, language: scope.language };
+    const reference = current.reference;
+    let dispatch: () => ReturnType<Port['add']>;
+    let expected: string;
     try {
-      if (input.expectedPrice.currencyCode !== scope.currency) return reject('UNAVAILABLE');
-      const current = await readCartReference(dependencies.pool, scope, dependencies.cipher);
-      if (!current?.reference || current.version !== initialized.version) return reject('REJECTED');
-      reference = current.reference;
-      const context = { country: scope.country, language: scope.language };
-      const variant = await dependencies.port.readVariant(context, input.variantId, operationSignal);
-      if (!variant || variant.product.id !== input.productId || !variant.availableForSale || variant.requiresComponents || variant.product.requiresSellingPlan) return reject('UNAVAILABLE');
-      const normalize = (amount: string) => { const [whole, fraction = ''] = amount.split('.'); return `${whole!.replace(/^0+(?=\d)/, '')}.${fraction.replace(/0+$/, '')}`; };
-      if (normalize(variant.price.amount) !== normalize(input.expectedPrice.amount)) return reject('REJECTED', variant.price);
-      const baseline = await dependencies.port.read(context, reference, operationSignal);
-      if (!baseline) return reject('EXPIRED');
-      const matching = baseline.lines.nodes.filter(line => line.merchandise.id === input.variantId);
-      if (matching.some(line => line.attributes.length > 0) || matching.length > 1) return reject('UNAVAILABLE');
-      beforeQuantity = matching.reduce((sum, line) => sum + line.quantity, 0);
-      const target = beforeQuantity + input.quantity;
-      const rule = variant.quantityRule;
-      if (target < rule.minimum || (rule.maximum !== null && target > rule.maximum) || target % rule.increment !== 0) return reject('QUANTITY_INVALID');
+      // Re-read after owning the lease: a version observed before claim is not authority.
+      const owned = await readCartReference(dependencies.pool, scope, dependencies.cipher);
+      if (
+        !owned?.reference ||
+        owned.version !== current.version ||
+        owned.reference !== reference ||
+        ('expectedVersion' in input && input.expectedVersion !== owned.version)
+      )
+        return reject('STALE');
+      const before = await dependencies.port.read(context, reference, operationSignal);
+      if (!before) return reject('EXPIRED');
+      const target = structuredClone(before.lines.nodes);
+      const line =
+        'lineRef' in input
+          ? before.lines.nodes.find(
+              (item) =>
+                createHmac('sha256', lineKey)
+                  .update(`${scope.storeId}:${current!.cartLinkId}:${item.id}`)
+                  .digest('hex') === input.lineRef,
+            )
+          : undefined;
+      if ('lineRef' in input && !line) return reject('STALE');
+      if (input.action === 'ADD' || input.action === 'UPDATE') {
+        const variantId = input.action === 'ADD' ? input.variantId : line!.merchandise.id;
+        const productId = input.action === 'ADD' ? input.productId : line!.merchandise.product.id;
+        const variant = await dependencies.port.readVariant(context, variantId, operationSignal);
+        if (
+          !variant ||
+          variant.product.id !== productId ||
+          !variant.availableForSale ||
+          variant.requiresComponents ||
+          variant.product.requiresSellingPlan ||
+          variant.price.currencyCode !== scope.currency ||
+          input.expectedPrice.currencyCode !== scope.currency
+        )
+          return reject('UNAVAILABLE');
+        if (
+          normalizeCartAmount(variant.price.amount) !==
+          normalizeCartAmount(input.expectedPrice.amount)
+        )
+          return reject('REJECTED', variant.price);
+        const matches = target.filter((item) => item.merchandise.id === variantId);
+        if (matches.length > 1 || matches.some((item) => item.attributes.length))
+          return reject('UNAVAILABLE');
+        const quantity =
+          input.action === 'ADD' ? (matches[0]?.quantity ?? 0) + input.quantity : input.quantity;
+        const rule = variant.quantityRule;
+        if (
+          quantity < rule.minimum ||
+          (rule.maximum !== null && quantity > rule.maximum) ||
+          quantity % rule.increment !== 0 ||
+          (variant.quantityAvailable !== null && quantity > variant.quantityAvailable)
+        )
+          return reject('QUANTITY_INVALID');
+        if (matches[0]) {
+          matches[0].quantity = quantity;
+          matches[0].merchandise.price = variant.price;
+        } else
+          target.push({
+            id: '',
+            quantity,
+            attributes: [],
+            cost: { totalAmount: variant.price },
+            merchandise: {
+              id: variantId,
+              title: '',
+              availableForSale: true,
+              price: variant.price,
+              product: { id: productId, title: '', handle: 'placeholder' },
+            },
+          });
+        dispatch =
+          input.action === 'ADD'
+            ? () =>
+                dependencies.port.add(
+                  context,
+                  reference,
+                  [{ merchandiseId: variantId, quantity: input.quantity, attributes: [] }],
+                  operationSignal,
+                )
+            : () =>
+                dependencies.port.update(
+                  context,
+                  reference,
+                  [{ id: line!.id, quantity: input.quantity }],
+                  operationSignal,
+                );
+      } else {
+        const ids =
+          input.action === 'CLEAR' ? before.lines.nodes.map((item) => item.id) : [line!.id];
+        if (ids.length > 250) return reject('UNAVAILABLE'); // no false multi-request atomicity
+        for (let i = target.length - 1; i >= 0; i--)
+          if (ids.includes(target[i]!.id)) target.splice(i, 1);
+        dispatch = () => dependencies.port.remove(context, reference, ids, operationSignal);
+      }
+      const binding = { ...scope, cartLinkId: owned.cartLinkId, version: owned.version };
+      const baseline = cartEffectDigest(lineKey, binding, before.lines.nodes);
+      expected = cartEffectDigest(lineKey, binding, target);
+      if (expected === baseline) {
+        await reject('REJECTED');
+        return getCart(scope, signal);
+      }
+      if (
+        !(await recordCartEffect(
+          dependencies.pool,
+          scope,
+          operationId,
+          owner,
+          fence,
+          baseline,
+          expected,
+        ))
+      )
+        return cartViewSchema.parse({ status: 'UNKNOWN' });
       if (operationSignal.aborted) return reject('REJECTED');
-    } catch { return reject('REJECTED'); }
-    try {
-      const context = { country: scope.country, language: scope.language };
-      const result = await dependencies.port.add(context, reference, [{ merchandiseId: input.variantId, quantity: input.quantity, attributes: [] }], operationSignal);
-      if (!result.cart || result.cart.id !== reference || result.userErrors.length) throw new Error('AMBIGUOUS_MUTATION');
-      const after = await dependencies.port.read(context, reference, operationSignal);
-      const matches = after?.lines.nodes.filter(line => line.merchandise.id === input.variantId && line.attributes.length === 0) ?? [];
-      const stockWarning = result.warnings.some(warning => ['MERCHANDISE_NOT_ENOUGH_STOCK', 'MERCHANDISE_OUT_OF_STOCK', 'PRODUCT_UNAVAILABLE_IN_BUYER_LOCATION'].includes(warning.code));
-      if (!after || matches.length > 1 || (!stockWarning && (matches.length !== 1 || matches[0]!.quantity !== beforeQuantity + input.quantity))) throw new Error('AMBIGUOUS_MUTATION');
-      const warnings: Array<'STOCK_CHANGED' | 'PRICE_CHANGED' | 'PROVIDER_WARNING'> = [];
-      if (stockWarning) warnings.push('STOCK_CHANGED');
-      if (result.warnings.some(warning => !['MERCHANDISE_NOT_ENOUGH_STOCK', 'MERCHANDISE_OUT_OF_STOCK', 'PRODUCT_UNAVAILABLE_IN_BUYER_LOCATION'].includes(warning.code))) warnings.push('PROVIDER_WARNING');
-      const normalize = (amount: string) => { const [whole, fraction = ''] = amount.split('.'); return `${whole!.replace(/^0+(?=\d)/, '')}.${fraction.replace(/0+$/, '')}`; };
-      if (matches[0] && normalize(matches[0].merchandise.price.amount) !== normalize(input.expectedPrice.amount)) warnings.push('PRICE_CHANGED');
-      const finished = await finishCartOperation(dependencies.pool, scope, operationId, owner, fence, { status: 'APPLIED', warnings }, dependencies.cipher);
-      if (!finished) return cartViewSchema.parse({ status: 'UNKNOWN' });
-      const view = await getCart(scope, signal);
-      if (view.status !== 'READY') return view;
-      return cartViewSchema.parse({ ...view, warnings });
     } catch {
-      await finishCartOperation(dependencies.pool, scope, operationId, owner, fence, { status: 'UNKNOWN' }, dependencies.cipher);
+      return reject('REJECTED');
+    }
+    try {
+      const result = await dispatch();
+      if (!result.cart || result.cart.id !== reference || result.userErrors.length)
+        throw new Error('AMBIGUOUS_MUTATION');
+      const after = await dependencies.port.read(context, reference, operationSignal);
+      if (!after) throw new Error('AMBIGUOUS_MUTATION');
+      const stock = result.warnings.some((w) =>
+        [
+          'MERCHANDISE_NOT_ENOUGH_STOCK',
+          'MERCHANDISE_OUT_OF_STOCK',
+          'PRODUCT_UNAVAILABLE_IN_BUYER_LOCATION',
+        ].includes(w.code),
+      );
+      // A provider-confirmed stock adjustment is visible with a warning; ambiguous read-back
+      // never uses this exception and must match the exact pre-dispatch vector.
+      if (
+        (!stock || input.action === 'REMOVE' || input.action === 'CLEAR') &&
+        cartEffectDigest(
+          lineKey,
+          { ...scope, cartLinkId: current.cartLinkId, version: current.version },
+          after.lines.nodes,
+        ) !== expected
+      )
+        throw new Error('AMBIGUOUS_MUTATION');
+      const warnings: Array<'STOCK_CHANGED' | 'PROVIDER_WARNING'> = stock
+        ? ['STOCK_CHANGED']
+        : result.warnings.length
+          ? ['PROVIDER_WARNING']
+          : [];
+      if (
+        !(await finishCartOperation(
+          dependencies.pool,
+          scope,
+          operationId,
+          owner,
+          fence,
+          { status: 'APPLIED', warnings },
+          dependencies.cipher,
+        ))
+      )
+        return cartViewSchema.parse({ status: 'UNKNOWN' });
+      const view = await getCart(scope, signal);
+      return view.status === 'READY' ? cartViewSchema.parse({ ...view, warnings }) : view;
+    } catch {
+      await finishCartOperation(
+        dependencies.pool,
+        scope,
+        operationId,
+        owner,
+        fence,
+        { status: 'UNKNOWN' },
+        dependencies.cipher,
+      );
       return cartViewSchema.parse({ status: 'UNKNOWN' });
     }
   }
-  return { getCart, ensureCart, add };
+  async function prepareCheckout(rawScope: Scope, rawInput: CheckoutRequest, signal?: AbortSignal) {
+    const scope = scopeSchema.parse(rawScope);
+    const input = checkoutRequestSchema.parse(rawInput);
+    if (!dependencies.checkoutHosts?.length) return { status: 'NOT_CONFIGURED' as const };
+    const current = await readCartReference(dependencies.pool, scope, dependencies.cipher);
+    if (current?.pending) return { status: 'UNKNOWN' as const };
+    if (!current?.reference) return { status: 'EMPTY' as const };
+    if (current.version !== input.expectedVersion) return { status: 'STALE' as const };
+    const cart = await dependencies.port.read(
+      { country: scope.country, language: scope.language },
+      current.reference,
+      signal,
+    );
+    if (!cart?.lines.nodes.length) return { status: 'EMPTY' as const };
+    if (cart.lines.nodes.length > 250) return { status: 'CHECKOUT_UNAVAILABLE' as const };
+    for (const line of cart.lines.nodes) {
+      const variant = await dependencies.port.readVariant(
+        { country: scope.country, language: scope.language },
+        line.merchandise.id,
+        signal,
+      );
+      if (
+        !variant ||
+        variant.product.id !== line.merchandise.product.id ||
+        !variant.availableForSale ||
+        variant.requiresComponents ||
+        variant.product.requiresSellingPlan ||
+        line.attributes.length
+      )
+        return { status: 'STOCK_CHANGED' as const };
+      const rule = variant.quantityRule;
+      if (
+        line.quantity < rule.minimum ||
+        (rule.maximum !== null && line.quantity > rule.maximum) ||
+        line.quantity % rule.increment ||
+        (variant.quantityAvailable !== null && line.quantity > variant.quantityAvailable)
+      )
+        return { status: 'STOCK_CHANGED' as const };
+      if (
+        variant.price.currencyCode !== scope.currency ||
+        normalizeCartAmount(variant.price.amount) !==
+          normalizeCartAmount(line.merchandise.price.amount)
+      )
+        return { status: 'PRICE_CHANGED' as const };
+    }
+    if (
+      input.expectedTotal.currencyCode !== scope.currency ||
+      normalizeCartAmount(input.expectedTotal.amount) !==
+        normalizeCartAmount(cart.cost.totalAmount.amount)
+    )
+      return { status: 'PRICE_CHANGED' as const };
+    const checkoutUrl = validateCheckoutUrl(cart.checkoutUrl, dependencies.checkoutHosts);
+    if (!checkoutUrl) return { status: 'CHECKOUT_UNAVAILABLE' as const };
+    // A second fresh read detects provider-side changes during variant verification.
+    const latest = await dependencies.port.read(
+      { country: scope.country, language: scope.language },
+      current.reference,
+      signal,
+    );
+    if (
+      !latest ||
+      latest.updatedAt !== cart.updatedAt ||
+      JSON.stringify(latest) !== JSON.stringify(cart)
+    )
+      return { status: 'STALE' as const };
+    const attemptId = randomUUID();
+    const prepared = await scopedStoreTransaction(
+      dependencies.pool,
+      scope.storeId,
+      async (client) => {
+        const session = await client.query(
+          "SELECT 1 FROM visitor_sessions WHERE store_id=$1 AND session_id=$2 AND status='active' AND expires_at>now() FOR UPDATE",
+          [scope.storeId, scope.sessionId],
+        );
+        if (!session.rowCount) return false;
+        const inserted = await client.query(
+          `INSERT INTO checkout_attempts(store_id,checkout_attempt_id,session_id,cart_link_id,cart_version,status,expires_at)
+        SELECT l.store_id,$3,l.session_id,l.cart_link_id,l.cart_version,'PREPARED',LEAST(l.expires_at,now()+interval '5 minutes') FROM cart_links l
+        WHERE l.store_id=$1 AND l.session_id=$2 AND l.cart_version=$4 AND l.country=$5 AND l.language=$6 AND l.currency=$7
+        AND NOT EXISTS (SELECT 1 FROM cart_operations o WHERE o.store_id=l.store_id AND o.cart_link_id=l.cart_link_id AND o.status IN ('PENDING','EXECUTING','UNKNOWN','RECONCILIATION_REQUIRED'))`,
+          [
+            scope.storeId,
+            scope.sessionId,
+            attemptId,
+            current.version,
+            scope.country,
+            scope.language,
+            scope.currency,
+          ],
+        );
+        return inserted.rowCount === 1;
+      },
+    );
+    return prepared
+      ? {
+          status: 'PREPARED' as const,
+          attemptId,
+          checkoutUrl,
+          version: current.version,
+          warnings: [],
+        }
+      : { status: 'STALE' as const };
+  }
+  async function recoverCreation(rawScope: Scope) {
+    const scope = scopeSchema.parse(rawScope);
+    return {
+      status: (await abandonUnknownCartCreation(dependencies.pool, scope))
+        ? ('EMPTY' as const)
+        : ('UNKNOWN' as const),
+    };
+  }
+  return { getCart, ensureCart, add, change, refresh, prepareCheckout, recoverCreation };
 }

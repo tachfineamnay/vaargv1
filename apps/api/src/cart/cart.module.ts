@@ -5,5 +5,10 @@ import { SessionsModule } from '../sessions/sessions.module.js';
 import { CartController } from './cart.controller.js';
 import { CartService } from './cart.service.js';
 
-@Module({ imports: [InfraModule, TenantModule, SessionsModule], controllers: [CartController], providers: [CartService] })
+@Module({
+  imports: [InfraModule, TenantModule, SessionsModule],
+  controllers: [CartController],
+  providers: [CartService],
+  exports: [CartService],
+})
 export class CartModule {}

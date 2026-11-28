@@ -1,15 +1,16 @@
 # Tasks
 
-1. IN_PROGRESS — Commerce contracts and persistence (foundation).
-2. IN_PROGRESS — Shopify Cart API adapter (1).
-3. TODO — Durable cart application service (1, 2).
-4. TODO — Idempotency and ambiguous outcomes (1–3).
-5. TODO — Official checkout (1–4).
-6. TODO — Verified engraving (1–3).
-7. TODO — Verified accessories and bundles (1–3).
-8. TODO — Storefront and cart UX (1–7).
-9. TODO — Unified experience integration (3, 8).
-10. TODO — A2UI and ToolBroker proposals (1–9).
-11. TODO — Focused regressions, affected checks, checkpoint and delivery.
+Completion source: `8cb956b4704e6438000a23ad922b2a0566ae1b48`. Status describes source implementation, not real Shopify certification.
 
-
+1. IMPLEMENTED / provider gates NOT_RUN — preserve recovered contracts, transport, cipher, RLS ledger and migrations 0021–0025; add strict change/checkout/proposal contracts and cart schema declarations.
+2. IMPLEMENTED / PASS_SIMULATED — existing Shopify adapter reused, no replacement architecture.
+3. IMPLEMENTED / PASS_SIMULATED — create/read/add/update/remove/clear application, API and constrained BFF. Quantity/variant/stock/price/market checks; opaque line refs; expected revision on conflicting changes. Clear is one Shopify request, capped at 250 lines; larger carts fail closed.
+4. IMPLEMENTED / PostgreSQL NOT_RUN — pre-dispatch canonical keyed commercial vectors, lease/fence reuse, safe same-key PENDING resume, stale PENDING cancellation before dispatch, explicit authoritative UNKNOWN reconciliation, explicit abandonment of unreferenced empty creation. No blind replay or exactly-once claim.
+5. IMPLEMENTED / PASS_SIMULATED — fresh authoritative checkout read, revalidated stock/quantities/prices/total/currency, exact per-binding operator hostname allowlist, durable PREPARED attempt, explicit navigation. No order/payment inference; live Shopify NOT_RUN.
+6. PARTIAL — unverified engraving returns ENGRAVING_UNAVAILABLE in actual proposal path and A2UI. Verified rule provenance/revision, character/font/position rules, paid-service merchandise configuration/execution and processing-delay validation are **not implemented**. No merchant mechanism is invented.
+7. PARTIAL — UNKNOWN compatibility is rejected in actual bundle proposal path and visible in A2UI; verified accessory/bundle execution/configuration is **not implemented**. No discounts or external atomicity invented.
+8. IMPLEMENTED baseline / PARTIAL localization — conventional product variant/quantity add, session-scoped cart provider, header count, accessible native-dialog drawer, full cart page, quantity/remove/clear, totals/warnings, checkout and recoverable stable-key retries. English dictionary keys use existing localization boundary; additional localized dictionaries are not delivered. Simulated DOM flow passes; real browser/a11y audit NOT_RUN.
+9. IMPLEMENTED source / PostgreSQL NOT_RUN — essential cartRef + authoritative revision projected transactionally after confirmed ledger transitions; context CAS bump; forged browser confirmation events rejected. No optional behavioral profiling added. Cart independent of adaptive rendering. Verified rotation moves only the same visitor's cart with forward FK cascade and blocks unresolved operations; no FL09 association/authentication.
+10. PARTIAL — active constrained CartSummary, explicit-unavailable EngravingConfigurator and UNKNOWN BundleBuilder through existing compiler/validator/renderer. ToolBroker get_cart + nonexecuting proposals for add/change/remove/checkout; persisted exact-payload/session/market/revision/expiry confirmation routes call the same service. /cart explicitly displays and confirms proposals. Existing raw commercial A2UI actions remain nonexecuting; verified engraving/bundle action execution and richer inline configurators are not delivered. Hermes inference/delegation unchanged.
+11. IMPLEMENTED source / runtime gates NOT_RUN — server-only cart keys passed to production API Compose service, per-binding checkoutHosts, forward 0026 only, retention CLI and redacted operational state. No Docker execution/deployment.
+12. IN_PROGRESS — final local checks, checkpoints, cumulative commit/push/PR. FL08 remains PARTIAL, not certified or production-ready.
