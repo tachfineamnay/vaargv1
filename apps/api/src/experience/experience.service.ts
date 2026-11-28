@@ -674,8 +674,13 @@ export class ExperienceService {
     session: VisitorSession,
     context: ExperienceContext,
   ): Promise<void> {
-    if (!this.personalizationOf(context.consent)) return;
+    if (!this.personalizationOf(context.consent) && !context.customerMemory) return;
     const live = await this.getContext(tenant, session, context.consent);
+    // FL09: a stale memory version (correction/deletion/withdrawal committed meanwhile) is rejected.
+    if ((context.customerMemory?.memoryVersion ?? null) !== (live.customerMemory?.memoryVersion ?? null)) {
+      throw AppError.conflict('Customer memory has changed');
+    }
+    if (!this.personalizationOf(context.consent)) return;
     if (!this.personalizationOf(live.consent) || live.contextVersion !== context.contextVersion) {
       throw AppError.conflict('Personalization context has changed');
     }

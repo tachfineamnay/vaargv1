@@ -21,7 +21,8 @@ async function bootstrap(): Promise<void> {
       // trusted when the operator enables TRUST_PROXY behind a proxy.
       trustProxy: configuration.http.trustProxy,
     }),
-    { logger: false },
+    // rawBody: Shopify webhook HMAC is verified over the untouched bytes.
+    { logger: false, rawBody: true },
   );
 
   const fastify = app.getHttpAdapter().getInstance() as FastifyInstance;

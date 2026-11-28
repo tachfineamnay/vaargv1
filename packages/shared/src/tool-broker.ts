@@ -15,6 +15,14 @@ import { agentRoleSchema, directModelProviderSchema } from './intelligence.js';
 import { recommendationResultSchema } from './recommendation.js';
 import { searchConstraintsSchema, searchResultSchema } from './search.js';
 import { type ActiveToolCapability } from './specialists.js';
+import {
+  brokerGetCustomerContextInputSchema,
+  brokerGetCustomerContextOutputSchema,
+  brokerGetOrderStatusInputSchema,
+  brokerGetOrderStatusOutputSchema,
+  brokerProposeMemoryUpdateInputSchema,
+  brokerProposeMemoryUpdateOutputSchema,
+} from './customer.js';
 
 /**
  * Authority-bearing fields that MUST NEVER be accepted from an LLM/agent argument payload.
@@ -251,6 +259,9 @@ export const TOOL_CAPABILITY_OUTPUT_SCHEMAS = {
   get_recommendations: recommendationResultSchema,
   propose_experience_composition: proposeCompositionOutputSchema,
   update_explicit_criteria: updateExplicitCriteriaOutputSchema,
+  get_customer_context: brokerGetCustomerContextOutputSchema,
+  propose_memory_update: brokerProposeMemoryUpdateOutputSchema,
+  get_order_status: brokerGetOrderStatusOutputSchema,
 } as const;
 
 export const TOOL_CAPABILITY_INPUT_SCHEMAS = {
@@ -267,6 +278,9 @@ export const TOOL_CAPABILITY_INPUT_SCHEMAS = {
   get_recommendations: brokerGetRecommendationsInputSchema,
   propose_experience_composition: brokerProposeCompositionInputSchema,
   update_explicit_criteria: brokerUpdateExplicitCriteriaInputSchema,
+  get_customer_context: brokerGetCustomerContextInputSchema,
+  propose_memory_update: brokerProposeMemoryUpdateInputSchema,
+  get_order_status: brokerGetOrderStatusInputSchema,
 } as const;
 
 // ============================================================================
@@ -340,7 +354,7 @@ export const hermesRuntimeBindingSchema = z.strictObject({
   allowedTools: z.array(z.string().regex(/^[a-z0-9_-]{1,100}$/)).max(128),
   hermesVersion: z.literal('0.23.4'),
   hermesCommit: z.literal('8fc0374447313e276f6b9a2764bfc750190c966a'),
-  pluginVersion: z.literal('1.1.0'),
+  pluginVersion: z.literal('1.2.0'),
 });
 export type HermesRuntimeBinding = z.infer<typeof hermesRuntimeBindingSchema>;
 
@@ -410,6 +424,12 @@ export function getToolJsonSchemasForAdvertisedCapabilities(
       'Create a validated non-mutating AdaptiveComposition proposal bound to contextVersion.',
     update_explicit_criteria:
       'Record explicit visitor-declared exploration criteria on the active session.',
+    get_customer_context:
+      'Read the minimal consent-gated memory summary of the verified customer (no raw private data).',
+    propose_memory_update:
+      'Propose grounded memory updates for deterministic consolidation. Never writes memory directly.',
+    get_order_status:
+      'Read-only fulfillment status of the verified customer\'s own recent orders.',
   };
 
   return capabilities.map((name) => ({

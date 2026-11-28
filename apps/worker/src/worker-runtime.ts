@@ -49,6 +49,10 @@ export async function createWorkerRuntime(
   // provider key the job reports NOT_CONFIGURED and performs no paid work.
   jobs.push(createEmbeddingJob(dependencies.database.getPool(), env));
   const runner = new JobRunner(jobs, logger);
+  // FL09: prefixed Valkey connection (same prefix as the API) used only to
+  // invalidate experience/customer-memory cache entries after erasure,
+  // withdrawal and consolidation. Valkey is never authoritative.
+  const cacheValkey = dependencies.valkey.getClient();
   const hatchet = createHatchetWorkerHost(
     {
       pool: dependencies.database.getPool(),
@@ -56,6 +60,12 @@ export async function createWorkerRuntime(
       bindings,
       delegationSecret,
       rateClient,
+      cacheClient: {
+        eval: (script, keys, ...args) => cacheValkey.eval(script, keys, ...args),
+        get: (key) => cacheValkey.get(key),
+        set: (key, value, _mode, ttl) => cacheValkey.set(key, value, 'EX', ttl),
+        del: (key) => cacheValkey.del(key),
+      },
     },
     logger,
   );

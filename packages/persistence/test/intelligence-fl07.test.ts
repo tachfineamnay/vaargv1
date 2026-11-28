@@ -103,7 +103,7 @@ describe('FL07 Persistence — Cryptographic Confinement Attestation, Streaming 
       binding, nonce: registry.issueChallenge(binding),
       runtimeInstanceId: 'hermes-instance-1',
       hermesVersion: '0.23.4',
-      pluginVersion: '1.1.0',
+      pluginVersion: '1.2.0',
       activeHooks: [
         'pre_tool_call',
         'pre_api_request',

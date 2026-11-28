@@ -1,3 +1,4 @@
+import { readCustomerMemorySummaryTx } from '../customer/memory.js';
 import type { Pool, PoolClient } from 'pg';
 import {
   AppError,
@@ -219,9 +220,12 @@ export async function loadExperienceContext(
       consent,
       isExpired(row) && row ? { ...row, state: {} } : row,
     );
-    return consent.personalization
+    const base = consent.personalization
       ? context
       : { ...context, intentSignals: [], recentlyViewed: [] };
+    // FL09: verified returning customer → minimal memory summary (derived, read-time only).
+    if (!customerId) return base;
+    return { ...base, customerMemory: await readCustomerMemorySummaryTx(client, scope.storeId, customerId) };
   });
 }
 
@@ -583,7 +587,8 @@ export class ExperienceContextCache {
       return 1`,
       1,
       experienceCacheKey(storeId, sessionId),
-      JSON.stringify(context),
+      // Customer memory is versioned separately (CustomerMemoryCache); never mirrored here.
+      JSON.stringify({ ...context, customerMemory: undefined }),
       String(Math.max(1, Math.min(ttlSeconds, 86400))),
     );
   }

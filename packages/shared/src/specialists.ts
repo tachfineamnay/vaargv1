@@ -31,6 +31,10 @@ export const ACTIVE_TOOL_CAPABILITIES = [
   'get_recommendations',
   'propose_experience_composition',
   'update_explicit_criteria',
+  // FL09 — verified customer capabilities (read-only or proposal-only).
+  'get_customer_context',
+  'propose_memory_update',
+  'get_order_status',
 ] as const;
 export const activeToolCapabilitySchema = z.enum(ACTIVE_TOOL_CAPABILITIES);
 export type ActiveToolCapability = z.infer<typeof activeToolCapabilitySchema>;
@@ -52,19 +56,7 @@ export const SAFE_READ_CAPABILITY_INTERSECTION: readonly ActiveToolCapability[] 
 ] as const;
 
 export const UNAVAILABLE_FUTURE_CAPABILITIES = {
-  get_customer_context: {
-    implementedIn: 'FL09',
-    reason: 'Persistent CDP customer context requires FL09.',
-  },
-  propose_memory_update: {
-    implementedIn: 'FL09',
-    reason: 'Persistent cross-session memory consolidation requires FL09.',
-  },
   draft_campaign: { implementedIn: 'FL11', reason: 'Merchant campaign preparation requires FL11.' },
-  get_order_status: {
-    implementedIn: 'FL10',
-    reason: 'Authenticated order history access requires FL10.',
-  },
   propose_support_case: {
     implementedIn: 'FL10',
     reason: 'Support case escalation persistence requires FL10.',
@@ -221,7 +213,7 @@ export const memoryOutputSchema = z
     personalizationApplied: z.boolean(),
     proposedPreferences: z.array(proposedPreferenceItemSchema).max(12),
     proposedConversationSummary: z.string().max(2_000).nullable(),
-    persistenceAvailability: z.literal('SESSION_PROPOSAL_ONLY_UNTIL_FL09'),
+    persistenceAvailability: z.enum(['SESSION_PROPOSAL_ONLY_UNTIL_FL09', 'CONTROLLED_PROPOSAL']),
   })
   .strict();
 export type MemoryOutput = z.infer<typeof memoryOutputSchema>;
@@ -422,9 +414,9 @@ const ROLE_PROMPTS_RAW: Record<
     templateText: [
       'You are the VAARG Memory Specialist.',
       'Distinguish declared, observed, and inferred preferences and separate `SELF` vs `GIFT` shopping context.',
-      'Strictly respect `personalization` consent, never modify consent, and emit session proposals only (cross-session CDP persistence belongs to FL09).',
+      'Strictly respect `personalization` consent and never modify consent. Persist nothing directly: submit grounded proposals through `propose_memory_update`; deterministic consolidation decides. Never infer sensitive categories, never turn gift context into personal preferences, keep unknown subjects unknown.',
     ].join('\n'),
-    allowedCapabilities: ['get_experience_context'],
+    allowedCapabilities: ['get_experience_context', 'get_customer_context', 'propose_memory_update'],
     delegationEnabled: false,
     budget: {
       maxConcurrentChildren: 0,
@@ -464,9 +456,9 @@ const ROLE_PROMPTS_RAW: Record<
     templateText: [
       'You are the VAARG Support Specialist.',
       'Answer product questions from verified catalog data only and recommend human escalation when order-specific assistance is needed.',
-      'Never access customer orders, fabricate policy terms, or issue autonomous refunds (order/support workflows belong to FL10).',
+      'Read order status only through `get_order_status` (verified customer session, read-only). Never fabricate policy terms, modify orders, or issue autonomous refunds (support cases belong to FL10).',
     ].join('\n'),
-    allowedCapabilities: ['get_product', 'get_variant', 'search_catalog'],
+    allowedCapabilities: ['get_product', 'get_variant', 'search_catalog', 'get_order_status'],
     delegationEnabled: false,
     budget: {
       maxConcurrentChildren: 0,

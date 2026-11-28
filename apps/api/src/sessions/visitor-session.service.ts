@@ -147,6 +147,14 @@ export class VisitorSessionService {
     return { ...session, status: 'revoked' };
   }
 
+  /**
+   * Drop the derived cache entry of a token whose PostgreSQL row was rotated
+   * or revoked by another boundary (FL09 customer login/logout).
+   */
+  async forget(tenant: Pick<TenantContext, 'storeId'>, token: string): Promise<void> {
+    await this.cache().del(tenant.storeId, hashToken(token));
+  }
+
   private cache(): VisitorSessionCache {
     return new VisitorSessionCache(this.valkey.getClient());
   }

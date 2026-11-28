@@ -8,6 +8,7 @@ import {
   loadHermesAdapterConfig,
 } from '@vaarg/persistence';
 import { ExperienceModule } from '../experience/experience.module.js';
+import { CustomerCoreModule } from '../customer/customer-core.module.js';
 import { IdentityModule } from '../identity/identity.module.js';
 import { DatabaseClient } from '../infra/database-client.js';
 import { InfraModule } from '../infra/infra.module.js';
@@ -35,6 +36,7 @@ import { ToolBrokerService } from './tool-broker.service.js';
     SessionsModule,
     PrivacyModule,
     ExperienceModule,
+    CustomerCoreModule,
   ],
   controllers: [ConversationController, HermesBridgeController],
   providers: [
