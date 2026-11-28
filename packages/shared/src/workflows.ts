@@ -14,15 +14,15 @@ export const IMPLEMENTED_WORKFLOW_NAMES = [
   // FL10 — merchant segmentation and support lifecycle.
   'vaarg.cdp.customer_segmentation',
   'vaarg.support.case_processing',
+  // FL11 — agentic marketing preparation and durable dispatch.
+  'vaarg.marketing.campaign_preparation',
+  'vaarg.marketing.campaign_dispatch',
 ] as const;
 export const implementedWorkflowNameSchema = z.enum(IMPLEMENTED_WORKFLOW_NAMES);
 export type ImplementedWorkflowName = z.infer<typeof implementedWorkflowNameSchema>;
 
-export const FUTURE_WORKFLOW_NAMES = [
-  'vaarg.marketing.campaign_preparation',
-  'vaarg.marketing.campaign_dispatch',
-] as const;
-export const futureWorkflowNameSchema = z.enum(FUTURE_WORKFLOW_NAMES);
+export const FUTURE_WORKFLOW_NAMES = [] as const;
+export const futureWorkflowNameSchema = z.enum(FUTURE_WORKFLOW_NAMES.length > 0 ? FUTURE_WORKFLOW_NAMES : ['none'] as never);
 export type FutureWorkflowName = z.infer<typeof futureWorkflowNameSchema>;
 
 export const ALL_WORKFLOW_NAMES = [
@@ -236,14 +236,44 @@ export const campaignPreparationInputSchema = z
   })
   .strict();
 
+export const campaignPreparationOutputSchema = z.object({
+  status: z.enum(['COMPLETED', 'SEGMENT_STALE', 'EMPTY_AUDIENCE', 'NOT_CONFIGURED', 'UNAVAILABLE', 'CONFLICT']),
+  revision: z.number().int().positive().nullable().default(null),
+  eligible: z.number().int().nonnegative().default(0),
+  engine: z.string().max(60).nullable().default(null),
+  reason: z.string().max(200).nullable().default(null),
+});
+export type CampaignPreparationOutput = z.infer<typeof campaignPreparationOutputSchema>;
+
 export const campaignDispatchInputSchema = z
   .object({
     ...workflowEnvelopeFields,
     campaignId: z.string().uuid(),
     approvalSignature: z.string().min(16).max(1_024),
     approvedByMerchantUserId: z.string().uuid(),
+    /**
+     * DISPATCH: bounded send batches for an approved campaign.
+     * RECOVERY: reclaim expired leases / reconcile UNKNOWN outcomes. Recovery
+     * re-uses the provider idempotency key within its documented retention and
+     * never re-sends without it (no blind retry).
+     */
+    mode: z.enum(['DISPATCH', 'RECOVERY']).default('DISPATCH'),
+    maxRecipientsPerRun: z.number().int().min(1).max(500).default(200),
   })
   .strict();
+
+export const campaignDispatchOutputSchema = z.object({
+  status: z.enum(['COMPLETED', 'PARTIAL', 'CONTINUATION_REQUIRED', 'BLOCKED', 'NOTHING_TO_DO', 'MODE_DISABLED']),
+  admitted: z.number().int().nonnegative(),
+  accepted: z.number().int().nonnegative(),
+  suppressed: z.number().int().nonnegative(),
+  failed: z.number().int().nonnegative(),
+  unknown: z.number().int().nonnegative(),
+  reconciled: z.number().int().nonnegative(),
+  blockedReason: z.string().max(120).nullable().default(null),
+  remaining: z.number().int().nonnegative().default(0),
+});
+export type CampaignDispatchOutput = z.infer<typeof campaignDispatchOutputSchema>;
 
 export const privacyDeletionPropagationInputSchema = z
   .object({
@@ -379,7 +409,7 @@ export const WORKFLOW_CONTRACT_REGISTRY: Readonly<Record<WorkflowName, WorkflowD
   },
   'vaarg.marketing.campaign_preparation': {
     name: 'vaarg.marketing.campaign_preparation',
-    implemented: false,
+    implemented: true,
     implementedIn: 'FL11',
     inputSchema: campaignPreparationInputSchema,
     executionTimeout: '3m',
@@ -391,7 +421,7 @@ export const WORKFLOW_CONTRACT_REGISTRY: Readonly<Record<WorkflowName, WorkflowD
   },
   'vaarg.marketing.campaign_dispatch': {
     name: 'vaarg.marketing.campaign_dispatch',
-    implemented: false,
+    implemented: true,
     implementedIn: 'FL11',
     inputSchema: campaignDispatchInputSchema,
     executionTimeout: '5m',

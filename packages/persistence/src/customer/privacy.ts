@@ -267,6 +267,35 @@ async function eraseCustomerRowsTx(
   await recordStep(client, storeId, requestId, 'CRM_SEGMENTS_SUPPORT_ERASED', 'COMPLETED', merchant.notes + merchant.memberships + merchant.cases,
     `notes=${merchant.notes};memberships=${merchant.memberships};support_cases_anonymized=${merchant.cases};audit_redacted=${merchant.audit}`);
 
+  // 3c. FL11 marketing: remove the subject from PENDING sends entirely, redact
+  // the delivery ledger (address ciphertext, individual drafts) while keeping
+  // minimal operational history, and preserve lawful suppression evidence.
+  // There is no plaintext email column; ciphertext is dropped here.
+  const pending = await client.query(
+    `DELETE FROM campaign_recipients WHERE store_id=$1 AND customer_id=$2 AND state IN ('PENDING','EXECUTING')`,
+    [storeId, customerId],
+  );
+  const redacted = await client.query(
+    `UPDATE campaign_recipients SET email_ciphertext=NULL, email_nonce=NULL, email_tag=NULL, email_key_version=NULL, variation_id=NULL
+     WHERE store_id=$1 AND customer_id=$2`,
+    [storeId, customerId],
+  );
+  const individualDrafts = await client.query(
+    `DELETE FROM campaign_draft_variations WHERE store_id=$1 AND customer_id=$2 AND scope='INDIVIDUAL'`,
+    [storeId, customerId],
+  );
+  const suppressionEvidence = await client.query(
+    `INSERT INTO campaign_suppressions (store_id, email_hash, reason, source, note)
+     SELECT $1, s.email_hash, s.reason, 'ERASED', NULL FROM campaign_suppressions s WHERE s.store_id=$1 AND s.source='ERASED'
+     ON CONFLICT (store_id, email_hash) DO NOTHING`,
+    [storeId],
+  );
+  void suppressionEvidence;
+  await client.query(`DELETE FROM unsubscribe_tokens WHERE store_id=$1 AND customer_id=$2`, [storeId, customerId]);
+  await client.query(`DELETE FROM marketing_optin_tokens WHERE store_id=$1 AND customer_id=$2`, [storeId, customerId]);
+  await recordStep(client, storeId, requestId, 'CAMPAIGN_LEDGER_ERASED', 'COMPLETED', (pending.rowCount ?? 0) + (redacted.rowCount ?? 0) + (individualDrafts.rowCount ?? 0),
+    `pending_removed=${pending.rowCount ?? 0};ledger_redacted=${redacted.rowCount ?? 0};individual_drafts_removed=${individualDrafts.rowCount ?? 0}`);
+
   // 4. Orders: legally retained transaction records, de-linked + redacted.
   const orders = await client.query(
     `UPDATE customer_orders SET customer_id=NULL, shopify_customer_gid=NULL, redacted_at=COALESCE(redacted_at, now())

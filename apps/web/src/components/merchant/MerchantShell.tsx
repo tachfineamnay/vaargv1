@@ -30,6 +30,7 @@ const NAV: { href: string; key: MessageKey; permission: Permission }[] = [
   { href: '/merchant', key: 'merchant.nav.dashboard', permission: 'metrics:read' },
   { href: '/merchant/customers', key: 'merchant.nav.customers', permission: 'customers:read' },
   { href: '/merchant/segments', key: 'merchant.nav.segments', permission: 'segments:read' },
+  { href: '/merchant/campaigns', key: 'campaign.nav', permission: 'campaigns:read' },
   { href: '/merchant/support', key: 'merchant.nav.support', permission: 'support:read' },
   { href: '/merchant/settings', key: 'merchant.nav.settings', permission: 'settings:read' },
 ];

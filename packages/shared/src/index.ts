@@ -27,3 +27,4 @@ export * from './cart.js';
 export * from './commerce-configuration.js';
 export * from './customer.js';
 export * from './merchant.js';
+export * from './marketing.js';

@@ -55,11 +55,14 @@ export function createHatchetWorkerHost(
   let hatchetWorker: Worker | null = null;
   let runLoopPromise: Promise<void> | null = null;
   // FL09: bounded scheduled recovery through the durable orchestration port.
+  // FL11: the same scheduler admits due marketing campaign dispatches and
+  // dispatch recovery passes (lease reclaim + UNKNOWN reconciliation).
   const recovery = createCustomerRecoveryScheduler({
     storeIds: deps.bindings.map((binding) => binding.storeId),
     orchestration: continuationDispatcher,
     intervalMs: resolveRecoveryIntervalMs(deps.env),
     logger,
+    marketingPool: deps.pool,
   });
 
   return {

@@ -68,8 +68,8 @@ async function call<T>(path: string, init: RequestInit, parse: (raw: unknown) =>
   }
 }
 
-const get = <T>(path: string, parse: (raw: unknown) => T) => call(path, { headers: { accept: 'application/json' } }, parse);
-const post = <T>(path: string, body: unknown, parse: (raw: unknown) => T) =>
+export const get = <T>(path: string, parse: (raw: unknown) => T) => call(path, { headers: { accept: 'application/json' } }, parse);
+export const post = <T>(path: string, body: unknown, parse: (raw: unknown) => T) =>
   call(path, { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) }, parse);
 
 export function qs(params: Record<string, string | number | undefined | null>): string {

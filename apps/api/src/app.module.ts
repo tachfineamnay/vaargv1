@@ -15,6 +15,7 @@ import { IntelligenceModule } from './intelligence/intelligence.module.js';
 import { CartModule } from './cart/cart.module.js';
 import { CustomerModule } from './customer/customer.module.js';
 import { MerchantModule } from './merchant/merchant.module.js';
+import { MarketingModule } from './marketing/marketing.module.js';
 
 /**
  * Application composition root. Functional boundaries live in explicit
@@ -36,6 +37,7 @@ import { MerchantModule } from './merchant/merchant.module.js';
     CartModule,
     CustomerModule,
     MerchantModule,
+    MarketingModule,
   ],
   controllers: [HealthController, VersionController],
   providers: [

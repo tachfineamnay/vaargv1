@@ -43,6 +43,15 @@ export const permissionSchema = z.enum([
   'operations:read',
   'settings:read',
   'settings:write',
+  // FL11 — campaigns and marketing execution. Human-only: no agent ever
+  // holds approve or dispatch, and support operators have none of these.
+  'campaigns:read',
+  'campaigns:write',
+  'campaigns:prepare',
+  'campaigns:approve',
+  'campaigns:schedule',
+  'campaigns:cancel',
+  'campaigns:dispatch',
 ]);
 export type Permission = z.infer<typeof permissionSchema>;
 
@@ -89,6 +98,13 @@ export const PERMISSION_PURPOSES: Readonly<Record<Permission, readonly MerchantD
   'operations:read': ['OPERATIONS'],
   'settings:read': ['ADMINISTRATION', 'SERVICE'],
   'settings:write': ['ADMINISTRATION'],
+  'campaigns:read': ['MARKETING'],
+  'campaigns:write': ['MARKETING'],
+  'campaigns:prepare': ['MARKETING'],
+  'campaigns:approve': ['MARKETING', 'ADMINISTRATION'],
+  'campaigns:schedule': ['MARKETING', 'ADMINISTRATION'],
+  'campaigns:cancel': ['MARKETING', 'ADMINISTRATION'],
+  'campaigns:dispatch': ['MARKETING', 'ADMINISTRATION'],
 });
 
 export const ROLE_PURPOSES: Readonly<Record<MerchantRole, readonly MerchantDataPurpose[]>> = Object.freeze({
@@ -116,6 +132,13 @@ export const ROLE_PERMISSIONS: Readonly<Record<MerchantRole, readonly Permission
     'segments:write',
     'audience:marketing',
     'metrics:read',
+    // FL11: marketing role prepares and edits campaigns; approval, scheduling,
+    // cancellation and dispatch remain owner (human) authorities.
+    'campaigns:read',
+    'campaigns:write',
+    'campaigns:prepare',
+    'campaigns:schedule',
+    'campaigns:cancel',
   ],
   support: [
     'catalog:read',

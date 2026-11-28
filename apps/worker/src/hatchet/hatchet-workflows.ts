@@ -12,6 +12,8 @@ import {
 import type { Pool } from 'pg';
 import {
   WORKFLOW_CONTRACT_REGISTRY,
+  campaignDispatchInputSchema,
+  campaignPreparationInputSchema,
   catalogSyncWorkflowInputSchema,
   catalogSyncWorkflowOutputSchema,
   embeddingRefreshWorkflowInputSchema,
@@ -46,6 +48,7 @@ import {
   type RetentionCleanupWorkflowOutput,
   type WorkflowOrchestrationPort,
 } from '@vaarg/shared';
+import { runCampaignDispatchWorkflowHandler, runCampaignPreparationWorkflowHandler, type MarketingWorkflowTaskExecutionContext } from './marketing-workflows.js';
 import {
   createDb,
   createGeminiEmbeddingPort,
@@ -797,17 +800,19 @@ export function buildRegisteredHatchetWorkflows(
     client,
   );
 
-  const fl09 = (
+  const fl11 = (
     name:
       | 'vaarg.shopify.webhook_reconciliation'
       | 'vaarg.shopify.order_history_sync'
       | 'vaarg.memory.consolidation'
       | 'vaarg.privacy.deletion_propagation'
       | 'vaarg.cdp.customer_segmentation'
-      | 'vaarg.support.case_processing',
+      | 'vaarg.support.case_processing'
+      | 'vaarg.marketing.campaign_preparation'
+      | 'vaarg.marketing.campaign_dispatch',
     description: string,
     priority: Priority,
-    handler: (input: unknown, execution: WorkflowTaskExecutionContext) => Promise<unknown>,
+    handler: (input: unknown, execution: MarketingWorkflowTaskExecutionContext) => Promise<unknown>,
     inputSchema: InputSchema<{ storeId: string }>,
   ) => {
     const meta = WORKFLOW_CONTRACT_REGISTRY[name];
@@ -839,47 +844,61 @@ export function buildRegisteredHatchetWorkflows(
       client,
     );
   };
-  const webhookReconciliationWorkflow = fl09(
+  const webhookReconciliationWorkflow = fl11(
     'vaarg.shopify.webhook_reconciliation',
     'Durable Shopify webhook inbox processing with authoritative provider reads',
     Priority.HIGH,
     (input, execution) => runWebhookReconciliationWorkflowHandler(deps, input, execution),
     shopifyWebhookReconciliationInputSchema,
   );
-  const orderHistorySyncWorkflow = fl09(
+  const orderHistorySyncWorkflow = fl11(
     'vaarg.shopify.order_history_sync',
     'Bounded order history sync (60-day default coverage) + due webhook reconciliation sweep',
     Priority.LOW,
     (input, execution) => runOrderHistorySyncWorkflowHandler(deps, input, execution),
     orderHistorySyncInputSchema,
   );
-  const memoryConsolidationWorkflow = fl09(
+  const memoryConsolidationWorkflow = fl11(
     'vaarg.memory.consolidation',
     'Deterministic customer memory consolidation with durable receipts',
     Priority.MEDIUM,
     (input, execution) => runMemoryConsolidationWorkflowHandler(deps, input, execution),
     memoryConsolidationInputSchema,
   );
-  const privacyDeletionWorkflow = fl09(
+  const privacyDeletionWorkflow = fl11(
     'vaarg.privacy.deletion_propagation',
     'Durable erasure propagation across PostgreSQL projections, pgvector and Valkey',
     Priority.HIGH,
     (input, execution) => runPrivacyDeletionPropagationWorkflowHandler(deps, input, execution),
     privacyDeletionPropagationInputSchema,
   );
-  const customerSegmentationWorkflow = fl09(
+  const customerSegmentationWorkflow = fl11(
     'vaarg.cdp.customer_segmentation',
     'FL10 deterministic, bounded segment recomputation (PostgreSQL authority, erasure-fenced)',
     Priority.LOW,
     (input, execution) => runCustomerSegmentationWorkflowHandler(deps, input, execution),
     customerSegmentationInputSchema,
   );
-  const supportCaseProcessingWorkflow = fl09(
+  const supportCaseProcessingWorkflow = fl11(
     'vaarg.support.case_processing',
     'FL10 support retention: auto-close resolved cases and redact expired closed cases',
     Priority.LOW,
     (input, execution) => runSupportCaseProcessingWorkflowHandler(deps, input, execution),
     supportCaseProcessingInputSchema,
+  );
+  const campaignPreparationWorkflow = fl11(
+    'vaarg.marketing.campaign_preparation',
+    'FL11 campaign preparation: audience snapshot, consent-gated features, verified claims, immutable revision',
+    Priority.MEDIUM,
+    (input, execution) => runCampaignPreparationWorkflowHandler(deps, input, execution),
+    campaignPreparationInputSchema,
+  );
+  const campaignDispatchWorkflow = fl11(
+    'vaarg.marketing.campaign_dispatch',
+    'FL11 durable campaign dispatch: atomic admission, provider idempotency, lease recovery, UNKNOWN reconciliation',
+    Priority.HIGH,
+    (input, execution) => runCampaignDispatchWorkflowHandler(deps, input, execution),
+    campaignDispatchInputSchema,
   );
 
   return {
@@ -893,6 +912,8 @@ export function buildRegisteredHatchetWorkflows(
       'vaarg.privacy.deletion_propagation',
       'vaarg.cdp.customer_segmentation',
       'vaarg.support.case_processing',
+      'vaarg.marketing.campaign_preparation',
+      'vaarg.marketing.campaign_dispatch',
     ],
     declarations: [
       catalogSyncWorkflow,
@@ -904,6 +925,8 @@ export function buildRegisteredHatchetWorkflows(
       privacyDeletionWorkflow,
       customerSegmentationWorkflow,
       supportCaseProcessingWorkflow,
+      campaignPreparationWorkflow,
+      campaignDispatchWorkflow,
     ],
   };
 }

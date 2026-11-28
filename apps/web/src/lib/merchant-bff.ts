@@ -55,6 +55,21 @@ export const MERCHANT_ROUTES: readonly MerchantRoute[] = [
   r('GET', 'settings/policies', () => '/v1/merchant/settings/policies'),
   r('POST', 'settings/policies', () => '/v1/merchant/settings/policies'),
   r('POST', `settings/policies/(${UUID})/(verify|archive)`, (m) => `/v1/merchant/settings/policies/${m[1]}/${m[2]}`),
+  // FL11 — Campaign Studio.
+  r('GET', 'campaigns', () => '/v1/marketing/campaigns'),
+  r('POST', 'campaigns', () => '/v1/marketing/campaigns'),
+  r('GET', `campaigns/(${UUID})`, (m) => `/v1/marketing/campaigns/${m[1]}`),
+  r('POST', `campaigns/(${UUID})`, (m) => `/v1/marketing/campaigns/${m[1]}`),
+  r('POST', `campaigns/(${UUID})/content`, (m) => `/v1/marketing/campaigns/${m[1]}/content`),
+  r('POST', `campaigns/(${UUID})/prepare`, (m) => `/v1/marketing/campaigns/${m[1]}/prepare`, { body: false }),
+  r('GET', `campaigns/(${UUID})/recipients`, (m) => `/v1/marketing/campaigns/${m[1]}/recipients`, { query: ['cursor'] }),
+  r('GET', `campaigns/(${UUID})/metrics`, (m) => `/v1/marketing/campaigns/${m[1]}/metrics`),
+  r('POST', `campaigns/(${UUID})/approvals`, (m) => `/v1/marketing/campaigns/${m[1]}/approvals`),
+  r('POST', `campaigns/(${UUID})/schedule`, (m) => `/v1/marketing/campaigns/${m[1]}/schedule`),
+  r('POST', `campaigns/(${UUID})/cancel`, (m) => `/v1/marketing/campaigns/${m[1]}/cancel`),
+  r('POST', `campaigns/(${UUID})/dispatch`, (m) => `/v1/marketing/campaigns/${m[1]}/dispatch`, { body: false }),
+  r('POST', `campaigns/(${UUID})/test-send`, (m) => `/v1/marketing/campaigns/${m[1]}/test-send`),
+  r('GET', `campaigns/(${UUID})/preview`, (m) => `/v1/marketing/campaigns/${m[1]}/preview`, { query: ['revision'] }),
 ];
 
 /** Extract only the merchant session cookie as `name=value`. */
