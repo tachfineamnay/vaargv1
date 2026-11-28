@@ -1,4 +1,5 @@
 import { commercialEn, commercialFr, commercialDe } from './commerce-i18n';
+import { accountEn, accountFr, accountDe } from './account-i18n';
 /**
  * Translation architecture (FL04): typed message keys, an English baseline
  * dictionary, and a `t()` with fallback — prepared so additional locales only
@@ -14,6 +15,7 @@ export const DEFAULT_LOCALE: Locale = 'en';
 
 const en = {
   ...commercialEn,
+  ...accountEn,
   'nav.collections': 'Collections',
   'nav.products': 'Products',
   'nav.search': 'Search',
@@ -188,8 +190,8 @@ export type MessageKey = keyof typeof en;
 
 const dictionaries: Record<Locale, Partial<Record<MessageKey, string>>> = {
   en,
-  fr: commercialFr,
-  de: commercialDe,
+  fr: { ...commercialFr, ...accountFr },
+  de: { ...commercialDe, ...accountDe },
 };
 
 export function t(

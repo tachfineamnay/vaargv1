@@ -66,6 +66,36 @@ function renderComponentNode(
   const ariaLabel = node['@accessibility']?.label;
 
   switch (node.component) {
+    case 'OrderTracking': {
+      // FL09: read-only, rendered only for server-authorized order references.
+      const orderId = node.orderReference.split('/').pop() ?? '';
+      return (
+        <section key={node.id} className="a2ui-order-tracking" data-testid="a2ui-order-tracking" aria-label={ariaLabel}>
+          <h3>{node.orderName ?? t('order.tracking')}</h3>
+          <p>
+            {t('orders.fulfillment')}: {node.fulfillmentStatus}
+          </p>
+          {node.carrier ? (
+            <p>
+              {t('order.carrier')}: {node.carrier}
+            </p>
+          ) : null}
+          {node.trackingNumber ? (
+            <p>
+              {t('order.trackingNumber')}: {node.trackingNumber}
+            </p>
+          ) : (
+            <p>{t('order.noTracking')}</p>
+          )}
+          {node.estimatedDeliveryAt ? (
+            <p>
+              {t('order.eta')}: {formatDateTime(node.estimatedDeliveryAt)}
+            </p>
+          ) : null}
+          <a href={`/account/orders/${encodeURIComponent(orderId)}`}>{t('orders.view')}</a>
+        </section>
+      );
+    }
     case 'CartSummary':
       return <CartSurfaceSummary key={node.id} revision={node.revision} />;
     case 'EngravingConfigurator':

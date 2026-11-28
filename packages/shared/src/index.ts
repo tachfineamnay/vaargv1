@@ -25,3 +25,4 @@ export * from './ag-ui.js';
 export * from './cart.js';
 
 export * from './commerce-configuration.js';
+export * from './customer.js';

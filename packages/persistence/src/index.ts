@@ -52,3 +52,14 @@ export * from './orchestration/hatchet-dispatcher.js';
 export * from './commerce/cart-proposals.js';
 export * from './commerce/merchant-configuration.js';
 export { normalizeCartAmount } from './commerce/cart-effect.js';
+// FL09 customer identity, CDP, memory and privacy.
+export * from './customer/config.js';
+export * from './customer/oidc.js';
+export * from './customer/customer-account-api.js';
+export * from './customer/admin-api.js';
+export * from './customer/identity.js';
+export * from './customer/cdp.js';
+export * from './customer/memory.js';
+export * from './customer/privacy.js';
+export * from './customer/webhooks.js';
+export * from './customer/account.js';

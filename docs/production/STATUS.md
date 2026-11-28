@@ -126,3 +126,9 @@ This is source completion, not real-commerce certification or authorization to p
 Final-feature delivery: code `9031c1dbbd59dc226cf6a7e2a4445e29b5466bcc`,
 [PR #15](https://github.com/tachfineamnay/vaargv1/pull/15) open against main, not merged.
 55 focused tests and affected local build/typecheck/lint pass; activation gates unchanged.
+
+## FL09 customer identity, CDP and persistent memory (2026-11-28; source 680b674) — PARTIAL
+
+Shopify Customer Account OIDC (discovery allowlist, PKCE S256 + state + nonce, local JWKS verification, encrypted server-side tokens, refresh/logout, session rotation), identity binding by (store, Shopify GID) and (store, issuer, sub) only, a least-privilege Admin GraphQL 2026-10 adapter (60-day default, LIMITED_SCOPE unless read_all_orders), a durable raw-body HMAC webhook inbox with dedup and out-of-order reconciliation, the CDP in forward migration 0027 (FORCE RLS, per-currency RFM net of refunds), a deterministic memory engine (precedence, gift/self separation, consent gating, expiry), privacy export/correction/erasure propagation (PG + pgvector + Valkey, tombstones), four Hatchet workflows, the API account/webhook controllers, ToolBroker memory/order caps (Hermes plugin 1.2.0), the web account BFF + EN/FR/DE dictionaries and the A2UI OrderTracking renderer are all wired.
+
+**Partial:** the account UI pages (`/account/*`), the nav link and web account tests are not built yet. **Gates:** local PG = PASS_REAL (FL09 8/8, API 2/2, FL08 8/8); Shopify = SIMULATED; browser and live Hatchet = NOT_RUN; Hermes stays disabled. See [FL09 validation](missions/FL09/VALIDATION.md).

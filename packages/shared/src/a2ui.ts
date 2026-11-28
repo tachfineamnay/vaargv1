@@ -47,6 +47,7 @@ export const ACTIVE_VAARG_A2UI_COMPONENTS = [
   'CartSummary',
   'EngravingConfigurator',
   'BundleBuilder',
+  'OrderTracking',
 ] as const;
 export const activeVaargA2UiComponentNameSchema = z.enum(ACTIVE_VAARG_A2UI_COMPONENTS);
 export type ActiveVaargA2UiComponentName = z.infer<typeof activeVaargA2UiComponentNameSchema>;
@@ -55,7 +56,7 @@ export type ActiveVaargA2UiComponentName = z.infer<typeof activeVaargA2UiCompone
  * Future FL08–FL10 component contracts — typed for forward compatibility,
  * intentionally NOT registered as active renderable capabilities in FL07.
  */
-export const FUTURE_VAARG_A2UI_COMPONENTS = ['OrderTracking', 'SupportCard'] as const;
+export const FUTURE_VAARG_A2UI_COMPONENTS = ['SupportCard'] as const;
 export const futureVaargA2UiComponentNameSchema = z.enum(FUTURE_VAARG_A2UI_COMPONENTS);
 export type FutureVaargA2UiComponentName = z.infer<typeof futureVaargA2UiComponentNameSchema>;
 
@@ -358,6 +359,28 @@ export const futureCartSummaryContractSchema = z
   })
   .strict();
 
+/**
+ * FL09 OrderTracking — active, read-only. The validator only accepts it when
+ * the server supplies the order references the verified customer session is
+ * authorized to see (`authorizedOrderReferences`). No external URLs.
+ */
+export const resolvedOrderTrackingComponentSchema = z
+  .object({
+    ...baseResolvedComponentFields,
+    component: z.literal('OrderTracking'),
+    orderReference: z.string().regex(/^gid:\/\/shopify\/Order\/\d+$/),
+    orderName: z.string().min(1).max(64).optional(),
+    fulfillmentStatus: z.string().min(1).max(64),
+    carrier: z.string().min(1).max(120).nullable().optional(),
+    trackingNumber: z.string().min(1).max(120).nullable().optional(),
+    estimatedDeliveryAt: z.iso.datetime().nullable().optional(),
+    updatedAt: z.iso.datetime().nullable().optional(),
+    readOnly: z.literal(true).default(true),
+  })
+  .strict();
+/** Backwards-compatible alias of the activated contract. */
+export const futureOrderTrackingContractSchema = resolvedOrderTrackingComponentSchema;
+
 export const resolvedVaargA2UiComponentSchema = z.discriminatedUnion('component', [
   resolvedAdaptiveBentoComponentSchema,
   resolvedCategoryTileComponentSchema,
@@ -372,6 +395,7 @@ export const resolvedVaargA2UiComponentSchema = z.discriminatedUnion('component'
   futureEngravingConfiguratorContractSchema,
   futureBundleBuilderContractSchema,
   futureCartSummaryContractSchema,
+  resolvedOrderTrackingComponentSchema,
 ]);
 export type ResolvedVaargA2UiComponent = z.infer<typeof resolvedVaargA2UiComponentSchema>;
 
@@ -379,26 +403,22 @@ export type ResolvedVaargA2UiComponent = z.infer<typeof resolvedVaargA2UiCompone
 // Future FL08–FL10 Component Contracts (Typed Only — Not Registered as Active)
 // ============================================================================
 
-export const futureOrderTrackingContractSchema = z
-  .object({
-    ...baseResolvedComponentFields,
-    component: z.literal('OrderTracking'),
-    orderReference: z.string().min(1).max(120),
-    fulfillmentStatus: z.string().min(1).max(64),
-  })
-  .strict();
-
+/**
+ * SupportCard — prepared contract for FL10 (typed only, never renderable in
+ * FL09). Read-only order context may be attached by reference only.
+ */
 export const futureSupportCardContractSchema = z
   .object({
     ...baseResolvedComponentFields,
     component: z.literal('SupportCard'),
     caseReference: z.string().min(1).max(120).nullable(),
     escalationAvailable: z.boolean(),
+    orderReference: z.string().regex(/^gid:\/\/shopify\/Order\/\d+$/).nullable().optional(),
+    topic: z.enum(['ORDER_STATUS', 'RETURN', 'PRODUCT_QUESTION', 'OTHER']).optional(),
   })
   .strict();
 
 export const FUTURE_A2UI_COMPONENT_CONTRACTS = Object.freeze({
-  OrderTracking: { availableIn: 'FL09', schema: futureOrderTrackingContractSchema },
   SupportCard: { availableIn: 'FL10', schema: futureSupportCardContractSchema },
 });
 

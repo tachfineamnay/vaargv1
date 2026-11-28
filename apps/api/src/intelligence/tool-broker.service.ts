@@ -16,11 +16,17 @@ import {
   type BrokerGetProductInput,
   type BrokerGetRecommendationsInput,
   type BrokerGetRelatedProductsInput,
+  type BrokerGetOrderStatusInput,
   type BrokerGetVariantInput,
+  type BrokerProposeMemoryUpdateInput,
   type BrokerProposeCompositionInput,
   type BrokerSearchCatalogInput,
   type BrokerUpdateExplicitCriteriaInput,
   type UnavailableFutureCapability,
+  type WorkflowOrchestrationPort,
+  buildCustomerConcurrencyKey,
+  memoryCandidateSchema,
+  type MemoryCandidate,
 } from '@vaarg/shared';
 import {
   advanceRunContextVersion,
@@ -33,8 +39,15 @@ import {
   getVariant,
   recordActionProposalRecord,
   recordDeniedToolInvocation,
+  readCustomerMemorySummary,
+  readPersonalizationGranted,
+  readVerifiedOrderStatus,
+  scopedStoreTransaction,
+  submitMemoryCandidates,
   type StorefrontBinding,
 } from '@vaarg/persistence';
+import { CustomerContextService } from '../customer/customer-context.service.js';
+import { WORKFLOW_ORCHESTRATION_PORT } from './intelligence.tokens.js';
 import { DatabaseClient } from '../infra/database-client.js';
 import { ExperienceService } from '../experience/experience.service.js';
 
@@ -66,7 +79,25 @@ export class ToolBrokerService {
     @Inject('STOREFRONT_BINDINGS') private readonly bindings: StorefrontBinding[],
     @Inject(ExperienceService) private readonly experience: ExperienceService,
     @Optional() @Inject(CartService) private readonly cart?: CartService,
+    @Optional() @Inject(CustomerContextService) private readonly customers?: CustomerContextService,
+    @Optional() @Inject(WORKFLOW_ORCHESTRATION_PORT) private readonly workflows?: WorkflowOrchestrationPort,
   ) {}
+
+  /**
+   * FL09: the only customer an agent may touch is the one verified in
+   * PostgreSQL for the run's own visitor session. The run's cached
+   * `customerId` must agree; otherwise access is denied (no cross-customer
+   * or stale-identity reads/writes).
+   */
+  private async verifiedCustomerForRun(ctx: AuthenticatedToolInvocationContext): Promise<string | null> {
+    if (!this.customers) return null;
+    const verified = await this.customers.verifiedCustomer(ctx.storeId, ctx.sessionId);
+    if (verified.state !== 'AUTHENTICATED') return null;
+    if (ctx.customerId !== null && ctx.customerId !== verified.customer.customerId) {
+      throw AppError.forbidden('CUSTOMER_BINDING_MISMATCH: run customer does not match the verified session customer');
+    }
+    return verified.customer.customerId;
+  }
 
   private resolveBindingForStore(storeId: string): StorefrontBinding {
     const binding = this.bindings.find((entry) => entry.storeId === storeId);
@@ -501,6 +532,107 @@ export class ToolBrokerService {
           context: updatedContext,
         };
       }
+
+      case 'get_customer_context': {
+        const customerId = await this.verifiedCustomerForRun(ctx);
+        if (!customerId) return { authenticated: false, personalizationGranted: false, memory: null };
+        const granted = await scopedStoreTransaction(pool, ctx.storeId, (client) =>
+          readPersonalizationGranted(client, ctx.storeId, customerId),
+        );
+        // Minimal, consent-gated summary only: no evidence, excerpts or PII.
+        const memory = granted ? await readCustomerMemorySummary(pool, ctx.storeId, customerId) : null;
+        return { authenticated: true, personalizationGranted: granted, memory };
+      }
+
+      case 'propose_memory_update': {
+        const input = data as BrokerProposeMemoryUpdateInput;
+        const customerId = await this.verifiedCustomerForRun(ctx);
+        if (!customerId) throw AppError.forbidden('MEMORY_REQUIRES_VERIFIED_CUSTOMER');
+        // Every proposal must be grounded in a user message of THIS conversation.
+        const messageIds = [...new Set(input.proposals.map((p) => p.sourceMessageId))];
+        const grounded = await scopedStoreTransaction(pool, ctx.storeId, async (client) => {
+          const rows = await client.query<{ message_id: string; created_at: Date }>(
+            `SELECT message_id, created_at FROM messages
+             WHERE store_id=$1 AND conversation_id=$2 AND role='user' AND status='accepted' AND message_id = ANY($3::uuid[])`,
+            [ctx.storeId, ctx.conversationId, messageIds],
+          );
+          return new Map(rows.rows.map((r) => [r.message_id, r.created_at]));
+        });
+        const rejected: { index: number; reason: string }[] = [];
+        const candidates: MemoryCandidate[] = [];
+        const indexMap: number[] = [];
+        input.proposals.forEach((proposal, index) => {
+          const observedAt = grounded.get(proposal.sourceMessageId);
+          if (!observedAt) {
+            rejected.push({ index, reason: 'UNGROUNDED_SOURCE_MESSAGE' });
+            return;
+          }
+          const days = proposal.scope === 'BUDGET' ? Math.min(proposal.expiresInDays ?? 30, 30) : proposal.expiresInDays;
+          const parsed = memoryCandidateSchema.safeParse({
+            key: proposal.key,
+            value: proposal.value,
+            scope: proposal.scope,
+            subject: proposal.subject,
+            polarity: proposal.polarity,
+            provenance: proposal.provenance,
+            confidence: proposal.confidence,
+            purpose: 'PERSONALIZATION',
+            observedAt: observedAt.toISOString(),
+            expiresAt: days ? new Date(observedAt.getTime() + days * 86_400_000).toISOString() : null,
+            evidence: { kind: 'AGENT_PROPOSAL', ref: `message:${proposal.sourceMessageId}`, excerpt: null },
+            correctsMemoryId: null,
+          });
+          if (!parsed.success) {
+            rejected.push({ index, reason: (parsed.error.issues[0]?.message ?? 'INVALID_CANDIDATE').slice(0, 120) });
+            return;
+          }
+          candidates.push(parsed.data);
+          indexMap.push(index);
+        });
+        let accepted = 0;
+        if (candidates.length) {
+          const submitted = await submitMemoryCandidates(pool, ctx.storeId, customerId, 'AGENT_PROPOSAL', candidates);
+          accepted = submitted.accepted;
+          for (const r of submitted.rejected) rejected.push({ index: indexMap[r.index] ?? r.index, reason: r.reason.slice(0, 120) });
+        }
+        let consolidation: 'QUEUED' | 'NOT_CONFIGURED' | 'NOT_APPLICABLE' = 'NOT_APPLICABLE';
+        if (accepted > 0) {
+          consolidation = 'NOT_CONFIGURED';
+          if (this.workflows) {
+            try {
+              await this.workflows.submitWorkflow('vaarg.memory.consolidation', {
+                storeId: ctx.storeId,
+                idempotencyKey: `memory:${ctx.runId}:${ctx.toolCallId ?? effectiveKey(input)}`,
+                correlationId: ctx.correlationId,
+                concurrencyKey: buildCustomerConcurrencyKey(ctx.storeId, customerId),
+                customerId,
+                sessionId: ctx.sessionId,
+                conversationId: ctx.conversationId,
+                trigger: 'AGENT_PROPOSAL',
+              });
+              consolidation = 'QUEUED';
+            } catch {
+              // Candidates stay PENDING (durable); the next consolidation run picks them up.
+              consolidation = 'NOT_CONFIGURED';
+            }
+          }
+        }
+        return { accepted, rejected: rejected.sort((a, b) => a.index - b.index).slice(0, 12), consolidation };
+      }
+
+      case 'get_order_status': {
+        const input = data as BrokerGetOrderStatusInput;
+        if (!this.customers) return { status: 'NOT_CONFIGURED', authenticated: false, orders: [] };
+        await this.verifiedCustomerForRun(ctx);
+        return readVerifiedOrderStatus(pool, this.customers.identityDeps(ctx.storeId), ctx.storeId, ctx.sessionId, {
+          ...(input.orderRef ? { orderRef: input.orderRef } : {}),
+          limit: input.limit,
+        });
+      }
     }
   }
+}
+
+function effectiveKey(input: BrokerProposeMemoryUpdateInput): string {
+  return input.idempotencyKey ?? input.proposals.map((p) => `${p.sourceMessageId}:${p.key}:${p.value}`).join('|').slice(0, 150);
 }

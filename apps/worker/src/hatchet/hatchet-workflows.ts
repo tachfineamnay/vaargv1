@@ -6,6 +6,7 @@ import {
   Priority,
   type Context,
   type HatchetClient,
+  type JsonObject,
   type Worker,
 } from '@hatchet-dev/typescript-sdk';
 import type { Pool } from 'pg';
@@ -17,7 +18,19 @@ import {
   embeddingRefreshWorkflowOutputSchema,
   retentionCleanupWorkflowInputSchema,
   retentionCleanupWorkflowOutputSchema,
+  shopifyWebhookReconciliationInputSchema,
+  shopifyWebhookReconciliationOutputSchema,
+  orderHistorySyncInputSchema,
+  orderHistorySyncOutputSchema,
+  memoryConsolidationInputSchema,
+  memoryConsolidationOutputSchema,
+  privacyDeletionPropagationInputSchema,
+  privacyDeletionPropagationOutputSchema,
   uuidParamSchema,
+  type MemoryConsolidationOutput,
+  type OrderHistorySyncOutput,
+  type PrivacyDeletionPropagationOutput,
+  type ShopifyWebhookReconciliationOutput,
   type CatalogSyncWorkflowInput,
   type CatalogSyncWorkflowOutput,
   type EmbeddingRefreshWorkflowInput,
@@ -43,7 +56,19 @@ import {
   settleAbandonedProviderCalls,
   verifyCatalogDelegation,
   withStoreContext,
+  consolidateCustomerMemory,
+  createShopifyAdminReadPort,
+  CustomerMemoryCache,
+  executeErasureRequest,
+  listDueWebhookEvents,
+  processWebhookInboxEvent,
+  PrivacyError,
+  resolveAdminConfig,
+  syncOrderHistory,
+  type ExperienceCacheClient,
+  type OidcFetcher,
   type RateLimitClient,
+  type ShopifyAdminReadPort,
   type StorefrontBinding,
 } from '@vaarg/persistence';
 
@@ -66,6 +91,13 @@ export interface HatchetWorkflowRuntimeDeps {
     jobId?: string,
   ) => Promise<{ status: string; completedAt: Date | null; generation?: string }>;
   workflowOrchestration?: WorkflowOrchestrationPort;
+  /**
+   * FL09: bounded active-context cache (Valkey, same key prefix as the API).
+   * Used only for invalidation of customer memory / experience entries.
+   */
+  cacheClient?: ExperienceCacheClient;
+  /** FL09 test seam: synthetic Shopify transport for the Admin read adapter. */
+  shopifyFetcher?: OidcFetcher;
   /** Override for reading the current catalog generation (test seam). */
   readCatalogGeneration?: (
     pool: Pool,
@@ -444,11 +476,145 @@ export async function runRetentionCleanupWorkflowHandler(
   return output;
 }
 
+// ============================================================================
+// FL09 — customer identity, CDP, memory and privacy handlers
+// ============================================================================
+
+type FL09Deps = Pick<HatchetWorkflowRuntimeDeps, 'pool' | 'env' | 'bindings' | 'cacheClient' | 'shopifyFetcher'>;
+
+interface InputSchema<T> {
+  parse(input: unknown): T;
+  safeParse(input: unknown): { success: true; data: T } | { success: false; error: { issues: { message: string }[] } };
+}
+
+function parseOrNonRetryable<T>(schema: InputSchema<T>, raw: unknown, label: string): T {
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) {
+    throw new NonRetryableError(`${label}: ${parsed.error.issues.map((i) => i.message).join('; ')}`);
+  }
+  return parsed.data;
+}
+
+async function withLifecycle<T>(
+  pool: Pool,
+  storeId: string,
+  execCtx: WorkflowTaskExecutionContext,
+  run: () => Promise<T>,
+): Promise<T> {
+  if (execCtx.workflowRunId) {
+    await persistLifecycle(pool, { storeId, hatchetWorkflowRunId: execCtx.workflowRunId, status: 'running' });
+  }
+  const output = await run();
+  if (execCtx.workflowRunId) {
+    await persistLifecycle(pool, {
+      storeId,
+      hatchetWorkflowRunId: execCtx.workflowRunId,
+      status: 'completed',
+      resultSummary: output as unknown as Record<string, unknown>,
+    });
+  }
+  return output;
+}
+
+/** Least-privilege Admin read port for the store, or null when not configured (honest degradation). */
+function adminPortFor(deps: FL09Deps, storeId: string): ShopifyAdminReadPort | null {
+  const binding = deps.bindings.find((b) => b.storeId === storeId);
+  const config = resolveAdminConfig(binding, deps.env);
+  if (config.status !== 'READY') return null;
+  return createShopifyAdminReadPort(config, deps.shopifyFetcher ?? fetch);
+}
+
+function erasureCaches(deps: FL09Deps) {
+  return { client: deps.cacheClient ?? null };
+}
+
+export async function runWebhookReconciliationWorkflowHandler(
+  deps: FL09Deps,
+  rawInput: unknown,
+  execCtx: WorkflowTaskExecutionContext = {},
+): Promise<ShopifyWebhookReconciliationOutput> {
+  const input = parseOrNonRetryable(shopifyWebhookReconciliationInputSchema, rawInput, 'INVALID_WEBHOOK_RECONCILIATION_INPUT');
+  return withLifecycle(deps.pool, input.storeId, execCtx, async () => {
+    const result = await processWebhookInboxEvent(deps.pool, input.storeId, input.webhookInboxId, {
+      admin: adminPortFor(deps, input.storeId),
+      caches: erasureCaches(deps),
+    });
+    const status: ShopifyWebhookReconciliationOutput['status'] =
+      result.status === 'PROCESSED' ? 'PROCESSED'
+      : result.status === 'ALREADY_DONE' ? 'DUPLICATE'
+      : result.status === 'NOT_DUE' ? 'SKIPPED'
+      : result.status === 'RETRY_SCHEDULED' ? 'RETRY_SCHEDULED'
+      : 'FAILED';
+    // RETRY_SCHEDULED is durable in the inbox (next_attempt_at); the scheduled
+    // order_history_sync sweep re-drives due events, so Hatchet does not spin.
+    return shopifyWebhookReconciliationOutputSchema.parse({
+      status,
+      inboxStatus: result.status,
+      outcome: (result.outcome ?? 'NONE').slice(0, 120),
+    });
+  });
+}
+
+export async function runOrderHistorySyncWorkflowHandler(
+  deps: FL09Deps,
+  rawInput: unknown,
+  execCtx: WorkflowTaskExecutionContext = {},
+): Promise<OrderHistorySyncOutput> {
+  const input = parseOrNonRetryable(orderHistorySyncInputSchema, rawInput, 'INVALID_ORDER_HISTORY_SYNC_INPUT');
+  return withLifecycle(deps.pool, input.storeId, execCtx, async () => {
+    const admin = adminPortFor(deps, input.storeId);
+    // Out-of-order reconciliation: re-drive due inbox events first (bounded).
+    for (const inboxId of await listDueWebhookEvents(deps.pool, input.storeId, 50)) {
+      if (execCtx.cancelled?.()) break;
+      await processWebhookInboxEvent(deps.pool, input.storeId, inboxId, { admin, caches: erasureCaches(deps) });
+    }
+    const result = await syncOrderHistory(deps.pool, admin, input.storeId, { maxPages: input.maxPages, restart: input.restart });
+    return orderHistorySyncOutputSchema.parse(result);
+  });
+}
+
+export async function runMemoryConsolidationWorkflowHandler(
+  deps: FL09Deps,
+  rawInput: unknown,
+  execCtx: WorkflowTaskExecutionContext = {},
+): Promise<MemoryConsolidationOutput> {
+  const input = parseOrNonRetryable(memoryConsolidationInputSchema, rawInput, 'INVALID_MEMORY_CONSOLIDATION_INPUT');
+  return withLifecycle(deps.pool, input.storeId, execCtx, async () => {
+    // Receipt key = workflow idempotency key: Hatchet retries/replays reuse the durable receipt.
+    const result = await consolidateCustomerMemory(deps.pool, input.storeId, input.customerId, `workflow:${input.idempotencyKey}`, {
+      cache: deps.cacheClient ? new CustomerMemoryCache(deps.cacheClient) : null,
+    });
+    return memoryConsolidationOutputSchema.parse(result);
+  });
+}
+
+export async function runPrivacyDeletionPropagationWorkflowHandler(
+  deps: FL09Deps,
+  rawInput: unknown,
+  execCtx: WorkflowTaskExecutionContext = {},
+): Promise<PrivacyDeletionPropagationOutput> {
+  const input = parseOrNonRetryable(privacyDeletionPropagationInputSchema, rawInput, 'INVALID_PRIVACY_DELETION_INPUT');
+  return withLifecycle(deps.pool, input.storeId, execCtx, async () => {
+    try {
+      const result = await executeErasureRequest(deps.pool, input.storeId, input.privacyRequestId, erasureCaches(deps));
+      // Partial propagation is durable (privacy_request_steps); retry finishes it.
+      if (result.status === 'in_progress') throw new Error('PRIVACY_ERASURE_IN_PROGRESS');
+      return privacyDeletionPropagationOutputSchema.parse({
+        status: result.status === 'already_completed' ? 'ALREADY_COMPLETED' : 'COMPLETED',
+        steps: Object.fromEntries(result.steps.map((s) => [s.step, s.affected])),
+      });
+    } catch (error) {
+      if (error instanceof PrivacyError) throw new NonRetryableError(error.code);
+      throw error; // e.g. PRIVACY_CACHE_INVALIDATION_FAILED → bounded Hatchet retry
+    }
+  });
+}
+
 /**
  * Builds Hatchet v1 TaskWorkflowDeclaration instances ONLY for workflows with
  * real, implemented handlers (`vaarg.catalog.sync`, `vaarg.embeddings.refresh`,
- * `vaarg.experience.retention_cleanup`). Unimplemented FL09–FL11 contracts are
- * intentionally never registered on the worker.
+ * `vaarg.experience.retention_cleanup` and the four FL09 customer workflows).
+ * Unimplemented FL10–FL11 contracts are intentionally never registered.
  */
 export function buildRegisteredHatchetWorkflows(
   deps: HatchetWorkflowRuntimeDeps,
@@ -578,16 +744,89 @@ export function buildRegisteredHatchetWorkflows(
     client,
   );
 
+  const fl09 = (
+    name: 'vaarg.shopify.webhook_reconciliation' | 'vaarg.shopify.order_history_sync' | 'vaarg.memory.consolidation' | 'vaarg.privacy.deletion_propagation',
+    description: string,
+    priority: Priority,
+    handler: (input: unknown, execution: WorkflowTaskExecutionContext) => Promise<unknown>,
+    inputSchema: InputSchema<{ storeId: string }>,
+  ) => {
+    const meta = WORKFLOW_CONTRACT_REGISTRY[name];
+    return CreateTaskWorkflow(
+      {
+        name,
+        description,
+        defaultPriority: priority,
+        executionTimeout: meta.executionTimeout,
+        scheduleTimeout: meta.scheduleTimeout,
+        retries: meta.retries,
+        backoff: { factor: meta.backoffFactor, maxSeconds: meta.backoffMaxSeconds },
+        concurrency: {
+          expression: 'input.concurrencyKey',
+          maxRuns: 1,
+          limitStrategy: ConcurrencyLimitStrategy.GROUP_ROUND_ROBIN,
+        },
+        idempotency: { expression: 'input.idempotencyKey', strategy: 'status', fallbackTtlMs: 86_400_000 },
+        fn: async (input: { storeId: string }, ctx?: Context<{ storeId: string }>) => {
+          try {
+            const execution = await bindTaskExecution(deps.pool, name, inputSchema.parse(input), ctx);
+            return (await handler(input, execution)) as JsonObject;
+          } catch (err) {
+            ctx?.rethrowIfCancelled(err);
+            throw err;
+          }
+        },
+      },
+      client,
+    );
+  };
+  const webhookReconciliationWorkflow = fl09(
+    'vaarg.shopify.webhook_reconciliation',
+    'Durable Shopify webhook inbox processing with authoritative provider reads',
+    Priority.HIGH,
+    (input, execution) => runWebhookReconciliationWorkflowHandler(deps, input, execution),
+    shopifyWebhookReconciliationInputSchema,
+  );
+  const orderHistorySyncWorkflow = fl09(
+    'vaarg.shopify.order_history_sync',
+    'Bounded order history sync (60-day default coverage) + due webhook reconciliation sweep',
+    Priority.LOW,
+    (input, execution) => runOrderHistorySyncWorkflowHandler(deps, input, execution),
+    orderHistorySyncInputSchema,
+  );
+  const memoryConsolidationWorkflow = fl09(
+    'vaarg.memory.consolidation',
+    'Deterministic customer memory consolidation with durable receipts',
+    Priority.MEDIUM,
+    (input, execution) => runMemoryConsolidationWorkflowHandler(deps, input, execution),
+    memoryConsolidationInputSchema,
+  );
+  const privacyDeletionWorkflow = fl09(
+    'vaarg.privacy.deletion_propagation',
+    'Durable erasure propagation across PostgreSQL projections, pgvector and Valkey',
+    Priority.HIGH,
+    (input, execution) => runPrivacyDeletionPropagationWorkflowHandler(deps, input, execution),
+    privacyDeletionPropagationInputSchema,
+  );
+
   return {
     names: [
       'vaarg.catalog.sync',
       'vaarg.embeddings.refresh',
       'vaarg.experience.retention_cleanup',
+      'vaarg.shopify.webhook_reconciliation',
+      'vaarg.shopify.order_history_sync',
+      'vaarg.memory.consolidation',
+      'vaarg.privacy.deletion_propagation',
     ],
     declarations: [
       catalogSyncWorkflow,
       embeddingRefreshWorkflow,
       retentionCleanupWorkflow,
+      webhookReconciliationWorkflow,
+      orderHistorySyncWorkflow,
+      memoryConsolidationWorkflow,
+      privacyDeletionWorkflow,
     ],
   };
 }

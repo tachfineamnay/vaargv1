@@ -13,6 +13,7 @@ import { CatalogModule } from './catalog/catalog.module.js';
 import { ExperienceModule } from './experience/experience.module.js';
 import { IntelligenceModule } from './intelligence/intelligence.module.js';
 import { CartModule } from './cart/cart.module.js';
+import { CustomerModule } from './customer/customer.module.js';
 
 /**
  * Application composition root. Functional boundaries live in explicit
@@ -32,6 +33,7 @@ import { CartModule } from './cart/cart.module.js';
     ExperienceModule,
     IntelligenceModule,
     CartModule,
+    CustomerModule,
   ],
   controllers: [HealthController, VersionController],
   providers: [

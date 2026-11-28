@@ -32,6 +32,7 @@ export type A2UiValidationErrorCode =
   | 'DATA_MODEL_TOO_LARGE'
   | 'INVALID_DATA_BINDING'
   | 'UNSUPPORTED_FUTURE_COMPONENT'
+  | 'UNAUTHORIZED_ORDER_REFERENCE'
   | 'UNKNOWN_COMPONENT_TYPE'
   | 'DUPLICATE_COMPONENT_ID'
   | 'MISSING_ROOT_COMPONENT'
@@ -67,6 +68,11 @@ export interface A2UiValidationOptions {
   personalizationGranted?: boolean;
   verifiedProductIds?: ReadonlySet<string>;
   verifiedCollectionHandles?: ReadonlySet<string>;
+  /**
+   * FL09: Shopify Order GIDs the verified customer session may see. OrderTracking
+   * components are rejected unless their reference is in this server-built set.
+   */
+  authorizedOrderReferences?: ReadonlySet<string>;
 }
 
 const POLLUTION_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -390,6 +396,17 @@ function verifyResolvedCatalogAndUrls(
   component: ResolvedVaargA2UiComponent,
   options: A2UiValidationOptions,
 ): A2UiValidationResult<true> {
+  if (component.component === 'OrderTracking') {
+    if (!options.authorizedOrderReferences?.has(component.orderReference)) {
+      return {
+        ok: false,
+        code: 'UNAUTHORIZED_ORDER_REFERENCE',
+        message: `OrderTracking "${component.id}" is not backed by a verified customer authorization`,
+        path: component.id,
+      };
+    }
+    return { ok: true, value: true };
+  }
   const checkProduct = (product: {
     id: string;
     image: { url: string } | null;
@@ -531,7 +548,7 @@ function validateComponentTree(
       return {
         ok: false,
         code: 'UNSUPPORTED_FUTURE_COMPONENT',
-        message: `Component "${compType}" belongs to a future phase (FL08–FL10) and is not enabled`,
+        message: `Component "${compType}" belongs to a future phase (FL10) and is not enabled`,
         path: id,
       };
     }
@@ -577,6 +594,7 @@ function validateComponentTree(
         'CartSummary',
         'EngravingConfigurator',
         'BundleBuilder',
+        'OrderTracking',
       ]);
       if (typeof compType !== 'string' || !knownTypes.has(compType)) {
         return {

@@ -176,14 +176,14 @@ describe('FL07 A2UI 1.0 Catalog, Compiler & Fail-Closed Security Validator', () 
     expect(consentWithdrawn.ok).toBe(false);
     if (!consentWithdrawn.ok) expect(consentWithdrawn.code).toBe('CONSENT_WITHDRAWN');
 
-    // 4. FL09 remains unavailable after constrained FL08 activation
+    // 4. FL10 SupportCard remains unavailable after FL09 OrderTracking activation
     const futureComp = structuredClone(valid.messages);
     const updateMsg = futureComp[2] as {
       updateComponents: { components: Array<Record<string, unknown>> };
     };
     updateMsg.updateComponents.components.push({
       id: 'sec-cart',
-      component: 'OrderTracking',
+      component: 'SupportCard',
     });
     (updateMsg.updateComponents.components[0]!.children as string[]).push('sec-cart');
     const futureRes = applyAndValidateA2UiSurfaceMessages(futureComp, {

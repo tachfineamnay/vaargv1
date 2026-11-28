@@ -19,7 +19,7 @@ import urllib.request
 import uuid
 from typing import Any
 
-PLUGIN_VERSION = "1.1.0"
+PLUGIN_VERSION = "1.2.0"
 HERMES_PINNED_VERSION = "0.23.4"
 RUNTIME_INSTANCE_ID = str(uuid.uuid4())
 REGISTERED_HOOKS = (
@@ -177,6 +177,67 @@ VAARG_CAPABILITY_SPECS: list[tuple[str, str, dict[str, Any]]] = [
             "properties": {
                 "criteria": {"type": "object"},
                 "idempotencyKey": {"type": "string"},
+            },
+        },
+    ),
+    (
+        "get_cart",
+        "Read the verified cart of the current visitor session (read-only).",
+        {"type": "object", "additionalProperties": False, "properties": {}},
+    ),
+    (
+        "propose_cart_change",
+        "Propose a cart change; the visitor must explicitly confirm before any Shopify mutation.",
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["expectedVersion", "command"],
+            "properties": {
+                "expectedVersion": {"type": "integer", "minimum": 0},
+                "command": {"type": "object"},
+            },
+        },
+    ),
+    (
+        "propose_checkout",
+        "Propose proceeding to Shopify checkout; requires explicit visitor confirmation.",
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["expectedVersion", "command"],
+            "properties": {
+                "expectedVersion": {"type": "integer", "minimum": 0},
+                "command": {"type": "object"},
+            },
+        },
+    ),
+    (
+        "get_customer_context",
+        "Read the minimal consent-gated memory summary of the verified customer of this session (no PII, no evidence).",
+        {"type": "object", "additionalProperties": False, "properties": {}},
+    ),
+    (
+        "propose_memory_update",
+        "Propose grounded memory updates for the verified customer; deterministic consolidation decides. Never persist directly.",
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["proposals"],
+            "properties": {
+                "proposals": {"type": "array", "minItems": 1, "maxItems": 12, "items": {"type": "object"}},
+                "idempotencyKey": {"type": "string"},
+            },
+        },
+    ),
+    (
+        "get_order_status",
+        "Read-only order status of the verified customer of this session through their own Customer Account authorization.",
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "orderRef": {"type": "string"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 5},
             },
         },
     ),

@@ -6,17 +6,19 @@ export const IMPLEMENTED_WORKFLOW_NAMES = [
   'vaarg.catalog.sync',
   'vaarg.embeddings.refresh',
   'vaarg.experience.retention_cleanup',
+  // FL09 — customer identity, CDP and memory.
+  'vaarg.shopify.webhook_reconciliation',
+  'vaarg.shopify.order_history_sync',
+  'vaarg.memory.consolidation',
+  'vaarg.privacy.deletion_propagation',
 ] as const;
 export const implementedWorkflowNameSchema = z.enum(IMPLEMENTED_WORKFLOW_NAMES);
 export type ImplementedWorkflowName = z.infer<typeof implementedWorkflowNameSchema>;
 
 export const FUTURE_WORKFLOW_NAMES = [
-  'vaarg.shopify.webhook_reconciliation',
-  'vaarg.memory.consolidation',
   'vaarg.cdp.customer_segmentation',
   'vaarg.marketing.campaign_preparation',
   'vaarg.marketing.campaign_dispatch',
-  'vaarg.privacy.deletion_propagation',
   'vaarg.support.case_processing',
 ] as const;
 export const futureWorkflowNameSchema = z.enum(FUTURE_WORKFLOW_NAMES);
@@ -135,14 +137,49 @@ export const shopifyWebhookReconciliationInputSchema = z
   })
   .strict();
 
+export const shopifyWebhookReconciliationOutputSchema = z.object({
+  status: z.enum(['PROCESSED', 'DUPLICATE', 'SKIPPED', 'RETRY_SCHEDULED', 'FAILED']),
+  inboxStatus: z.string(),
+  outcome: z.string().max(120),
+});
+export type ShopifyWebhookReconciliationOutput = z.infer<typeof shopifyWebhookReconciliationOutputSchema>;
+
+export const orderHistorySyncInputSchema = z
+  .object({
+    ...workflowEnvelopeFields,
+    /** Bounded pages per run; resumes from persisted cursor. */
+    maxPages: z.number().int().min(1).max(50).default(10),
+    restart: z.boolean().default(false),
+  })
+  .strict();
+export const orderHistorySyncOutputSchema = z.object({
+  status: z.enum(['COMPLETED', 'PARTIAL', 'NOT_CONFIGURED', 'LIMITED_SCOPE', 'FAILED']),
+  pagesProcessed: z.number().int().nonnegative(),
+  ordersProjected: z.number().int().nonnegative(),
+  windowDays: z.number().int().positive().nullable(),
+  cursor: z.string().nullable(),
+});
+export type OrderHistorySyncOutput = z.infer<typeof orderHistorySyncOutputSchema>;
+
 export const memoryConsolidationInputSchema = z
   .object({
     ...workflowEnvelopeFields,
     customerId: z.string().uuid(),
-    sessionId: z.string().uuid(),
-    conversationId: z.string().uuid(),
+    sessionId: z.string().uuid().nullable().default(null),
+    conversationId: z.string().uuid().nullable().default(null),
+    trigger: z
+      .enum(['ACCOUNT_DECLARATION', 'AGENT_PROPOSAL', 'ORDER_PROJECTION', 'CORRECTION', 'SCHEDULED'])
+      .default('SCHEDULED'),
   })
   .strict();
+export const memoryConsolidationOutputSchema = z.object({
+  status: z.enum(['COMPLETED', 'SKIPPED_ERASED', 'SKIPPED_NO_CANDIDATES']),
+  accepted: z.number().int().nonnegative(),
+  rejected: z.number().int().nonnegative(),
+  expired: z.number().int().nonnegative(),
+  memoryVersion: z.number().int().nonnegative(),
+});
+export type MemoryConsolidationOutput = z.infer<typeof memoryConsolidationOutputSchema>;
 
 export const customerSegmentationInputSchema = z
   .object({
@@ -177,6 +214,12 @@ export const privacyDeletionPropagationInputSchema = z
     subjectSessionId: z.string().uuid().nullable(),
   })
   .strict();
+
+export const privacyDeletionPropagationOutputSchema = z.object({
+  status: z.enum(['COMPLETED', 'ALREADY_COMPLETED', 'DENIED']),
+  steps: z.record(z.string(), z.number().int().nonnegative()),
+});
+export type PrivacyDeletionPropagationOutput = z.infer<typeof privacyDeletionPropagationOutputSchema>;
 
 export const supportCaseProcessingInputSchema = z
   .object({
@@ -239,7 +282,7 @@ export const WORKFLOW_CONTRACT_REGISTRY: Readonly<Record<WorkflowName, WorkflowD
   },
   'vaarg.shopify.webhook_reconciliation': {
     name: 'vaarg.shopify.webhook_reconciliation',
-    implemented: false,
+    implemented: true,
     implementedIn: 'FL09',
     inputSchema: shopifyWebhookReconciliationInputSchema,
     executionTimeout: '2m',
@@ -249,9 +292,21 @@ export const WORKFLOW_CONTRACT_REGISTRY: Readonly<Record<WorkflowName, WorkflowD
     backoffMaxSeconds: 60,
     nonIdempotentExternalEffects: false,
   },
+  'vaarg.shopify.order_history_sync': {
+    name: 'vaarg.shopify.order_history_sync',
+    implemented: true,
+    implementedIn: 'FL09',
+    inputSchema: orderHistorySyncInputSchema,
+    executionTimeout: '10m',
+    scheduleTimeout: '15m',
+    retries: 2,
+    backoffFactor: 2,
+    backoffMaxSeconds: 60,
+    nonIdempotentExternalEffects: false,
+  },
   'vaarg.memory.consolidation': {
     name: 'vaarg.memory.consolidation',
-    implemented: false,
+    implemented: true,
     implementedIn: 'FL09',
     inputSchema: memoryConsolidationInputSchema,
     executionTimeout: '2m',
@@ -299,7 +354,7 @@ export const WORKFLOW_CONTRACT_REGISTRY: Readonly<Record<WorkflowName, WorkflowD
   },
   'vaarg.privacy.deletion_propagation': {
     name: 'vaarg.privacy.deletion_propagation',
-    implemented: false,
+    implemented: true,
     implementedIn: 'FL09',
     inputSchema: privacyDeletionPropagationInputSchema,
     executionTimeout: '5m',
@@ -333,6 +388,11 @@ export function buildStoreMarketConcurrencyKey(
 
 export function buildStoreConcurrencyKey(storeId: string): string {
   return `store:${storeId}`;
+}
+
+/** Per-customer serialization (memory/privacy); never crosses stores. */
+export function buildCustomerConcurrencyKey(storeId: string, customerId: string): string {
+  return `store:${storeId}:customer:${customerId}`;
 }
 
 export interface WorkflowExecutionRecord {

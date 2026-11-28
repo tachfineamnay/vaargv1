@@ -7,6 +7,10 @@ import {
   buildRegisteredHatchetWorkflows,
   runCatalogSyncWorkflowHandler,
   runEmbeddingRefreshWorkflowHandler,
+  runMemoryConsolidationWorkflowHandler,
+  runOrderHistorySyncWorkflowHandler,
+  runPrivacyDeletionPropagationWorkflowHandler,
+  runWebhookReconciliationWorkflowHandler,
 } from '../src/hatchet/hatchet-workflows.js';
 
 const SECRET = 'synthetic-catalog-signing-secret-min-32-bytes!!';
@@ -26,7 +30,7 @@ const binding: StorefrontBinding = {
 };
 
 describe('FL06 Worker: Hatchet SDK workflow declarations, auth revalidation, bounded sweeps, and cancellation', () => {
-  it('registers ONLY the 3 real implemented workflows on the Hatchet worker', () => {
+  it('registers ONLY the real implemented workflows (FL06 + FL09) on the Hatchet worker', () => {
     const built = buildRegisteredHatchetWorkflows({
       pool: fakePool,
       env: {},
@@ -35,17 +39,21 @@ describe('FL06 Worker: Hatchet SDK workflow declarations, auth revalidation, bou
       rateClient: undefined,
     });
 
-    expect(built.names).toEqual([
+    const expected = [
       'vaarg.catalog.sync',
       'vaarg.embeddings.refresh',
       'vaarg.experience.retention_cleanup',
-    ]);
-    expect(built.declarations).toHaveLength(3);
-    expect(built.declarations.map((d) => d.definition.name)).toEqual([
-      'vaarg.catalog.sync',
-      'vaarg.embeddings.refresh',
-      'vaarg.experience.retention_cleanup',
-    ]);
+      'vaarg.shopify.webhook_reconciliation',
+      'vaarg.shopify.order_history_sync',
+      'vaarg.memory.consolidation',
+      'vaarg.privacy.deletion_propagation',
+    ];
+    expect(built.names).toEqual(expected);
+    expect(built.declarations).toHaveLength(7);
+    expect(built.declarations.map((d) => d.definition.name)).toEqual(expected);
+    // FL10/FL11 contracts stay unregistered.
+    expect(built.names).not.toContain('vaarg.marketing.campaign_dispatch');
+    expect(built.names).not.toContain('vaarg.cdp.customer_segmentation');
   });
 
   it('revalidates merchant delegation & role with NonRetryableError and executes bounded multi-page sweeps', async () => {
@@ -466,5 +474,18 @@ describe('FL06 Worker: Hatchet SDK workflow declarations, auth revalidation, bou
       failed: 0,
       remaining: 0,
     });
+  });
+});
+
+describe('FL09 Worker: customer workflow handlers validate input before any side effect', () => {
+  const deps = { pool: fakePool, env: {}, bindings: [binding] };
+  const envelope = { storeId, idempotencyKey: 'k-1', correlationId: 'c-1', concurrencyKey: `store:${storeId}` };
+  it('rejects malformed inputs as NonRetryableError (no Hatchet retry storm, no DB access)', async () => {
+    await expect(runWebhookReconciliationWorkflowHandler(deps, { ...envelope, webhookInboxId: 'not-a-uuid', topic: 'orders/create', shopifyWebhookId: 'w' }))
+      .rejects.toBeInstanceOf(NonRetryableError);
+    await expect(runOrderHistorySyncWorkflowHandler(deps, { ...envelope, maxPages: 500 })).rejects.toBeInstanceOf(NonRetryableError);
+    await expect(runMemoryConsolidationWorkflowHandler(deps, { ...envelope, customerId: 'x' })).rejects.toBeInstanceOf(NonRetryableError);
+    await expect(runPrivacyDeletionPropagationWorkflowHandler(deps, { ...envelope, privacyRequestId: 'x', subjectCustomerId: null, subjectSessionId: null, extra: 1 }))
+      .rejects.toBeInstanceOf(NonRetryableError);
   });
 });

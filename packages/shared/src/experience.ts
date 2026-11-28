@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { consentStateSchema } from './application.js';
+import { customerMemorySummarySchema } from './customer.js';
 
 /**
  * FL05 unified versioned visitor context (PRD EXP-01) and interaction event
@@ -161,6 +162,12 @@ export const experienceContextSchema = z.strictObject({
   contextVersion: z.number().int().min(0),
   /** Published experience revision (composition/recommendation publishing). */
   experienceRevision: z.number().int().min(0),
+  /**
+   * FL09 returning-customer memory: minimal, consent-gated summary derived
+   * from PostgreSQL at read time (never persisted in experience state). Absent
+   * for anonymous sessions; gift context stays separate from SELF preferences.
+   */
+  customerMemory: customerMemorySummarySchema.nullable().optional(),
 });
 export type ExperienceContext = z.infer<typeof experienceContextSchema>;
 

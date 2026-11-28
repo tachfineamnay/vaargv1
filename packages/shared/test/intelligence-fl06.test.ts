@@ -44,7 +44,7 @@ describe('FL06 shared intelligence, specialist, ToolBroker, and workflow contrac
   });
 
   it('enforces explicit per-role ToolBroker capability allowlists and runtime tool denylist', () => {
-    expect(ACTIVE_TOOL_CAPABILITIES).toHaveLength(13);
+    expect(ACTIVE_TOOL_CAPABILITIES).toHaveLength(16);
     expect(getEffectiveCapabilitiesForRole('commerce', true)).toContain('propose_cart_change');
     expect(getEffectiveCapabilitiesForRole('commerce', false)).not.toContain('propose_cart_change');
     expect(ACTIVE_TOOL_CAPABILITIES).not.toContain('confirm_commercial_proposal');
@@ -98,11 +98,19 @@ describe('FL06 shared intelligence, specialist, ToolBroker, and workflow contrac
       'propose_experience_composition',
     );
 
-    // Memory role has narrow context read access only
+    // Memory role (FL09): context read + verified-customer summary + proposal-only
+    // memory writes; never cart/checkout/catalog mutation capabilities.
     const memorySchemas = getToolJsonSchemasForAdvertisedCapabilities(
       getEffectiveCapabilitiesForRole('memory', true),
     );
-    expect(memorySchemas.map((s) => s.name)).toEqual(['get_experience_context']);
+    expect(memorySchemas.map((s) => s.name)).toEqual([
+      'get_experience_context',
+      'get_customer_context',
+      'propose_memory_update',
+    ]);
+    // Unverified child identity never gets customer memory access.
+    expect(getEffectiveCapabilitiesForRole('memory', false)).not.toContain('get_customer_context');
+    expect(getEffectiveCapabilitiesForRole('memory', false)).not.toContain('propose_memory_update');
   });
 
   it('rejects caller-supplied tenant/session/consent/signal fields on ToolBroker inputs', () => {
@@ -180,6 +188,10 @@ describe('FL06 shared intelligence, specialist, ToolBroker, and workflow contrac
       'vaarg.catalog.sync',
       'vaarg.embeddings.refresh',
       'vaarg.experience.retention_cleanup',
+      'vaarg.shopify.webhook_reconciliation',
+      'vaarg.shopify.order_history_sync',
+      'vaarg.memory.consolidation',
+      'vaarg.privacy.deletion_propagation',
     ]);
 
     for (const name of IMPLEMENTED_WORKFLOW_NAMES) {
