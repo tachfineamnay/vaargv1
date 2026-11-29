@@ -95,11 +95,11 @@ function marketingRuntime(deps: MarketingWorkflowDeps, storeId: string, host: st
   const emailPort: DispatchEmailPort = Object.assign(port, {
     idempotencyRetentionHours: config.idempotencyRetentionHours,
   });
-  const origin = safeStorefrontOrigin(host ?? '') || safeStorefrontOrigin(deps.env.MARKETING_PUBLIC_BASE_URL ?? '');
+  const origin = safeStorefrontOrigin(host ? `https://${host}` : '') || safeStorefrontOrigin(deps.env.MARKETING_PUBLIC_BASE_URL ?? '');
   return {
     emailPort,
     fromAddress: config.fromAddress,
-    unsubscribeBaseUrl: origin ? `${origin}/api/marketing/unsubscribe` : 'https://localhost/api/marketing/unsubscribe',
+    unsubscribeBaseUrl: origin ? `${origin}/api/marketing/unsubscribe` : '',
     issueUnsubscribeToken: async (customerId) => {
       // Issued through a bounded store-scoped transaction; the raw token exists
       // only inside the email link, the hash is persisted server-side.
@@ -238,6 +238,10 @@ export async function runCampaignDispatchWorkflowHandler(
     }
     if (batch.blockedReason === 'SEND_WINDOW') {
       status = 'CONTINUATION_REQUIRED';
+      break;
+    }
+    if (batch.blockedReason === 'UNSUBSCRIBE_UNAVAILABLE') {
+      status = 'BLOCKED';
       break;
     }
     if (!remaining) break;

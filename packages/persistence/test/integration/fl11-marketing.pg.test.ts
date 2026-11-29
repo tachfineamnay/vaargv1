@@ -530,6 +530,40 @@ run('FL11 marketing campaigns (real PostgreSQL)', () => {
     expect(reclaimed).toBeGreaterThanOrEqual(1);
     const unknown = await listUnknownRecipients(app, storeId, campaign.campaignId, detail.revision!.revision, 100);
     expect(unknown).toContain(crashVictim);
+    const retention = await tx((client) => client.query<{ seconds: number }>(
+      `SELECT extract(epoch FROM (provider_idempotency_until - sent_at))::float8 AS seconds FROM campaign_recipients WHERE store_id = $1 AND campaign_id = $2 AND customer_id = $3`,
+      [storeId, campaign.campaignId, crashVictim],
+    ));
+    expect(retention.rows[0]!.seconds).toBeLessThanOrEqual(24 * 3600);
+    await tx((client) => client.query(
+      `UPDATE campaign_recipients SET provider_idempotency_until = now() - interval '1 second' WHERE store_id = $1 AND campaign_id = $2 AND customer_id = $3`,
+      [storeId, campaign.campaignId, crashVictim],
+    ));
+    let expiredSends = 0;
+    const expiredPort = simulatedPort({ send: async () => { expiredSends += 1; return { status: 'ACCEPTED', providerMessageId: 'unexpected' } as EmailSendResult; } });
+    const expired = await resendUnknownIdempotent(app, storeId, campaign.campaignId, detail.revision!.revision, crashVictim, runtime(expiredPort));
+    expect(expired.state).toBe('RECONCILIATION_REQUIRED');
+    expect(expiredSends).toBe(0);
+    await tx((client) => client.query(
+      `UPDATE campaign_recipients SET provider_idempotency_until = now() + interval '1 hour' WHERE store_id = $1 AND campaign_id = $2 AND customer_id = $3`,
+      [storeId, campaign.campaignId, crashVictim],
+    ));
+    await tx((client) => client.query(
+      `UPDATE marketing_permissions SET granted = false WHERE store_id = $1 AND customer_id = $2 AND purpose = 'marketing_email'`,
+      [storeId, crashVictim],
+    ));
+    const withdrawn = await resendUnknownIdempotent(app, storeId, campaign.campaignId, detail.revision!.revision, crashVictim, runtime(expiredPort));
+    expect(withdrawn.state).toBe('RECONCILIATION_REQUIRED');
+    expect(expiredSends).toBe(0);
+    await tx((client) => client.query(
+      `UPDATE marketing_permissions SET granted = true WHERE store_id = $1 AND customer_id = $2 AND purpose = 'marketing_email'`,
+      [storeId, crashVictim],
+    ));
+    await tx((client) => client.query(`UPDATE customers SET email = $3 WHERE store_id = $1 AND customer_id = $2`, [storeId, crashVictim, 'different@synthetic.test']));
+    const changedAddress = await resendUnknownIdempotent(app, storeId, campaign.campaignId, detail.revision!.revision, crashVictim, runtime(expiredPort));
+    expect(changedAddress.state).toBe('RECONCILIATION_REQUIRED');
+    expect(expiredSends).toBe(0);
+    await tx((client) => client.query(`UPDATE customers SET email = $3 WHERE store_id = $1 AND customer_id = $2`, [storeId, crashVictim, `synthetic-${crashVictim}@synthetic.test`]));
     // No provider evidence + retention window still valid → UNKNOWN is kept, NOT resent blindly.
     const decision = await reconcileUnknownRecipient(app, storeId, campaign.campaignId, detail.revision!.revision, crashVictim, simulatedPort());
     expect(['KEEP_UNKNOWN', 'BLOCKED']).toContain(decision.action);

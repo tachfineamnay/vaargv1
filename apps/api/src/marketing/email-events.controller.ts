@@ -52,7 +52,7 @@ export class EmailEventsController {
       return { ok: false, reason: 'MALFORMED_BODY' };
     }
     const tenant = await this.tenants
-      .resolve(request.headers['x-forwarded-host'] ?? request.headers.host, request.headers['x-request-id'] ?? null)
+      .resolve(request.headers.host, request.headers['x-request-id'] ?? null)
       .catch(() => null);
     if (!tenant) {
       reply.status(404);

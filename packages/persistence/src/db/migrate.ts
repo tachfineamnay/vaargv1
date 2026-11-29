@@ -138,8 +138,7 @@ async function provisionRuntime(maintenanceUrl: string, runtimeUrl: string): Pro
   try { await runtimePool.query('SELECT 1'); } finally { await runtimePool.end(); }
 }
 
-const isMain = process.argv[1] && realpathSync(resolve(process.argv[1])) === fileURLToPath(import.meta.url);
-if (isMain) {
+async function runCli(): Promise<void> {
   const maintenance = process.env.MAINTENANCE_DATABASE_URL;
   const runtime = process.env.DATABASE_URL;
   if (!maintenance || !runtime) {
@@ -158,3 +157,6 @@ if (isMain) {
     }
   }
 }
+
+const isMain = process.argv[1] && realpathSync(resolve(process.argv[1])) === fileURLToPath(import.meta.url);
+if (isMain) void runCli();

@@ -95,6 +95,7 @@ export function createEmailCipher(rawVersion: string, key: Buffer): EmailCipher 
       try {
         const decipher = createDecipheriv('aes-256-gcm', key, value.nonce);
         decipher.setAAD(AAD(storeId, campaignRef, keyVersion));
+        decipher.setAuthTag(value.tag);
         return Buffer.concat([decipher.update(value.ciphertext), decipher.final()]).toString('utf8');
       } catch {
         throw new Error('MARKETING_EMAIL_UNREADABLE');
@@ -109,8 +110,9 @@ export function createEmailCipher(rawVersion: string, key: Buffer): EmailCipher 
  * is acceptable because both are server-only operator secrets).
  */
 export function loadEmailCipher(env: NodeJS.ProcessEnv = process.env): EmailCipher | null {
-  const raw = (env.MARKETING_EMAIL_RECIPIENT_KEY ?? env.CUSTOMER_TOKEN_KEY)?.trim();
-  const version = (env.MARKETING_EMAIL_RECIPIENT_KEY_VERSION ?? env.CUSTOMER_TOKEN_KEY_VERSION)?.trim();
+  const marketingKey = env.MARKETING_EMAIL_RECIPIENT_KEY?.trim();
+  const raw = marketingKey || env.CUSTOMER_TOKEN_KEY?.trim();
+  const version = marketingKey ? env.MARKETING_EMAIL_RECIPIENT_KEY_VERSION?.trim() : env.CUSTOMER_TOKEN_KEY_VERSION?.trim();
   if (!raw || !version || !/^[A-Za-z0-9_-]{1,64}$/.test(version) || !/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) return null;
   const key = Buffer.from(raw, 'base64');
   return key.length === 32 ? createEmailCipher(version, key) : null;

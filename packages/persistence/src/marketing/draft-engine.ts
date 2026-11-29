@@ -222,7 +222,9 @@ export function createMarketingAgentDraftGenerator(env: NodeJS.ProcessEnv = proc
 
 /** Resolves the configured draft engine (env: MARKETING_DRAFT_ENGINE). */
 export function resolveDraftGenerator(env: NodeJS.ProcessEnv = process.env): { port: DraftGenerationPort; engine: 'synthetic-fixture-v1' | 'marketing-agent' } {
-  const configured = env.MARKETING_DRAFT_ENGINE?.trim() === 'marketing-agent' ? 'marketing-agent' : 'synthetic-fixture-v1';
+  const configured = (env.NODE_ENV === 'development' || env.NODE_ENV === 'test') && env.MARKETING_DRAFT_ENGINE?.trim() === 'synthetic-fixture-v1'
+    ? 'synthetic-fixture-v1'
+    : 'marketing-agent';
   return configured === 'marketing-agent'
     ? { port: createMarketingAgentDraftGenerator(env), engine: 'marketing-agent' }
     : { port: createSyntheticDraftGenerator(), engine: 'synthetic-fixture-v1' };

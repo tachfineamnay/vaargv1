@@ -59,8 +59,6 @@ services:
       API_SERVER_KEY: ${HERMES_API_SERVER_KEY:-}
       VAARG_INTERNAL_API_URL: ${VAARG_INTERNAL_API_URL:-http://host.docker.internal:4111}
       HERMES_TOOL_BRIDGE_SECRET: ${HERMES_TOOL_BRIDGE_SECRET:-}
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
     expose:
       - '8642'
     healthcheck:

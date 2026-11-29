@@ -245,12 +245,12 @@ export class CampaignController {
       const id = uuidParam(campaignId);
       const input = campaignTestSendRequestSchema.parse(body);
       const config = resolveEmailPortConfig(process.env);
-      if (config.mode === 'DISABLED') {
-        return campaignTestSendResponseSchema.parse({ status: 'EMAIL_MODE_DISABLED', detail: 'Marketing email mode is DISABLED; nothing was sent.' });
+      if (config.mode !== 'SIMULATED' && config.mode !== 'TEST_ALLOWLIST') {
+        return campaignTestSendResponseSchema.parse({ status: 'EMAIL_MODE_DISABLED', detail: 'Test sends require SIMULATED or TEST_ALLOWLIST mode; nothing was sent.' });
       }
       const detail = await readCampaign(this.pool(), principal, principal.storeId, id);
-      const host = request.headers['x-forwarded-host'] ?? request.headers.host ?? '';
-      const origin = safeStorefrontOrigin(String(host)) || 'https://localhost';
+      const host = request.headers.host ?? '';
+      const origin = safeStorefrontOrigin(`https://${host}`) || 'https://localhost';
       if (!detail.revision || detail.revision.revision !== input.revision) throw new BadRequestException('REVISION_MISMATCH');
       const rendered = await renderCampaignEmail({
         subject: detail.revision.content.subject,
@@ -294,8 +294,8 @@ export class CampaignController {
       if (!revision) throw new BadRequestException('NO_REVISION');
       const requested = revisionQuery ? Number.parseInt(revisionQuery, 10) : revision.revision;
       if (!Number.isInteger(requested) || requested !== revision.revision) throw new BadRequestException('REVISION_MISMATCH');
-      const host = request.headers['x-forwarded-host'] ?? request.headers.host ?? '';
-      const origin = safeStorefrontOrigin(String(host)) || 'https://localhost';
+      const host = request.headers.host ?? '';
+      const origin = safeStorefrontOrigin(`https://${host}`) || 'https://localhost';
       const rendered = await renderCampaignEmail({
         subject: revision.content.subject,
         preheader: revision.content.preheader,

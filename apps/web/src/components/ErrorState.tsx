@@ -36,13 +36,11 @@ export function ErrorState({
 }): ReactElement {
   const kind: StorefrontErrorKind = error.kind;
   const friendly = t(KIND_COPY[kind] ?? 'error.internal');
-  const detail = error.message && error.message !== friendly ? error.message : '';
   const requestId = 'requestId' in error ? error.requestId : undefined;
   return (
     <section className="state state--error" data-testid="error-state" data-kind={kind} role="alert">
       <h2>{t('error.title')}</h2>
       <p data-testid="error-copy">{friendly}</p>
-      {detail ? <p className="state__detail">{detail}</p> : null}
       {requestId ? (
         <p className="state__meta">
           {t('error.requestId')}: {requestId}

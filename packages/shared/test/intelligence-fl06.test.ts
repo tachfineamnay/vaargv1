@@ -183,7 +183,7 @@ describe('FL06 shared intelligence, specialist, ToolBroker, and workflow contrac
     ).toBe(true);
   });
 
-  it('distinguishes implemented FL06 Hatchet workflows from unimplemented future phase contracts', () => {
+  it('distinguishes implemented Hatchet workflows from unimplemented future phase contracts', () => {
     expect(IMPLEMENTED_WORKFLOW_NAMES).toEqual([
       'vaarg.catalog.sync',
       'vaarg.embeddings.refresh',
@@ -194,6 +194,8 @@ describe('FL06 shared intelligence, specialist, ToolBroker, and workflow contrac
       'vaarg.privacy.deletion_propagation',
       'vaarg.cdp.customer_segmentation',
       'vaarg.support.case_processing',
+      'vaarg.marketing.campaign_preparation',
+      'vaarg.marketing.campaign_dispatch',
     ]);
 
     for (const name of IMPLEMENTED_WORKFLOW_NAMES) {

@@ -63,8 +63,12 @@ degrades to `DISABLED`.
   confirmation form only (link scanners can never unsubscribe);
   `POST /v1/marketing/unsubscribe` performs the atomic withdrawal
   (RFC 8058 one-click and the rendered form).
-- Newsletter opt-in is independent and explicit
-  (`POST /v1/marketing/optin` + `/optin/confirm`, double confirmation).
+- Public newsletter opt-in currently returns 503: secure server-controlled
+  confirmation delivery is not implemented. Do not issue confirmation tokens
+  to the requester or represent double opt-in as available.
+- Draft preparation defaults to the unavailable marketing agent while Hermes
+  remains confined. Synthetic fixture generation requires an explicit setting
+  in development or test and is never selected in production.
 
 ## Checklists
 

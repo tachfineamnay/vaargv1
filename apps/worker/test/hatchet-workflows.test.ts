@@ -30,7 +30,7 @@ const binding: StorefrontBinding = {
 };
 
 describe('FL06 Worker: Hatchet SDK workflow declarations, auth revalidation, bounded sweeps, and cancellation', () => {
-  it('registers ONLY the real implemented workflows (FL06 + FL09) on the Hatchet worker', () => {
+  it('registers only the implemented workflows on the Hatchet worker', () => {
     const built = buildRegisteredHatchetWorkflows({
       pool: fakePool,
       env: {},
@@ -49,13 +49,12 @@ describe('FL06 Worker: Hatchet SDK workflow declarations, auth revalidation, bou
       'vaarg.privacy.deletion_propagation',
       'vaarg.cdp.customer_segmentation',
       'vaarg.support.case_processing',
+      'vaarg.marketing.campaign_preparation',
+      'vaarg.marketing.campaign_dispatch',
     ];
     expect(built.names).toEqual(expected);
-    expect(built.declarations).toHaveLength(9);
+    expect(built.declarations).toHaveLength(11);
     expect(built.declarations.map((d) => d.definition.name)).toEqual(expected);
-    // FL11 contracts stay unregistered.
-    expect(built.names).not.toContain('vaarg.marketing.campaign_dispatch');
-    expect(built.names).not.toContain('vaarg.marketing.campaign_preparation');
   });
 
   it('revalidates merchant delegation & role with NonRetryableError and executes bounded multi-page sweeps', async () => {

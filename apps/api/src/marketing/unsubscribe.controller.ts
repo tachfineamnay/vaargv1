@@ -1,8 +1,8 @@
-import { Controller, Get, Header, HttpCode, Inject, Post, Query, Req, Res } from '@nestjs/common';
+import { Controller, Get, Header, HttpCode, Inject, Post, Query, Req, Res, ServiceUnavailableException } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { TenantContextResolver } from '../tenant/tenant-context.resolver.js';
 import { DatabaseClient } from '../infra/database-client.js';
-import { confirmNewsletterOptIn, newsletterOptIn, unsubscribeByToken } from '@vaarg/persistence';
+import { confirmNewsletterOptIn, unsubscribeByToken } from '@vaarg/persistence';
 
 /**
  * FL11 public, login-free marketing surfaces (no session, no cookies, no PII
@@ -26,7 +26,7 @@ function renderUnsubscribePage(token: string, language: 'en' | 'fr' | 'de'): str
     fr: { title: 'Désinscription', body: 'Confirmez ci-dessous pour ne plus recevoir d’e-mails marketing. Les analyseurs de liens ne peuvent pas vous désinscrire ; seule la confirmation le fait.', confirm: 'Confirmer la désinscription', done: 'Vous êtes désabonné. Aucun e-mail marketing ne sera plus envoyé.', invalid: 'Ce lien de désinscription est invalide ou expiré.' },
     de: { title: 'Abbestellung', body: 'Bestätigen Sie unten, um keine Marketing-E-Mails mehr zu erhalten. Link-Scanner können Sie nicht abmelden; nur die Bestätigung tut das.', confirm: 'Abbestellung bestätigen', done: 'Sie sind abgemeldet. Es werden keine Marketing-E-Mails mehr gesendet.', invalid: 'Dieser Abbestellungslink ist ungültig oder abgelaufen.' },
   }[language];
-  return `<!doctype html><html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${copy.title}</title><style>body{font-family:system-ui,sans-serif;background:#f8fafc;margin:0;padding:48px 16px}main{max-width:480px;margin:0 auto;background:#fff;border-radius:12px;padding:32px;box-shadow:0 1px 3px rgba(0,0,0,.08)}h1{font-size:20px;margin:0 0 8px}p{color:#374151;font-size:14px;line-height:1.5}button{margin-top:20px;padding:10px 18px;border-radius:8px;border:0;font-size:14px;background:#111827;color:#fff;cursor:pointer}</style></head><body><main><h1>${copy.title}</h1><p>${copy.body}</p><form method="post" action="/v1/marketing/unsubscribe"><input type="hidden" name="token" value="${escapeHtml(token)}"><button type="submit">${copy.confirm}</button></form></main></body></html>`;
+  return `<!doctype html><html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${copy.title}</title><style>body{font-family:system-ui,sans-serif;background:#f8fafc;margin:0;padding:48px 16px}main{max-width:480px;margin:0 auto;background:#fff;border-radius:12px;padding:32px;box-shadow:0 1px 3px rgba(0,0,0,.08)}h1{font-size:20px;margin:0 0 8px}p{color:#374151;font-size:14px;line-height:1.5}button{margin-top:20px;padding:10px 18px;border-radius:8px;border:0;font-size:14px;background:#111827;color:#fff;cursor:pointer}</style></head><body><main><h1>${copy.title}</h1><p>${copy.body}</p><form method="post" action="/api/marketing/unsubscribe"><input type="hidden" name="token" value="${escapeHtml(token)}"><button type="submit">${copy.confirm}</button></form></main></body></html>`;
 }
 
 function renderResultPage(language: 'en' | 'fr' | 'de', done: boolean): string {
@@ -54,7 +54,7 @@ export class MarketingPublicController {
   @Header('Cache-Control', 'no-store')
   @Header('X-Robots-Tag', 'noindex')
   async unsubscribeForm(@Query('token') token: string | undefined, @Req() request: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
-    const tenant = await this.tenants.resolve(request.headers['x-forwarded-host'] ?? request.headers.host, request.headers['x-request-id'] ?? null);
+    const tenant = await this.tenants.resolve(request.headers.host, request.headers['x-request-id'] ?? null);
     const language = tenant.language.toLowerCase().startsWith('fr') ? 'fr' : tenant.language.toLowerCase().startsWith('de') ? 'de' : 'en';
     if (!token || token.length < 20 || token.length > 256 || !/^[A-Za-z0-9_-]+$/.test(token)) {
       reply.type('text/html; charset=utf-8');
@@ -69,7 +69,7 @@ export class MarketingPublicController {
   @HttpCode(200)
   @Header('Cache-Control', 'no-store')
   async unsubscribe(@Req() request: RawBodyAwareRequest, @Res({ passthrough: true }) reply: FastifyReply) {
-    const tenant = await this.tenants.resolve(request.headers['x-forwarded-host'] ?? request.headers.host, request.headers['x-request-id'] ?? null);
+    const tenant = await this.tenants.resolve(request.headers.host, request.headers['x-request-id'] ?? null);
     const language = tenant.language.toLowerCase().startsWith('fr') ? 'fr' : tenant.language.toLowerCase().startsWith('de') ? 'de' : 'en';
     const token = readUnsubscribeToken(request);
     if (!token) {
@@ -89,27 +89,17 @@ export class MarketingPublicController {
   @Post('optin')
   @HttpCode(200)
   @Header('Cache-Control', 'no-store')
-  async optIn(@Req() request: RawBodyAwareRequest) {
-    const tenant = await this.tenants.resolve(request.headers['x-forwarded-host'] ?? request.headers.host, request.headers['x-request-id'] ?? null);
-    const body = readJsonBody(request);
-    const email = typeof body?.email === 'string' ? body.email : '';
-    const explicit = body?.explicitConsent === true;
-    const locale = typeof body?.locale === 'string' ? body.locale.slice(0, 10) : null;
-    const idempotencyKey = typeof body?.idempotencyKey === 'string' ? body.idempotencyKey : '';
-    if (!email || !explicit || !/^[A-Za-z0-9:._-]{8,120}$/.test(idempotencyKey)) {
-      return { status: 'CONFLICT', confirmationIssued: false, reason: 'INVALID_REQUEST' };
-    }
-    const result = await newsletterOptIn(this.pool(), { storeId: tenant.storeId, email, locale, idempotencyKey });
-    // The confirmation token is returned ONLY on the direct response for the
-    // operator's transactional channel to deliver; it is never emailed here.
-    return { status: result.status, confirmationIssued: result.status === 'PENDING_CONFIRMATION', confirmationToken: result.confirmationToken ?? null };
+  async optIn(@Req() _request: RawBodyAwareRequest): Promise<never> {
+    // A public requester cannot be trusted to deliver the confirmation to the
+    // address owner. Enable only after a server-controlled delivery exists.
+    throw new ServiceUnavailableException('NEWSLETTER_CONFIRMATION_DELIVERY_UNAVAILABLE');
   }
 
   @Post('optin/confirm')
   @HttpCode(200)
   @Header('Cache-Control', 'no-store')
   async optInConfirm(@Req() request: RawBodyAwareRequest) {
-    const tenant = await this.tenants.resolve(request.headers['x-forwarded-host'] ?? request.headers.host, request.headers['x-request-id'] ?? null);
+    const tenant = await this.tenants.resolve(request.headers.host, request.headers['x-request-id'] ?? null);
     const body = readJsonBody(request);
     const token = typeof body?.token === 'string' ? body.token : '';
     const result = await confirmNewsletterOptIn(this.pool(), { storeId: tenant.storeId, token });

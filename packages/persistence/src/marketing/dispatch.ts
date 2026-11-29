@@ -62,6 +62,17 @@ export interface DispatchRuntime {
   renderRecipientEmail: (args: { storeId: string; campaignId: string; revision: number; customerId: string; token: string }) => Promise<{ html: string; text: string; subject: string }>;
 }
 
+function hasUnsubscribeBoundary(runtime: DispatchRuntime): boolean {
+  if (typeof runtime.issueUnsubscribeToken !== 'function') return false;
+  try {
+    const url = new URL(runtime.unsubscribeBaseUrl);
+    return url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash &&
+      url.pathname === '/api/marketing/unsubscribe' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Atomic admission + send (lease-claimed), outcome recorded with fencing
 // ---------------------------------------------------------------------------
@@ -113,8 +124,8 @@ async function admitRecipient(
   );
   const granted = permission.rows[0]?.granted ?? null;
 
-  const customer = await client.query<{ status: string; erased_at: Date | null; email: string | null }>(
-    `SELECT status, erased_at, email FROM customers WHERE store_id = $1 AND customer_id = $2 FOR SHARE`,
+  const customer = await client.query<{ status: string; erased_at: Date | null; email: string | null; email_verified_at: Date | null }>(
+    `SELECT status, erased_at, email, email_verified_at FROM customers WHERE store_id = $1 AND customer_id = $2 FOR SHARE`,
     [storeId, row.customer_id],
   );
   const customerRow = customer.rows[0];
@@ -152,8 +163,7 @@ async function admitRecipient(
   if (suppression.rowCount) return suppress('SUPPRESSED_LIST');
 
   // Recipient address: decrypt the ledger ciphertext (server-only key).
-  // A missing/unreadable ciphertext falls back to the verified customer row;
-  // when neither is usable the send fails closed.
+  // The approved encrypted address must still match the verified customer.
   let recipientEmail: string | null = null;
   if (row.email_ciphertext && row.email_nonce && row.email_tag && row.email_key_version) {
     const cipher = loadEmailCipher();
@@ -167,8 +177,8 @@ async function admitRecipient(
       }
     }
   }
-  const usableEmail = recipientEmail ?? customerRow.email;
-  if (!usableEmail) {
+  const usableEmail = recipientEmail;
+  if (!usableEmail || !customerRow.email_verified_at || !customerRow.email || usableEmail !== customerRow.email.trim().toLowerCase()) {
     return suppress('NO_USABLE_EMAIL');
   }
 
@@ -264,6 +274,8 @@ export async function dispatchRecipientsBatch(
   let remaining = false;
   let blockedReason: string | null = null;
 
+  if (!hasUnsubscribeBoundary(options.runtime)) return { outcomes, remaining: true, blockedReason: 'UNSUBSCRIBE_UNAVAILABLE' };
+
   const claimsOk = await verifyCampaignClaimsGate(pool, storeId, campaignId, revision);
   if (!claimsOk) {
     return { outcomes, remaining: true, blockedReason: 'PRODUCT_CLAIMS_CHANGED' };
@@ -286,7 +298,8 @@ export async function dispatchRecipientsBatch(
       continue;
     }
     const { row, fence, email } = admitted;
-    const token = (await options.runtime.issueUnsubscribeToken?.(row.customer_id)) ?? `uns-${Buffer.from(`${storeId}:${row.customer_id}`).toString('base64url')}`;
+    const token = await options.runtime.issueUnsubscribeToken!(row.customer_id);
+    if (!/^[A-Za-z0-9_-]{20,256}$/.test(token)) throw new Error('UNSUBSCRIBE_TOKEN_INVALID');
     const rendered = await options.runtime.renderRecipientEmail({ storeId, campaignId, revision, customerId: row.customer_id, token });
 
     // External dispatch STRICTLY outside any transaction.
@@ -356,12 +369,13 @@ async function recordSendOutcome(
     }
     case 'UNCERTAIN': {
       // Never a blind retry: UNKNOWN with the provider idempotency deadline.
-      const until = new Date(Date.now() + retentionHours * 3_600_000);
       const updated = await client.query(
         `UPDATE campaign_recipients SET state = 'UNKNOWN', last_state_at = now(), last_error_code = $6,
-           provider_idempotency_until = $7, dispatch_holder = NULL, dispatch_fence = NULL, lease_expires_at = NULL
+           provider_idempotency_until = CASE WHEN sent_at IS NULL THEN NULL ELSE
+             LEAST(COALESCE(provider_idempotency_until, sent_at + ($7::text || ' hours')::interval), sent_at + ($7::text || ' hours')::interval) END,
+           dispatch_holder = NULL, dispatch_fence = NULL, lease_expires_at = NULL
          WHERE store_id = $1 AND campaign_id = $2 AND revision = $3 AND customer_id = $4 ${fencePredicate}`,
-        [storeId, campaignId, revision, customerId, fence.toString(), result.error.code, until.toISOString()],
+        [storeId, campaignId, revision, customerId, fence.toString(), result.error.code, String(retentionHours)],
       );
       if ((updated.rowCount ?? 0) !== 1) return { customerId, state: 'SKIPPED_LEASE_LOST' };
       return { customerId, state: 'UNKNOWN', errorCode: result.error.code };
@@ -393,7 +407,8 @@ export async function reclaimExpiredLeases(pool: Pool, storeId: string, campaign
   return scopedStoreTransaction(pool, storeId, async (client) => {
     const result = await client.query(
       `UPDATE campaign_recipients SET state = 'UNKNOWN', last_state_at = now(), last_error_code = 'LEASE_EXPIRED',
-         provider_idempotency_until = now() + ($4::text || ' hours')::interval,
+         provider_idempotency_until = CASE WHEN sent_at IS NULL THEN NULL ELSE
+           LEAST(COALESCE(provider_idempotency_until, sent_at + ($4::text || ' hours')::interval), sent_at + ($4::text || ' hours')::interval) END,
          dispatch_holder = NULL, dispatch_fence = NULL, lease_expires_at = NULL
        WHERE store_id = $1 AND campaign_id = $2 AND revision = $3 AND state = 'EXECUTING' AND lease_expires_at < now()`,
       [storeId, campaignId, revision, String(retentionHours)],
@@ -493,6 +508,7 @@ export async function resendUnknownIdempotent(
   customerId: string,
   runtime: DispatchRuntime,
 ): Promise<DispatchOutcome> {
+  if (!hasUnsubscribeBoundary(runtime)) return { customerId, state: 'RECONCILIATION_REQUIRED', errorCode: 'UNSUBSCRIBE_UNAVAILABLE' };
   const now = new Date();
   const admitted = await scopedStoreTransaction(pool, storeId, async (client) => {
     const row = await client.query<{ provider_idempotency_key: string; dispatch_attempts: number; email_ciphertext: Buffer | null; email_nonce: Buffer | null; email_tag: Buffer | null; email_key_version: string | null; provider_idempotency_until: Date | null }>(
@@ -503,23 +519,40 @@ export async function resendUnknownIdempotent(
     const r = row.rows[0];
     if (!r) return null;
     if (r.dispatch_attempts >= MAX_DISPATCH_ATTEMPTS) return null;
-    // A crash BEFORE the provider call leaves no deadline and no message id:
-    // the idempotency key was never used, so one re-send under the SAME key is
-    // safe. Establish the retention deadline now. Rows that DID reach the
-    // provider only re-send strictly inside their recorded deadline.
-    if (!r.provider_idempotency_until || r.provider_idempotency_until.getTime() <= now.getTime()) {
-      const stillUnknown = await client.query<{ provider_message_id: string | null }>(
-        `SELECT provider_message_id FROM campaign_recipients WHERE store_id = $1 AND campaign_id = $2 AND revision = $3 AND customer_id = $4 AND state = 'UNKNOWN' FOR UPDATE`,
-        [storeId, campaignId, revision, customerId],
-      );
-      const u = stillUnknown.rows[0];
-      if (!u) return null;
-      if (u.provider_message_id || !r.email_ciphertext) return null; // ambiguous or unreadable: evidence reconciliation only
-      const deadline = new Date(now.getTime() + 24 * 3_600_000);
-      await client.query(`UPDATE campaign_recipients SET provider_idempotency_until = $5, last_state_at = now() WHERE store_id = $1 AND campaign_id = $2 AND revision = $3 AND customer_id = $4`, [storeId, campaignId, revision, customerId, deadline.toISOString()]);
+    // An absent provider receipt does not prove that the first call was never
+    // made. Without a current recorded window, only evidence can reconcile it.
+    if (!r.provider_idempotency_until || r.provider_idempotency_until.getTime() <= now.getTime()) return null;
+    // Recovery is another admission, so serialize it with withdrawal and
+    // recheck the campaign, approver and current recipient before any send.
+    const permission = await client.query<{ granted: boolean }>(
+      `SELECT granted FROM marketing_permissions WHERE store_id = $1 AND customer_id = $2 AND purpose = 'marketing_email' FOR SHARE`,
+      [storeId, customerId],
+    );
+    if (permission.rows[0]?.granted !== true) return null;
+    const customer = await client.query<{ email: string | null; status: string; erased_at: Date | null; email_verified_at: Date | null }>(
+      `SELECT email, status, erased_at, email_verified_at FROM customers WHERE store_id = $1 AND customer_id = $2 FOR SHARE`, [storeId, customerId],
+    );
+    const currentCustomer = customer.rows[0];
+    if (!currentCustomer?.email || currentCustomer.status !== 'active' || currentCustomer.erased_at || !currentCustomer.email_verified_at || !r.email_ciphertext || !r.email_nonce || !r.email_tag || !r.email_key_version) return null;
+    const cipher = loadEmailCipher();
+    if (!cipher) return null;
+    let recipientEmail: string;
+    try {
+      recipientEmail = cipher.decrypt(storeId, `${campaignId}:r${revision}`, { ciphertext: r.email_ciphertext, nonce: r.email_nonce, tag: r.email_tag, keyVersion: r.email_key_version });
+    } catch {
+      return null;
     }
-    const customer = await client.query<{ email: string | null }>(`SELECT email FROM customers WHERE store_id = $1 AND customer_id = $2 FOR SHARE`, [storeId, customerId]);
-    if (!customer.rows[0]?.email || !r.email_ciphertext || !r.email_nonce || !r.email_tag || !r.email_key_version) return null;
+    if (recipientEmail !== currentCustomer.email.trim().toLowerCase()) return null;
+    const campaign = await client.query(
+      `SELECT 1 FROM campaigns c JOIN campaign_approvals a ON a.store_id = c.store_id AND a.campaign_id = c.campaign_id AND a.revision = $3
+       JOIN store_memberships m ON m.store_id = a.store_id AND m.merchant_user_id = a.approved_by AND m.status = 'active' AND m.role = 'owner'
+       JOIN merchant_users u ON u.store_id = m.store_id AND u.merchant_user_id = m.merchant_user_id AND u.status = 'active'
+       WHERE c.store_id = $1 AND c.campaign_id = $2 AND c.current_revision = $3 AND c.cancelled_at IS NULL AND c.status IN ('APPROVED','SCHEDULED','DISPATCHING') FOR SHARE OF c`,
+      [storeId, campaignId, revision],
+    );
+    if (!campaign.rowCount) return null;
+    const suppression = await client.query(`SELECT 1 FROM campaign_suppressions WHERE store_id = $1 AND email_hash = $2 LIMIT 1`, [storeId, marketingEmailHash(storeId, currentCustomer.email)]);
+    if (suppression.rowCount) return null;
     const fence = BigInt(Date.now()) * 1000n + BigInt(Math.floor(Math.random() * 1000));
     const holder = randomUUID();
     const updated = await client.query(
@@ -529,10 +562,11 @@ export async function resendUnknownIdempotent(
       [storeId, campaignId, revision, customerId, r.dispatch_attempts, holder, fence.toString(), String(DISPATCH_LEASE_SECONDS)],
     );
     if ((updated.rowCount ?? 0) !== 1) return null;
-    return { key: r.provider_idempotency_key, fence, email: customer.rows[0].email };
+    return { key: r.provider_idempotency_key, fence, email: recipientEmail };
   });
   if (!admitted) return { customerId, state: 'RECONCILIATION_REQUIRED', errorCode: 'INSUFFICIENT_PROVIDER_EVIDENCE' };
-  const token = (await runtime.issueUnsubscribeToken?.(customerId)) ?? `uns-${Buffer.from(`${storeId}:${customerId}`).toString('base64url')}`;
+  const token = await runtime.issueUnsubscribeToken!(customerId);
+  if (!/^[A-Za-z0-9_-]{20,256}$/.test(token)) throw new Error('UNSUBSCRIBE_TOKEN_INVALID');
   const rendered = await runtime.renderRecipientEmail({ storeId, campaignId, revision, customerId, token });
   const result = await runtime.emailPort.send({
     idempotencyKey: admitted.key,

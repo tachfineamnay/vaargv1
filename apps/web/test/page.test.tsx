@@ -81,7 +81,8 @@ describe('home composition (FL04)', () => {
     collectionsMode = 'fail';
     const html = await renderHome();
     expect(html).toContain('data-section="state-error"');
-    expect(html).toContain('collections down');
+    expect(html).toContain('An unexpected internal error occurred.');
+    expect(html).not.toContain('collections down');
     expect(html).toContain('data-section="featured-selection"');
     expect(html).toContain('data-testid="editorial-entry"');
   });

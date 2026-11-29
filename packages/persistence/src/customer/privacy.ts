@@ -146,27 +146,25 @@ export async function buildCustomerDataExportTx(client: PoolClient, storeId: str
   );
   const customer = c.rows[0];
   if (!customer) throw new PrivacyError('CUSTOMER_NOT_FOUND');
-  const [identities, consents, memory, evidence, orders, metrics, timeline, requests] = await Promise.all([
-    client.query<{ issuer: string; verified_at: Date | null; last_login_at: Date | null }>(
-      `SELECT issuer, verified_at, last_login_at FROM customer_identities WHERE store_id=$1 AND customer_id=$2`, [storeId, customerId]),
-    client.query<{ purpose: string; granted: boolean; source: string; version: number; created_at: Date }>(
-      `SELECT purpose::text, granted, source::text, version, created_at FROM consent_records WHERE store_id=$1 AND customer_id=$2 ORDER BY created_at`, [storeId, customerId]),
-    client.query<{ memory_id: string; memory_key: string; value: string; scope: string; subject: string; polarity: string; provenance: string; status: string; version: number; observed_at: Date; expires_at: Date | null }>(
+  const identities = await client.query<{ issuer: string; verified_at: Date | null; last_login_at: Date | null }>(
+      `SELECT issuer, verified_at, last_login_at FROM customer_identities WHERE store_id=$1 AND customer_id=$2`, [storeId, customerId]);
+  const consents = await client.query<{ purpose: string; granted: boolean; source: string; version: number; created_at: Date }>(
+      `SELECT purpose::text, granted, source::text, version, created_at FROM consent_records WHERE store_id=$1 AND customer_id=$2 ORDER BY created_at`, [storeId, customerId]);
+  const memory = await client.query<{ memory_id: string; memory_key: string; value: string; scope: string; subject: string; polarity: string; provenance: string; status: string; version: number; observed_at: Date; expires_at: Date | null }>(
       `SELECT memory_id, memory_key, value, scope, subject, polarity, provenance, status, version, observed_at, expires_at
-       FROM customer_memory_records WHERE store_id=$1 AND customer_id=$2 AND status <> 'DELETED' ORDER BY created_at`, [storeId, customerId]),
-    client.query<{ memory_id: string; kind: string; ref: string }>(
+       FROM customer_memory_records WHERE store_id=$1 AND customer_id=$2 AND status <> 'DELETED' ORDER BY created_at`, [storeId, customerId]);
+  const evidence = await client.query<{ memory_id: string; kind: string; ref: string }>(
       `SELECT e.memory_id, e.kind, e.ref FROM customer_memory_evidence e JOIN customer_memory_records r
-         ON r.store_id=e.store_id AND r.memory_id=e.memory_id WHERE r.store_id=$1 AND r.customer_id=$2`, [storeId, customerId]),
-    client.query<{ shopify_order_gid: string; name: string; processed_at: Date; currency: string; total_amount: string; total_refunded_amount: string; financial_status: string | null; fulfillment_status: string }>(
+         ON r.store_id=e.store_id AND r.memory_id=e.memory_id WHERE r.store_id=$1 AND r.customer_id=$2`, [storeId, customerId]);
+  const orders = await client.query<{ shopify_order_gid: string; name: string; processed_at: Date; currency: string; total_amount: string; total_refunded_amount: string; financial_status: string | null; fulfillment_status: string }>(
       `SELECT shopify_order_gid, name, processed_at, currency, total_amount::text, total_refunded_amount::text, financial_status, fulfillment_status
-       FROM customer_orders WHERE store_id=$1 AND customer_id=$2 ORDER BY processed_at`, [storeId, customerId]),
-    client.query<{ currency: string; order_count: number; net_amount: string; model: string }>(
-      `SELECT currency, order_count, net_amount::text, model FROM customer_metrics WHERE store_id=$1 AND customer_id=$2`, [storeId, customerId]),
-    client.query<{ kind: string; ref: string | null; occurred_at: Date }>(
-      `SELECT kind, ref, occurred_at FROM customer_timeline WHERE store_id=$1 AND customer_id=$2 ORDER BY occurred_at LIMIT 1000`, [storeId, customerId]),
-    client.query<{ request_id: string; type: string; status: string; created_at: Date }>(
-      `SELECT request_id, type::text, status::text, created_at FROM privacy_requests WHERE store_id=$1 AND customer_id=$2 ORDER BY created_at`, [storeId, customerId]),
-  ]);
+       FROM customer_orders WHERE store_id=$1 AND customer_id=$2 ORDER BY processed_at`, [storeId, customerId]);
+  const metrics = await client.query<{ currency: string; order_count: number; net_amount: string; model: string }>(
+      `SELECT currency, order_count, net_amount::text, model FROM customer_metrics WHERE store_id=$1 AND customer_id=$2`, [storeId, customerId]);
+  const timeline = await client.query<{ kind: string; ref: string | null; occurred_at: Date }>(
+      `SELECT kind, ref, occurred_at FROM customer_timeline WHERE store_id=$1 AND customer_id=$2 ORDER BY occurred_at LIMIT 1000`, [storeId, customerId]);
+  const requests = await client.query<{ request_id: string; type: string; status: string; created_at: Date }>(
+      `SELECT request_id, type::text, status::text, created_at FROM privacy_requests WHERE store_id=$1 AND customer_id=$2 ORDER BY created_at`, [storeId, customerId]);
   return {
     format: 'vaarg-customer-export-v1',
     generatedAt: now.toISOString(),

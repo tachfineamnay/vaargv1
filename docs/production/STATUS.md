@@ -213,3 +213,7 @@ FL11 delivers MKT-02/03/04 and AC-19/20/21/23/29 on the FL10 foundations:
 eslint clean on shared/persistence/api/worker/web. Real provider sends, live
 Svix webhooks and a live Hatchet engine run = NOT_RUN/SKIPPED (no real emails,
 no paid APIs). Hermes stays disabled. See [FL11 validation](missions/FL11/VALIDATION.md).
+
+## STABILIZATION — en cours (2026-11-29)
+
+Base `8b723c93dbe1ff9ad00e4aef67f3600439c8785a`. Corrections locales de sécurité et de fiabilité livrées en cours de validation : consentement et reprise marketing, isolation des hôtes, chiffrement des destinataires, configuration Compose et états d'erreur. Tests PostgreSQL et Valkey locaux avec données synthétiques ; fournisseurs réels, checkout, email, Hermes et déploiement non certifiés. L'inscription newsletter publique reste indisponible jusqu'à une livraison de confirmation contrôlée côté serveur. L'audit global, les parcours navigateur complets et les gates AC-01–AC-30 restent incomplets : NO_GO V1 complète. Voir `missions/STABILIZATION/` pour preuves et prochaine action exacte. Aucun déploiement autorisé par ce statut.
