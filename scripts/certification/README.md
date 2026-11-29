@@ -1,6 +1,5 @@
-# P00 local certification
+# Local checks
 
-- `certify.sh` — runs frozen install, lint, typecheck, tests and builds, writing an evidence log to `docs/production/missions/P00/evidence/`.
-- `smoke.mjs` — probes a running API (`/health/live`, `/health/ready`, `/version`) and web SSR root. Set `API_SMOKE_URL` / `WEB_SMOKE_URL` to target non-default ports.
+`pnpm certify` runs the portable Node runner: frozen install, dependency-ordered workspace build, lint, typecheck and tests. No Bash/WSL/Turbo required. Console output gives SHA, commands, exit codes and timings; save it locally if useful. A failure exits nonzero. Skipped integration tests are not passes.
 
-Docker and live-provider gates (real PostgreSQL/Valkey/Shopify/AI) are executed by the external certification harness; these scripts prove the local source gate only.
+`pnpm smoke` checks running API/web (set API_SMOKE_URL / WEB_SMOKE_URL as required). Live integrations and full release certification remain separate gates.

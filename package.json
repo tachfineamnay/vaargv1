@@ -18,7 +18,7 @@
     "test": "turbo run test",
     "test:watch": "turbo run test:watch",
     "smoke": "node scripts/certification/smoke.mjs",
-    "certify": "bash scripts/certification/certify.sh",
+    "certify": "node scripts/certification/certify.mjs",
     "db:up": "docker compose -f docker-compose.dev.yml up -d",
     "db:up:prod": "docker compose -f docker-compose.prod.yml up -d",
     "db:down": "docker compose -f docker-compose.dev.yml down",

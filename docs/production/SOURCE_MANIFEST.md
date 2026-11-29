@@ -11,3 +11,5 @@ The hashes below identify the exact original documents at bootstrap commit `b094
 Git blob IDs respectively: 4adefb0d210f692fce767ac3d78a693a10aa8991, 8370c35bf78cf020f9e5ab61c08a7413325d9c98, fbd7c103475a77fd7fb03156729aa39213860a95.
 
 Validate locally with git hash-object or sha256sum (PowerShell Get-FileHash -Algorithm SHA256). Keep originals intact; approved revisions must be versioned and manifest updated, not silently modified.
+
+2026-11-29: owner-authorized simplification of execution rules. ROADMAP sections 1–3 and 7–8 simplified; mission specifications and coverage matrix preserved. P00 prompt retired; originals and prior revisions remain in Git. PRD unchanged.

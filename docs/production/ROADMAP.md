@@ -4,50 +4,17 @@
 
 Référence normative : `VAARG_V1_PRD_INDUSTRIEL_v1.0.md` (sections 0–16, AC-01 à AC-30). Ce plan transforme le PRD en missions de code ; il ne remplace ni le PRD ni le design existant. Aucun développement, accès fournisseur ou test n'est attesté par ce plan. Les identifiants P00–P11, leurs dépendances et le protocole de transmission sont des choix d'organisation sous mandat technique.
 
-## 1. Doctrine BUILD FIRST
+## 1. Exécution
 
-- Un dépôt, une V1, des incréments intégrés. Pas de projet de démonstration ni de refonte graphique. Conserver les maquettes réelles lorsqu'elles sont disponibles. Une seconde configuration fictive sert uniquement à prouver la portabilité et l'isolation, pas à construire un SaaS multi-marchands.
-- Arena produit tout le code P00–P11 et les tests qu'il peut exécuter. Codex intervient après la campagne pour corriger, intégrer et certifier localement. Les capacités d'Arena doivent être vérifiées.
-- Cycle : lire → implémenter un incrément → exécuter tests disponibles → corriger → checkpoint → transférer → test live local. Pas de CI externe. Pas de push, merge, déploiement ou changement de domaine sans autorisation explicite.
-- Une mission bloquée par un service externe continue sur ses tâches indépendantes, avec états d'indisponibilité et tests de contrat. Les fixtures sont explicitement fictives ; jamais de prix ou commande inventés en production. Les critères réels dépendants restent BLOCKED/NOT_RUN.
-- Pas de fallback IA payant implicite. Aucune clé dans Arena, Git, prompts, screenshots ou artefacts ; injection serveur locale via secrets. Utiliser des données synthétiques dans Arena, aucun export client réel ni transcript privé.
+[AGENTS.md](../../AGENTS.md) est la règle d'exécution actuelle. Un dépôt, une V1. Développer et corriger directement l'objectif autorisé, avec des tests ciblés. Arena ou Codex selon le besoin, sans dépendance à un outil de navigation ou à un agent particulier. Aucun checkpoint ou protocole de transfert obligatoire. Continuer les travaux indépendants si un accès externe manque.
 
-## 2. Source de vérité et persistance anti-compression (OBLIGATOIRE)
-Révision procédurale du 26 novembre 2026 : cinq fichiers de suivi et preuves, sans document ni étape de transfert distincte. PROGRESS contient l'action suivante, les commandes de reprise et les blocages. Les critères produit et gates restent inchangés.
+## 2. Références
 
-Chaque mission utilise des fichiers réels dans la sandbox du dépôt, pas seulement des messages de chat. Chemins relatifs, adaptés à l'environnement réellement disponible :
+PRD : périmètre et critères AC-01–AC-30 inchangés. STATUS : état actuel. Les anciens rapports de mission sont des preuves historiques consultables au besoin, non des instructions actives.
 
-```
-AGENTS.md                         # règles de travail et reprise (préserver l'existant)
-docs/product/PRD.md               # copie exacte du PRD v1.0
-docs/production/ROADMAP.md         # copie exacte de ce plan
-docs/production/STATUS.md          # tableau global P00–P11 et SHA courant
-docs/production/missions/Pxx/
-  MISSION.md                      # scope, invariants, critères, source SHA
-  TASKS.md                        # checklist exhaustive, IDs et dépendances
-  PROGRESS.md                     # checkpoint courant, changements, suite
-  DECISIONS.md                    # arbitrages, justification, impact PRD
-  VALIDATION.md                   # commandes, sorties, statuts, preuves
-  evidence/                       # preuves expurgées, petites et reproductibles
-```
+## 3. Validation
 
-**Protocole d'exécution :**
-1. Avant toute modification : vérifier `pwd`, `git status`, `git rev-parse HEAD` si dépôt existant, lire AGENTS.md, PRD, ROADMAP, STATUS et fichiers de la mission. Ne jamais écraser les changements de l'utilisateur. Si nouveau dépôt, le dire et initialiser seulement si P00 le permet. Si fichiers normatifs absents, demander leur transfert plutôt que les reconstituer approximativement.
-2. Écrire MISSION et TASKS avant le code. Décomposer en petites tâches numérotées et noter les préconditions. Les critères PRD ne peuvent être abaissés sans décision explicite. Préserver les sections sources exactes et le hash du PRD.
-3. Avant chaque tâche, relire les fichiers de mission et le code touché. Après chaque tâche, même après échec : mettre à jour TASKS et PROGRESS, DECISIONS si nécessaire, VALIDATION si un test a été lancé. Marquer les tâches prouvées seulement. Noter l'action suivante exacte, les fichiers concernés et les blocages.
-4. Après compression de contexte, interruption ou changement d'agent : ne pas se fier au souvenir du chat. Relire fichiers et diff Git, recouper l'état réel ; si contradiction, reprendre l'état réel et documenter la correction. Ne pas recommencer depuis zéro.
-5. À la fin d'un incrément, compléter PROGRESS avec SHA de base, SHA livré si commit possible, fichiers, migrations, commandes de reprise, dépendances exactes, preuve et prochain pas. Commit local cohérent si autorisé ; aucun push automatique. Le fichier ne peut contenir le hash de son propre commit : donner le SHA final dans le rapport de sortie ou un manifeste externe.
-6. Si Git ou téléchargement n'est pas disponible : remettre un patch ou snapshot téléchargeable si l'environnement le permet, avec manifeste des fichiers modifiés/supprimés et checksum SHA-256. Sinon déclarer transfert BLOCKED et fournir les éléments effectivement exportables. Ne pas prétendre avoir transféré le code. Ne jamais inclure `.env`, tokens, données client, node_modules ou caches de build dans l'archive.
-
-La sandbox peut perdre son état entre sessions : exporter les checkpoints et les réintégrer au dépôt local après chaque mission. Une réponse en prose ne remplace pas un artefact. Pas de suppression de fichiers existants non liée à la mission, pas de `git reset --hard`, clean destructif ou force-push.
-
-## 3. Statuts et preuves
-
-- `PASS_REAL` : test exécuté contre les composants réels nécessaires au scénario, avec preuve. Un test unitaire réel prouve l'unité, pas Shopify réel.
-- `PASS_SIMULATED` : test exécuté contre des fixtures ou doubles déclarés ; ne lève pas un gate réel.
-- `FAIL` : résultat négatif observé. `BLOCKED` : prérequis absent ou accès indisponible. `NOT_RUN` : non exécuté.
-- Tâches de code : `TODO`, `IN_PROGRESS`, `IMPLEMENTED`, `VERIFIED`, `BLOCKED`. `IMPLEMENTED` ne signifie pas certifié. Mission : `DELIVERED_FOR_INTEGRATION`, `VERIFIED_LOCAL`, `BLOCKED` ou `FAIL` ; seule la recette finale permet GO production.
-- VALIDATION : ID tâche/AC, portée et environnement, commande exacte, code de retour, résultat, chemin preuve, SHA testé, limitation. Ne pas inventer de sorties. Un test qui ne tourne pas faute de Docker reste non exécuté/bloqué ; il est rejoué par l'agent local.
+PASS_REAL, PASS_SIMULATED, FAIL, BLOCKED et NOT_RUN gardent leur sens. Ne pas confondre implémentation, validation locale et autorisation de production. La certification complète se fait au gate prévu, sans imposer sa répétition à chaque correction.
 
 ## 4. Missions (un seul codebase, incréments intégrables)
 
@@ -165,27 +132,10 @@ Chemin de référence : P00 → P01 → P02 → P03 → P04 → P05 → P06 → 
 | Docker/Coolify/ressources/S3 | P10/P11 | Recette locale selon capacités, déploiement bloqué |
 | Politique de données et accord marchand | P11 | NO-GO trafic réel concerné |
 
-## 7. Prompt universel Arena (à joindre à chaque mission)
+## 7. Livraison
 
-Utiliser le fichier `VAARG_V1_ARENA_P00_START.md` pour la première mission. Pour les suivantes, conserver son protocole commun, remplacer uniquement le bloc de mission par la section Pxx correspondante de ce plan. Ne pas donner une seule instruction « build everything ». Le prompt est en anglais pour les IDE ; le rapport utilisateur peut rester en français.
+Le [prompt réutilisable](prompts/NEXT.md) est facultatif. Livrer le code, les vérifications pertinentes et les blocages réels. Pas de déploiement, envoi réel ou achat non autorisé.
 
-**Entrées pour chaque agent :** PRD, ROADMAP, état Git courant ou snapshot exact, fichiers de mission/checkpoint, maquettes si pertinentes. Les références doivent être réellement disponibles dans sa sandbox. Ne pas introduire de nouveaux choix de produit sans demande.
+## 8. Certification et mise en production
 
-**Retour terminal court attendu :**
-```
-MISSION / SOURCE_SHA / DELIVERED_SHA (or NO_GIT)
-STATUS / IMPLEMENTED_TASKS / REMAINING_TASKS
-TESTS_REAL / TESTS_SIMULATED / FAIL / BLOCKED / NOT_RUN
-ARTIFACT_OR_PATCH / CHECKPOINT_PATHS
-NEXT_EXACT_ACTION / EXTERNAL_BLOCKERS
-```
-Le détail reste dans les fichiers. Le rapport de chat ne doit pas consommer le budget de code.
-
-## 8. Intégration locale et recette finale
-
-Codex, après P11 : lire les checkpoints, vérifier SHA et diff, intégrer sans écraser le travail local, exécuter les commandes en attente sur Docker et services autorisés, corriger les défauts identifiés, mettre à jour les preuves. Audit indépendant du diff et des invariants, répéter les tests critiques, refuser les PASS sans preuve ; rapporter les écarts et leur impact avant validation. En cas de conflit, réconcilier le code, ne pas appliquer aveuglément une archive plus ancienne. Ne pas utiliser un service externe sans les secrets et droits autorisés, ni remplacer l'intégration par un mock en production.
-
-GO lancement du développement : P00 peut commencer dès disponibilité du PRD et du plan. GO mise en production : seulement après P10/P11 et validation explicite ; aucune échéance ou disponibilité garantie. Les étapes restantes de certification détaillée sont à formaliser et automatiser lors de P10. Un lancement limité à la vitrine nécessite un arbitrage de périmètre explicite ; il n'est pas un GO V1 complète.
-
----
-**VAARG̈ OS — Industrial Adaptive Commerce**
+Appliquer [CERTIFICATION.md](CERTIFICATION.md) et les critères PRD aux étapes prévues. Corriger les défauts réels, préserver les preuves réutilisables, vérifier les intégrations autorisées. Aucun GO production complet sans les critères et l'accord requis. La stabilisation locale et FAST LIVE restent distincts de la certification finale.

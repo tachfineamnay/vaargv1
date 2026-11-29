@@ -1,6 +1,6 @@
 # Certification policy — local / self-hosted
 
-Status: requirements only; no gate executed. PRD §13 AC-01–AC-30 and roadmap mission mapping remain normative. P10 must turn this policy into reproducible scripts and a complete evidence matrix; P11 requires owner authorization.
+Release requirements, not per-task development prerequisites. PRD §13 AC-01–AC-30 remain normative. See STATUS.md for current evidence. Missing external gates do not prevent independent implementation or local correction. P11 requires owner authorization.
 
 | Gate | Evidence required |
 |---|---|
