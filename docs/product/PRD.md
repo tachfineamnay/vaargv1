@@ -6,7 +6,7 @@
 **Signature :** VAARG̈ OS  
 **Statut :** spécification de conception ; aucune certification d'implémentation ni autorisation de mise en production implicite.
 
-## 0. Instructions de lecture et de réalisation
+## 0. Périmètre et décisions
 
 Ce PRD consolide les décisions prises pendant le cadrage VAARG V1 et les arbitrages techniques délégués au concepteur. Il remplace les propositions antérieures contradictoires pour la V1, notamment l'exclusion initiale du swarm et le report de la mémoire client. Il ne remplace pas les PRD A/C/D de VAARG̈ OS.
 
@@ -15,7 +15,7 @@ Ce PRD consolide les décisions prises pendant le cadrage VAARG V1 et les arbitr
 - **À VÉRIFIER** : accès Shopify réel, droits clients/commandes, gravure, identité post-achat, design de référence exact, modèles autorisés, comportement de Hermes et des SDK sur les versions installées, ressources d'hébergement.
 - **HORS V1** : usine de génération et publication de boutiques, SaaS multi-marchands complet, autre moteur de commerce, facturation SaaS, autonomie illimitée.
 
-Les IDE ne doivent pas inventer un accès externe ni une preuve de test. Une fonctionnalité simulée doit être identifiée comme telle. Un blocage externe ne justifie pas l'abandon des travaux indépendants, mais interdit la certification du parcours concerné. Ne pas pousser, fusionner ou basculer le domaine de production sans instruction explicite. Les travaux sont locaux ou auto-hébergés, sans CI externe imposée.
+Ce document décrit le produit, pas les procédures des agents de développement. Les résultats de tests réels et simulés restent distincts.
 
 ## 1. Vision, objectifs et utilisateurs
 
@@ -402,9 +402,9 @@ Chaque scénario doit avoir test reproductible, préconditions, commande, résul
 
 **NO-GO complet** si parcours commercial, identité, isolation, autorisations de données, consentement/envoi, confinement Hermes, migration/restauration, intégrité des commandes ou autres exigences critiques restent FAIL/BLOCKED/NOT_RUN. Les fonctionnalités dépendantes de droits absents doivent être désactivées ; toute réduction explicite du périmètre exige validation du fondateur. Une simulation ne lève jamais un gate réel. Les éventuelles dérogations non critiques sont documentées avec responsable, échéance et impact.
 
-## 14. Livrables attendus du développement
+## 14. Livraison
 
-Dépôt TypeScript, contrats versionnés, migrations, documentation des ports, catalogue A2UI, prompts/politiques agents, seeds clairement fictifs, configurations et Docker Compose reproductibles, script de certification locale, rapport de tests, runbooks d'exploitation, sauvegarde/restauration, plan rollback, guide marchand et guide d'accès Shopify. Les missions détaillées et prompts IDE, ainsi que la procédure exécutable de certification, seront les deux prochains dossiers ; ne pas démarrer automatiquement le code depuis ce PRD.
+Code fonctionnel, configuration reproductible, tests utiles et documentation d'exploitation nécessaire (déploiement, sauvegarde/restauration, rollback, Shopify et guide marchand).
 
 ## 15. Registre des points à confirmer
 

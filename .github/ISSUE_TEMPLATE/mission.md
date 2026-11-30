@@ -1,12 +1,8 @@
 ---
-name: Mission
-about: Authorized implementation or correction
+name: Task
+about: Implementation or correction
 title: ""
 labels: ""
 ---
 
 Objective:
-Relevant acceptance criteria:
-Remaining blockers (if any):
-
-No secrets or personal data.

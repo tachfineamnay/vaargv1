@@ -1,30 +1,25 @@
-# VAARG V1 — Industrial Adaptive Commerce
+# VAARG V1
 
-Adaptive international Shopify storefront with agentic experience, customer memory, CRM, support and marketing. Shopify remains the commerce authority.
+Adaptive commerce storefront with Shopify, customer memory, CRM, support and marketing.
 
-**Current phase:** FL01–FL11 integrated in source; stabilization ongoing. Production NO_GO. See [current status](docs/production/STATUS.md).
+## Run locally
 
-## Work
-
-- [AGENTS.md](AGENTS.md): single concise execution policy.
-- [PRD](docs/product/PRD.md): requirements and acceptance criteria.
-- [Roadmap](docs/production/ROADMAP.md): product missions.
-- [Configuration](docs/production/CONFIGURATION.md) and [deployment](deploy/README.md).
-- [Certification](docs/production/CERTIFICATION.md) and [security](SECURITY.md).
-
-## Local commands
-
-Use the pinned pnpm version and supported Node runtime.
+Use Node and pnpm versions in package.json; configure .env from .env.example.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm build
-pnpm lint
-pnpm typecheck
-pnpm test
-pnpm certify
+pnpm db:up
+pnpm dev
 ```
 
-For targeted work use `pnpm --filter @vaarg/api test` or the relevant workspace. If Turbo is unavailable, direct workspace commands work without it (build dependencies first): `pnpm -r --workspace-concurrency=1 run build`. The portable certification runner does not require Bash, WSL or Turbo. Source checks do not certify live provider integrations.
+Run relevant workspace tests, build, lint or typecheck as needed. Optional full source check: `pnpm certify`. Running services: `pnpm smoke`.
 
-Public repository: no real secrets or customer data. No hosted CI or unapproved external effects.
+## Useful references
+
+- [Agent instructions](AGENTS.md)
+- [Product requirements](docs/product/PRD.md) and [design](docs/product/DESIGN.md)
+- [Current priorities](docs/production/ROADMAP.md) and [status](docs/production/STATUS.md)
+- [Deploy](deploy/README.md), [configuration](docs/production/CONFIGURATION.md), [commerce configuration](docs/production/COMMERCE_CONFIGURATION.md), [email](docs/production/MARKETING_EMAIL_OPS.md)
+- [Release checks](docs/production/CERTIFICATION.md), [security](SECURITY.md)
+
+Historical missions and reports are available in [Git history](https://github.com/tachfineamnay/vaargv1/tree/8584263d85d07e743db6e36150e35756cdf7f9b9/docs/production), not in the active development tree.

@@ -10,4 +10,4 @@ Store ID and configuration are first-class. Prove isolation with two synthetic s
 
 Rationale: product continuity, low latency, explicit authority, recoverable workflows, independent commerce and AI adapters. Alternatives deferred: Kubernetes, autonomous unbounded swarm, extra vector DB, separate microservices, custom checkout. Exact versions, performance, licensing and external permissions remain verification gates.
 
-Normative detail: [PRD](../product/PRD.md). New material architectural decisions require an ADR with context, alternatives, decision, consequences, validation and owner approval where scope changes.
+Normative detail: [PRD](../product/PRD.md). Use this as architecture reference, not a mandatory documentation workflow.
