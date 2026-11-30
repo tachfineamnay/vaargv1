@@ -1,5 +1,3 @@
-# Design handoff
+# Design reference
 
-Preserve the existing design direction: elegant compact explanatory header; immediately visible product-family Bento; modern heritage luxury, restrained Art Deco; classic navigation, discreet personal shopper, mobile-first. Scroll reveals progressively detailed content and adaptation only changes future/relevant regions without moving the currently read section.
-
-Source of scope: PRD section 2 (UX-01–06). Existing mockups and exact brand assets are not included in this repository bootstrap. Ask the owner to provide the actual design references before P03 fidelity review. Do not restart research, invent a final palette or treat mock prices/images as real. Build reusable tokens/components with synthetic fixtures until authorized assets are available. Verify accessibility, focus, reduced motion, responsive behavior and AI-off navigation.
+The approved Roaring 20s Paris visual source is [home-page-vaargv1](https://github.com/tachfineamnay/home-page-vaargv1/tree/e5464cb229ac6f6c7e148e93464a7358872aae0f). Reuse its components and layouts with VAARG's real data and functionality. Keep the premium visual identity, mobile experience, navigation without AI and shared adaptive/conversational context. See the PRD for product behavior.

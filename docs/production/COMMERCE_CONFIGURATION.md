@@ -10,7 +10,7 @@ configuration/evidence into this public repository. Synthetic fixtures under
 ## Contract
 
 The authoritative Zod contract is
-[`commerce-configuration.ts`](../../../../packages/shared/src/commerce-configuration.ts).
+[`commerce-configuration.ts`](../../packages/shared/src/commerce-configuration.ts).
 The environment value is an array of store-scoped manifests:
 
 - `schemaVersion: 1`, exact configured store UUID, manifest `revision`, current `rules`.
@@ -90,5 +90,4 @@ revision records configuration packaging; rule revision + full definition pin ex
 4. Review EN/FR/DE merchant terminology and real browser/a11y flows, stale surfaces,
    market/session rotation, expiration, and checkout hostname configuration. DOM tests
    are not a real browser certification.
-5. Hermes inference/delegation stays disabled. Configuration does not authorize provider
-   calls, purchases, deployment, CI, FL09 or additional capabilities.
+5. Enable only the merchant-approved commerce configuration.

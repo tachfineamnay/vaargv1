@@ -1,8 +1,0 @@
-# Decisions
-Use fresh isolated Docker resources and synthetic endpoints for provider and Shopify traffic.
-
-- Keep inference and delegation disabled while the preventive provider boundary is missing. The native provider-profile request header hook is memoized. The delegation strategy's route method can refuse a route before spawning but receives model-provided task data and routing config. It does not carry the authoritative parent or generated child identity. The observer callbacks provide no enforcement.
-- Use Docker's internal isolated bridge mode for both address families. This removes the host's bridge address while allowing Hermes to talk to the VAARG API on the isolated network.
-- Use the existing official Hatchet TypeScript SDK and the deployment's separate REST and gRPC endpoint variables. The workflow worker and dispatcher bind the same durable execution row.
-
-Pinned source references are [ProviderProfile](https://github.com/NousResearch/hermes-agent/blob/8fc0374447313e276f6b9a2764bfc750190c966a/providers/base.py), [delegation implementation](https://github.com/NousResearch/hermes-agent/blob/8fc0374447313e276f6b9a2764bfc750190c966a/tools/delegate_tool.py), [turn control hook](https://github.com/NousResearch/hermes-agent/blob/8fc0374447313e276f6b9a2764bfc750190c966a/agent/turn_context.py) and [dependency overrides](https://github.com/NousResearch/hermes-agent/blob/8fc0374447313e276f6b9a2764bfc750190c966a/pyproject.toml). The request observer cannot control forwarding. The child builder creates the child and attaches it to the parent before notifying the start observer.
