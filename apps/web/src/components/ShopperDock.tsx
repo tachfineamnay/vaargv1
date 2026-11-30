@@ -13,10 +13,10 @@ export function ShopperDock(): ReactElement | null {
   if (!shopper) return null;
   return <StickyShopperDock isScrolled={false} isWorkspaceOpen={shopper.isOpen} onToggleWorkspace={shopper.toggle}
     onSendMessage={(message) => {
-      if (sending.current || shopper.isStreaming) return;
+      if (sending.current || shopper.isStreaming || shopper.isStarting) return;
       sending.current = true; shopper.open();
       void shopper.sendPrompt(message).finally(() => { sending.current = false; });
     }} starterPrompts={[]}
     inputLabel={t('shopper.inputLabel')} placeholder={t('shopper.placeholder')} toggleLabel={shopper.isOpen ? t('shopper.close') : t('shopper.trigger')}
-    sendLabel={t('shopper.send')} disabled={session?.view !== 'active' || shopper.isStreaming} />;
+    sendLabel={t('shopper.send')} disabled={session?.view !== 'active' || shopper.isStreaming || shopper.isStarting} />;
 }

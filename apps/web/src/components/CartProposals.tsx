@@ -117,7 +117,7 @@ export function CartProposals() {
       </button>
       {state.identity === identity
         ? state.proposals.map((proposal) => (
-            <article key={proposal.proposalId}>
+            <article key={proposal.proposalId} className="rounded-xl border border-champagne/50 bg-ivory p-4 flex flex-col gap-3">
               <h3>{proposal.payload.command.type}</h3>
               {proposal.payload.configurationQuote ? (
                 <div>

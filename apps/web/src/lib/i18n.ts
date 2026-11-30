@@ -152,7 +152,16 @@ const en = {
   'prefs.purpose.marketing_push': 'Push notifications',
   'prefs.purpose.personalization': 'Personalization',
   'prefs.purpose.data_retention': 'Data retention',
-  'home.eyebrow': 'Storefront',
+  'archive.title': 'Archive collection',
+  'archive.unavailable': 'Archive collection unavailable',
+  'archive.gifts': 'Search results: gift boxes',
+  'archive.personalization': 'Search results: personalization',
+  'archive.description': 'Explore catalog search results for gift boxes and personalization.',
+  'home.eyebrow': 'Atelier',
+  'home.manifesto': 'The art of the object, made to',
+  'home.manifestoEmphasis': 'last.',
+  'home.intro': 'Explore the collection at your own pace or ask the Personal Shopper for guidance.',
+  'home.explore': 'Explore the collection',
   'home.categoriesTitle': 'Shop by collection',
   'home.recentTitle': 'Recently updated',
   'home.editorialTitle': 'From the workshop',
@@ -192,8 +201,8 @@ export type MessageKey = keyof typeof en;
 
 const dictionaries: Record<Locale, Partial<Record<MessageKey, string>>> = {
   en,
-  fr: { ...commercialFr, ...accountFr, ...merchantFr },
-  de: { ...commercialDe, ...accountDe, ...merchantDe },
+  fr: { ...commercialFr, ...accountFr, ...merchantFr, 'archive.title': 'Coffre d’Archives', 'archive.gifts': 'Résultats : coffrets cadeaux', 'archive.personalization': 'Résultats : personnalisation', 'archive.unavailable': 'Collection d’archives indisponible', 'archive.description': 'Découvrez les résultats du catalogue pour les coffrets cadeaux et la personnalisation.', 'home.manifesto': "L’art de l’objet, pensé pour", 'home.manifestoEmphasis': 'durer.', 'home.intro': "Flânez librement ou confiez votre recherche au Personal Shopper.", 'home.explore': "Parcourir l’exposition" },
+  de: { ...commercialDe, ...accountDe, ...merchantDe, 'archive.title': 'Archivkollektion', 'archive.gifts': 'Suchergebnisse: Geschenksets', 'archive.personalization': 'Suchergebnisse: Personalisierung', 'archive.unavailable': 'Archivkollektion nicht verfügbar', 'archive.description': 'Entdecken Sie Suchergebnisse für Geschenksets und Personalisierung.', 'home.manifesto': 'Die Kunst des Objekts, gemacht für', 'home.manifestoEmphasis': 'die Dauer.', 'home.intro': 'Entdecken Sie die Kollektion oder lassen Sie sich vom Personal Shopper beraten.', 'home.explore': 'Kollektion entdecken' },
 };
 
 export function t(

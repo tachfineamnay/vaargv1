@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { t } from '../lib/i18n';
 import { A2UiSurfaceRenderer } from './A2UiSurfaceRenderer';
+import { ConversationThread } from '../design-system/conversational/ConversationThread';
 import { useOptionalPersonalShopper } from './PersonalShopperProvider';
 import { useOptionalSession } from './SessionProvider';
 
@@ -77,7 +78,7 @@ export function PersonalShopperDrawer({ embedded = false }: { embedded?: boolean
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
     const trimmed = draft.trim();
-    if (!trimmed || shopper.isStreaming) return;
+    if (!trimmed || shopper.isStreaming || shopper.isStarting) return;
     setDraft('');
     void shopper.sendPrompt(trimmed);
   };
@@ -86,7 +87,7 @@ export function PersonalShopperDrawer({ embedded = false }: { embedded?: boolean
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       const trimmed = draft.trim();
-      if (!trimmed || shopper.isStreaming) return;
+      if (!trimmed || shopper.isStreaming || shopper.isStarting) return;
       setDraft('');
       void shopper.sendPrompt(trimmed);
     }
@@ -116,6 +117,7 @@ export function PersonalShopperDrawer({ embedded = false }: { embedded?: boolean
               type="button"
               className="btn btn--ghost shopper-drawer__icon-btn"
               data-testid="shopper-new-conversation"
+              disabled={shopper.isStarting}
               onClick={() => void shopper.startNewConversation()}
             >
               {t('shopper.newConversation')}
@@ -155,26 +157,10 @@ export function PersonalShopperDrawer({ embedded = false }: { embedded?: boolean
               </p>
             ) : null}
 
-            <ol className="shopper-messages" data-testid="shopper-message-list">
-              {shopper.messages.map((msg) => (
-                <li
-                  key={`${msg.sequence}-${msg.messageId}`}
-                  className={`shopper-msg shopper-msg--${msg.role}`}
-                  data-testid={`shopper-msg-${msg.role}`}
-                >
-                  <p className="shopper-msg__content">{msg.content}</p>
-                </li>
-              ))}
-
-              {shopper.streamingText ? (
-                <li
-                  className="shopper-msg shopper-msg--assistant shopper-msg--streaming"
-                  data-testid="shopper-streaming-message"
-                >
-                  <p className="shopper-msg__content">{shopper.streamingText}</p>
-                </li>
-              ) : null}
-            </ol>
+            <ConversationThread surface="light" messages={[
+              ...shopper.messages.map((msg) => ({ id: `${msg.sequence}-${msg.messageId}`, role: msg.role, text: msg.content })),
+              ...(shopper.streamingText ? [{ id: 'streaming', role: 'assistant' as const, text: shopper.streamingText, streaming: true }] : []),
+            ]} />
 
             {shopper.activeSteps.length > 0 ? (
               <div className="shopper-steps" data-testid="shopper-active-steps">
@@ -184,7 +170,7 @@ export function PersonalShopperDrawer({ embedded = false }: { embedded?: boolean
                   </span>
                 ))}
               </div>
-            ) : shopper.isStreaming && !shopper.streamingText ? (
+            ) : (shopper.isStreaming || shopper.isStarting) && !shopper.streamingText ? (
               <p className="shopper-status" data-testid="shopper-streaming-status">
                 {t('shopper.streaming')}
               </p>
@@ -283,7 +269,7 @@ export function PersonalShopperDrawer({ embedded = false }: { embedded?: boolean
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={onTextareaKeyDown}
             placeholder={t('shopper.placeholder')}
-            disabled={shopper.isStreaming}
+            disabled={shopper.isStreaming || shopper.isStarting}
             data-testid="shopper-input"
           />
           <div className="shopper-drawer__composer-actions">
@@ -300,7 +286,7 @@ export function PersonalShopperDrawer({ embedded = false }: { embedded?: boolean
               <button
                 type="submit"
                 className="btn"
-                disabled={!draft.trim()}
+                disabled={shopper.isStarting || !draft.trim()}
                 data-testid="shopper-send"
               >
                 {t('shopper.send')}

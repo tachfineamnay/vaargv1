@@ -35,12 +35,19 @@ export function NewsletterForm(): ReactElement {
     } catch { setStatus('error'); } finally { setBusy(false); }
   }
   return (
-    <form className="newsletter" onSubmit={(event) => void submit(event)}>
-      <h2>{text.title}</h2>
-      <label>{text.email}<input type="email" required maxLength={320} value={email} onChange={(event) => { setEmail(event.target.value); key.current = null; setStatus(null); }} /></label>
-      <label className="newsletter__consent"><input type="checkbox" required checked={consent} onChange={(event) => setConsent(event.target.checked)} />{text.consent}</label>
-      <button type="submit" disabled={busy}>{busy ? text.sending : text.submit}</button>
-      {status ? <p role={status === 'error' ? 'alert' : 'status'}>{text[status]}</p> : null}
-    </form>
+    <section id="lettres-atelier" aria-labelledby="newsletter-heading" className="newsletter-root rounded-xl bg-light-surface-container-low border border-light-outline-variant p-6 lg:p-gutter-xl">
+      <form onSubmit={(event) => void submit(event)} className="grid grid-cols-12 gap-gutter-lg items-start">
+        <div className="col-span-12 lg:col-span-5 flex flex-col gap-3">
+          <span className="font-label text-label-md text-light-secondary uppercase tracking-widest">Atelier</span>
+          <h2 id="newsletter-heading" className="font-display text-display-md font-semibold text-espresso text-balance">{text.title}</h2>
+        </div>
+        <div className="col-span-12 lg:col-span-7 flex flex-col gap-4">
+          <label className="flex flex-col gap-2 font-label text-label-md text-espresso">{text.email}<input type="email" required maxLength={320} value={email} className="w-full rounded-lg border border-light-outline-variant bg-ivory px-4 py-3 font-body text-body-md text-espresso" onChange={(event) => { setEmail(event.target.value); key.current = null; setStatus(null); }} /></label>
+          <label className="flex items-start gap-2 font-body text-body-md text-espresso"><input type="checkbox" required checked={consent} onChange={(event) => setConsent(event.target.checked)} />{text.consent}</label>
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1"><button className="btn" type="submit" disabled={busy}>{busy ? text.sending : text.submit}</button></div>
+          {status ? <p role={status === 'error' ? 'alert' : 'status'}>{text[status]}</p> : null}
+        </div>
+      </form>
+    </section>
   );
 }

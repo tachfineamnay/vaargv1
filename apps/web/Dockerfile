@@ -15,6 +15,7 @@ COPY packages/shared/tsconfig.json packages/shared/tsconfig.json
 COPY packages/shared/src packages/shared/src
 COPY apps/web/tsconfig.json apps/web/tsconfig.json
 COPY apps/web/next.config.mjs apps/web/next.config.mjs
+COPY apps/web/postcss.config.mjs apps/web/postcss.config.mjs
 COPY apps/web/next-env.d.ts apps/web/next-env.d.ts
 COPY apps/web/src apps/web/src
 RUN pnpm --filter @vaarg/web... build

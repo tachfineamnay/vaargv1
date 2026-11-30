@@ -55,7 +55,7 @@ export function AddToCart({
   );
 }
 
-export function CartContents(): ReactElement {
+export function CartContents({ layout = 'drawer' }: { layout?: 'drawer' | 'checkout' } = {}): ReactElement {
   const { t, formatMoney, statusText } = useCommerceI18n();
   const context = useOptionalCart();
   const [checkout, setCheckout] = useState<{
@@ -105,11 +105,12 @@ export function CartContents(): ReactElement {
         <p role="status">{statusText(cart.status)}</p>
       ) : null}
       {cart.status === 'READY' ? (
-        <>
-          <ul>
+        <div className={layout === 'checkout' ? 'grid grid-cols-12 gap-gutter-xl items-start' : 'flex flex-col gap-4'}>
+          <div className={layout === 'checkout' ? 'col-span-12 lg:col-span-7 flex flex-col gap-4' : ''}>
+          <ul className="flex flex-col gap-4 list-none p-0 m-0">
             {cart.lines.map((line) => (
-              <li key={line.lineRef}>
-                <Link
+              <li key={line.lineRef} className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-4 flex flex-col gap-3">
+                <Link className="font-headline text-title-lg text-espresso"
                   href={`/products/${line.handle}?variant=${encodeURIComponent(line.variantId)}`}
                 >
                   {line.title} — {line.variantTitle}
@@ -171,6 +172,8 @@ export function CartContents(): ReactElement {
               </li>
             ))}
           </ul>
+          </div>
+          <div className={layout === 'checkout' ? 'col-span-12 lg:col-span-5 rounded-xl bg-light-surface-container-low border border-light-outline-variant p-gutter-xl flex flex-col gap-4' : 'flex flex-col gap-4'}>
           <p>
             {t('cart.subtotal')}: {formatMoney(cart.subtotal)}
           </p>
@@ -230,7 +233,8 @@ export function CartContents(): ReactElement {
               {t('cart.continueCheckout')}
             </a>
           ) : null}
-        </>
+          </div>
+        </div>
       ) : null}
     </section>
   );
@@ -270,19 +274,14 @@ export function CartTrigger(): ReactElement | null {
           onCancel={() => setOpen(false)}
           onClose={() => setOpen(false)}
         >
-          <button
-            onClick={() => {
-              dialog.current?.close();
-              setOpen(false);
-            }}
-          >
-            {t('cart.close')}
-          </button>
-          <h2>{t('cart.title')}</h2>
-          <CartContents />
-          <Link href="/cart" onClick={() => setOpen(false)}>
-            {t('cart.view')}
-          </Link>
+          <div className="w-full bg-ivory text-espresso h-full flex flex-col">
+            <div className="p-6 border-b border-light-outline-variant flex items-center justify-between">
+              <h2 className="font-display text-headline-lg font-semibold text-espresso">{t('cart.title')}</h2>
+              <button type="button" aria-label={t('cart.close')} className="w-10 h-10 rounded-full bg-light-surface-container-low border border-light-outline-variant text-espresso flex items-center justify-center" onClick={() => { dialog.current?.close(); setOpen(false); }}>×</button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-6 flex flex-col gap-4"><CartContents /></div>
+            <div className="p-6 border-t border-light-outline-variant bg-light-surface-container-low"><Link href="/cart" onClick={() => setOpen(false)}>{t('cart.view')}</Link></div>
+          </div>
         </dialog>
       ) : null}
     </>

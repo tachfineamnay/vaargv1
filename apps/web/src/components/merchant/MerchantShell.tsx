@@ -60,8 +60,8 @@ export function MerchantShell({ children }: { children: ReactNode }): ReactEleme
   const can = (permission: Permission) => granted.has(permission);
   return (
     <MerchantContext.Provider value={{ workspace, can }}>
-      <div className="merchant" data-testid="merchant-shell" data-role={workspace.role}>
-        <nav className="merchant-nav" aria-label={t('merchant.title')}>
+      <div className="merchant grid grid-cols-12 gap-gutter-xl items-start" data-testid="merchant-shell" data-role={workspace.role}>
+        <nav className="merchant-nav col-span-12 lg:col-span-3" aria-label={t('merchant.title')}>
           <ul>
             {NAV.filter((item) => can(item.permission)).map((item) => (
               <li key={item.href}>
@@ -79,7 +79,7 @@ export function MerchantShell({ children }: { children: ReactNode }): ReactEleme
             {t('merchant.logout')}
           </button>
         </nav>
-        <div className="merchant__body">{children}</div>
+        <div className="merchant__body col-span-12 lg:col-span-9">{children}</div>
       </div>
     </MerchantContext.Provider>
   );

@@ -59,6 +59,7 @@ export interface PersonalShopperContextValue {
   activeSteps: string[];
   activeRunId: string | null;
   isStreaming: boolean;
+  isStarting: boolean;
   isReconnecting: boolean;
   resyncedNotice: boolean;
   runtimeUnavailable: boolean;
@@ -112,6 +113,7 @@ export function PersonalShopperProvider({
   const [activeSteps, setActiveSteps] = useState<string[]>([]);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
+  const [isStarting, setIsStarting] = useState(false);
   const [isReconnecting, setIsReconnecting] = useState(false);
   const [resyncedNotice, setResyncedNotice] = useState(false);
   const [runtimeUnavailable, setRuntimeUnavailable] = useState(false);
@@ -121,6 +123,7 @@ export function PersonalShopperProvider({
   const [proposals, setProposals] = useState<ShopperProposalItem[]>([]);
 
   const streamAbortRef = useRef<AbortController | null>(null);
+  const pendingStart = useRef<{ sessionId: string } | null>(null);
   const activeSessionId =
     sessionState?.view === 'active' ? (sessionState.session?.sessionId ?? null) : null;
 
@@ -140,6 +143,7 @@ export function PersonalShopperProvider({
     setActiveSteps([]);
     setActiveRunId(null);
     setIsStreaming(false);
+    setIsStarting(false);
     setIsReconnecting(false);
     setResyncedNotice(false);
     setRuntimeUnavailable(false);
@@ -157,6 +161,7 @@ export function PersonalShopperProvider({
       controller.abort();
       streamAbortRef.current?.abort();
       streamAbortRef.current = null;
+      if (pendingStart.current?.sessionId === activeSessionId) pendingStart.current = null;
       generation.current = null;
     };
   }, [activeSessionId]);
@@ -287,6 +292,7 @@ export function PersonalShopperProvider({
       setActiveSteps([]);
       setIsStreaming(false);
       setActiveRunId(null);
+      if (streamAbortRef.current === controller) streamAbortRef.current = null;
     })();
   }, []);
 
@@ -294,75 +300,84 @@ export function PersonalShopperProvider({
     async (rawPrompt: string) => {
       const trimmed = rawPrompt.trim();
       const signal = sessionSignal();
-      if (!trimmed || !signal) return;
+      if (!trimmed || !signal || !activeSessionId || pendingStart.current?.sessionId === activeSessionId || (streamAbortRef.current && !streamAbortRef.current.signal.aborted)) return;
+      const start = { sessionId: activeSessionId };
+      pendingStart.current = start;
+      setIsStarting(true);
+      try {
+        setErrorBanner(null);
+        setActionNotice(null);
+        setRuntimeUnavailable(false);
 
-      setErrorBanner(null);
-      setActionNotice(null);
-      setRuntimeUnavailable(false);
+        let conv = conversation;
+        if (!conv) {
+          const created = await createConversation({ reuseActive: true }, signal);
+          if (signal.aborted) return;
+          if (!created.ok) {
+            setErrorBanner(created.error.message);
+            return;
+          }
+          if (created.data.sessionId !== activeSessionId) return;
+          conv = created.data;
+          setConversation(conv);
+        }
 
-      let conv = conversation;
-      if (!conv) {
-        const created = await createConversation({ reuseActive: true }, signal);
+        const idemKey = makeClientKey('turn');
+        const optimisticUserMsg: ConversationMessage = {
+          messageId: '00000000-0000-4000-8000-000000000000',
+          storeId: conv.storeId,
+          conversationId: conv.conversationId,
+          sessionId: conv.sessionId,
+          runId: null,
+          sequence: messages.length + 1,
+          role: 'user',
+          status: 'accepted',
+          content: trimmed,
+          structuredPayload: {
+            groundedProductRefs: [],
+            groundedVariantRefs: [],
+            proposalIds: [],
+            clarificationPrompt: null,
+            confirmationRequired: false,
+            experienceRevision: null,
+          },
+          contextVersion: conv.lastContextVersion,
+          correlationId: idemKey,
+          idempotencyKey: idemKey,
+          createdAt: new Date().toISOString(),
+        };
+        setMessages((prev) => [...prev, optimisticUserMsg]);
+
+        const started = await startConversationRun({
+          conversationId: conv.conversationId,
+          message: trimmed,
+          idempotencyKey: idemKey,
+        }, signal);
         if (signal.aborted) return;
-        if (!created.ok) {
-          setErrorBanner(created.error.message);
+
+        if (!started.ok) {
+          if (started.error.kind === 'unavailable' || started.error.kind === 'not_configured') {
+            setRuntimeUnavailable(true);
+          } else {
+            setErrorBanner(started.error.message);
+          }
           return;
         }
-        if (created.data.sessionId !== activeSessionId) return;
-        conv = created.data;
-        setConversation(conv);
-      }
 
-      const idemKey = makeClientKey('turn');
-      const optimisticUserMsg: ConversationMessage = {
-        messageId: '00000000-0000-4000-8000-000000000000',
-        storeId: conv.storeId,
-        conversationId: conv.conversationId,
-        sessionId: conv.sessionId,
-        runId: null,
-        sequence: messages.length + 1,
-        role: 'user',
-        status: 'accepted',
-        content: trimmed,
-        structuredPayload: {
-          groundedProductRefs: [],
-          groundedVariantRefs: [],
-          proposalIds: [],
-          clarificationPrompt: null,
-          confirmationRequired: false,
-          experienceRevision: null,
-        },
-        contextVersion: conv.lastContextVersion,
-        correlationId: idemKey,
-        idempotencyKey: idemKey,
-        createdAt: new Date().toISOString(),
-      };
-      setMessages((prev) => [...prev, optimisticUserMsg]);
-
-      const started = await startConversationRun({
-        conversationId: conv.conversationId,
-        message: trimmed,
-        idempotencyKey: idemKey,
-      }, signal);
-      if (signal.aborted) return;
-
-      if (!started.ok) {
-        if (started.error.kind === 'unavailable' || started.error.kind === 'not_configured') {
-          setRuntimeUnavailable(true);
-        } else {
-          setErrorBanner(started.error.message);
+        // Refresh canonical message list so optimistic ID is replaced cleanly
+        const activeBundle = await fetchActiveConversation(signal);
+        if (signal.aborted) return;
+        if (activeBundle.ok && activeBundle.data.conversation?.sessionId === activeSessionId) {
+          setMessages(activeBundle.data.messages);
         }
-        return;
-      }
 
-      // Refresh canonical message list so optimistic ID is replaced cleanly
-      const activeBundle = await fetchActiveConversation(signal);
-      if (signal.aborted) return;
-      if (activeBundle.ok && activeBundle.data.conversation?.sessionId === activeSessionId) {
-        setMessages(activeBundle.data.messages);
+        if (started.data.run.sessionId === activeSessionId) attachRunStream(started.data.run.runId, signal);
+      } finally {
+        if (pendingStart.current === start) {
+          pendingStart.current = null;
+          if (!signal.aborted) setIsStarting(false);
+        }
       }
-
-      if (started.data.run.sessionId === activeSessionId) attachRunStream(started.data.run.runId, signal);
     },
     [activeSessionId, attachRunStream, conversation, messages.length, sessionSignal],
   );
@@ -384,7 +399,7 @@ export function PersonalShopperProvider({
 
   const startNewConversation = useCallback(async () => {
     const signal = sessionSignal();
-    if (!signal) return;
+    if (!signal || pendingStart.current?.sessionId === activeSessionId) return;
     streamAbortRef.current?.abort();
     streamAbortRef.current = null;
     setIsStreaming(false);
@@ -443,65 +458,79 @@ export function PersonalShopperProvider({
     async (envelope: A2UiRendererActionEnvelope) => {
       const signal = sessionSignal();
       if (!activeSessionId || !signal) return;
-      setActionNotice(null);
-      setErrorBanner(null);
+      const guided = envelope.action.name === 'answer_guided_question' && Boolean(conversation);
+      if (guided && (pendingStart.current?.sessionId === activeSessionId || (streamAbortRef.current && !streamAbortRef.current.signal.aborted))) {
+        setActionNotice(t('shopper.streaming'));
+        return;
+      }
+      const start = guided ? { sessionId: activeSessionId } : null;
+      if (start) { pendingStart.current = start; setIsStarting(true); }
+      try {
+        setActionNotice(null);
+        setErrorBanner(null);
 
-      // Attach active conversationId for guided question replies when omitted
-      const enrichedEnvelope: A2UiRendererActionEnvelope =
-        envelope.action.name === 'answer_guided_question' &&
-        conversation &&
-        !envelope.action.context.conversationId
-          ? {
-              ...envelope,
-              action: {
-                ...envelope.action,
-                context: {
-                  ...envelope.action.context,
-                  conversationId: conversation.conversationId,
+        // Attach active conversationId for guided question replies when omitted
+        const enrichedEnvelope: A2UiRendererActionEnvelope =
+          envelope.action.name === 'answer_guided_question' &&
+          conversation &&
+          !envelope.action.context.conversationId
+            ? {
+                ...envelope,
+                action: {
+                  ...envelope.action,
+                  context: {
+                    ...envelope.action.context,
+                    conversationId: conversation.conversationId,
+                  },
                 },
-              },
-            }
-          : envelope;
+              }
+            : envelope;
 
-      const res = await dispatchControlledUiAction({
-        sessionId: activeSessionId,
-        envelope: enrichedEnvelope,
-        idempotencyKey: makeClientKey(`act-${envelope.action.name}`),
-      }, signal);
-      if (signal.aborted) return;
-
-      if (!res.ok) {
-        setErrorBanner(res.error.message);
-        return;
-      }
-
-      if (res.data.status === 'UNAVAILABLE_IN_CURRENT_PHASE') {
-        setActionNotice(res.data.message);
-        return;
-      }
-
-      if (res.data.compareProductIds && res.data.compareProductIds.length >= 2) {
-        compare.setIds(res.data.compareProductIds);
-      }
-      if (res.data.a2uiMessages && res.data.a2uiMessages.length > 0) {
-        setA2UiMessages(res.data.a2uiMessages as unknown as A2UiAgentToRendererMessage[]);
-      }
-      if (res.data.navigationHref) {
-        router.push(res.data.navigationHref);
-      }
-      if (res.data.submittedMessageId && conversation) {
-        const activeBundle = await fetchActiveConversation(signal);
-        if (signal.aborted) return;
-        if (activeBundle.ok && activeBundle.data.conversation?.sessionId === activeSessionId) {
-          setMessages(activeBundle.data.messages);
-        }
-        const followUp = await startConversationRun({
-          conversationId: conversation.conversationId,
-          triggerMessageId: res.data.submittedMessageId,
-          idempotencyKey: makeClientKey('guided-run'),
+        const res = await dispatchControlledUiAction({
+          sessionId: activeSessionId,
+          envelope: enrichedEnvelope,
+          idempotencyKey: makeClientKey(`act-${envelope.action.name}`),
         }, signal);
-        if (!signal.aborted && followUp.ok && followUp.data.run.sessionId === activeSessionId) {
-          attachRunStream(followUp.data.run.runId, signal);
+        if (signal.aborted) return;
+
+        if (!res.ok) {
+          setErrorBanner(res.error.message);
+          return;
+        }
+
+        if (res.data.status === 'UNAVAILABLE_IN_CURRENT_PHASE') {
+          setActionNotice(res.data.message);
+          return;
+        }
+
+        if (res.data.compareProductIds && res.data.compareProductIds.length >= 2) {
+          compare.setIds(res.data.compareProductIds);
+        }
+        if (res.data.a2uiMessages && res.data.a2uiMessages.length > 0) {
+          setA2UiMessages(res.data.a2uiMessages as unknown as A2UiAgentToRendererMessage[]);
+        }
+        if (res.data.navigationHref) {
+          router.push(res.data.navigationHref);
+        }
+        if (res.data.submittedMessageId && conversation) {
+          const activeBundle = await fetchActiveConversation(signal);
+          if (signal.aborted) return;
+          if (activeBundle.ok && activeBundle.data.conversation?.sessionId === activeSessionId) {
+            setMessages(activeBundle.data.messages);
+          }
+          const followUp = await startConversationRun({
+            conversationId: conversation.conversationId,
+            triggerMessageId: res.data.submittedMessageId,
+            idempotencyKey: makeClientKey('guided-run'),
+          }, signal);
+          if (!signal.aborted && followUp.ok && followUp.data.run.sessionId === activeSessionId) {
+            attachRunStream(followUp.data.run.runId, signal);
+          }
+        }
+      } finally {
+        if (start && pendingStart.current === start) {
+          pendingStart.current = null;
+          if (!signal.aborted) setIsStarting(false);
         }
       }
     },
@@ -520,6 +549,7 @@ export function PersonalShopperProvider({
       activeSteps,
       activeRunId,
       isStreaming,
+      isStarting,
       isReconnecting,
       resyncedNotice,
       runtimeUnavailable,
@@ -543,6 +573,7 @@ export function PersonalShopperProvider({
       handleA2UiAction,
       isOpen,
       isReconnecting,
+      isStarting,
       isStreaming,
       messages,
       proposals,

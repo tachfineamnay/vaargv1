@@ -16,14 +16,14 @@ export function ProductComparator({
   ids: string[];
 }): ReactElement {
   return (
-    <div className="comparator" data-testid="product-comparator">
-      <table>
+    <div className="comparator comparison-reference overflow-x-auto" data-testid="product-comparator">
+      <table className="w-full min-w-[460px] border-collapse">
         <caption className="sr-only">{t('compare.title')}</caption>
         <thead>
-          <tr>
-            <th scope="col">{t('compare.title')}</th>
+          <tr className="border-b border-light-outline-variant">
+            <th scope="col" className="font-label text-label-md text-light-on-surface-variant uppercase">{t('compare.title')}</th>
             {comparison.products.map((entry, index) => (
-              <th scope="col" key={`${entry.ref}-${index}`}>
+              <th scope="col" className="font-headline text-title-lg text-espresso" key={`${entry.ref}-${index}`}>
                 {entry.summary ? (
                   <Link href={`/products/${entry.summary.handle}`}>{entry.summary.title}</Link>
                 ) : (
@@ -36,10 +36,10 @@ export function ProductComparator({
         </thead>
         <tbody>
           {comparison.rows.map((row, rowIndex) => (
-            <tr key={`${row.label}-${rowIndex}`}>
-              <th scope="row">{row.label}</th>
+            <tr className="border-b border-light-outline-variant/60" key={`${row.label}-${rowIndex}`}>
+              <th scope="row" className="font-label text-label-md text-light-on-surface-variant">{row.label}</th>
               {row.values.map((value, columnIndex) => (
-                <td key={columnIndex}>{value ?? '—'}</td>
+                <td className="font-body text-body-md text-espresso" key={columnIndex}>{value ?? '—'}</td>
               ))}
             </tr>
           ))}

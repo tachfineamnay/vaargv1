@@ -921,3 +921,16 @@ main { max-width: 72rem; margin: 0 auto; padding: 0 1rem; }
 .atelier-configurator button:disabled { opacity: .5; cursor: not-allowed; }
 .atelier-opening--empty { grid-template-columns: 1fr; }
 .atelier-opening--empty .atelier-opening__intro { max-width: 40rem; }
+.atelier-cart-drawer { padding: 0; }
+.newsletter-root { flex: 1 1 100%; }
+@media (max-width: 800px) {
+  #liquid-header .site-header__actions { gap: .4rem; flex-wrap: nowrap; }
+  #liquid-header .shopper-trigger { padding: .45rem; }
+  #liquid-header .shopper-trigger > span:not(.shopper-trigger__dot):not(.shopper-trigger__pulse) { display: none; }
+}
+.atelier-reference h1, .atelier-reference h2, .atelier-reference p, .newsletter-root h2, .newsletter-root p { margin: 0; }
+.atelier-reference a, #liquid-header a { text-decoration: none; }
+.atelier-reference a.bg-espresso { color: var(--paper); }
+.comparison-reference th, .comparison-reference td { border: 0; border-bottom: 1px solid var(--border); padding: .75rem .5rem; vertical-align: middle; }
+.comparison-reference thead th { background: transparent; }
+.reference-mobile-nav a { color: var(--ink); text-decoration: none; }

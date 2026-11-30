@@ -180,8 +180,10 @@ export function ResourceView<T>({
 export function AccountPage({ children }: { children: ReactNode }): ReactElement {
   return (
     <AccountBoundary>
-      <AccountNav />
-      <div className="account-body">{children}</div>
+      <div className="grid grid-cols-12 gap-gutter-xl items-start">
+        <div className="col-span-12 lg:col-span-3"><AccountNav /></div>
+        <div className="account-body col-span-12 lg:col-span-9">{children}</div>
+      </div>
     </AccountBoundary>
   );
 }

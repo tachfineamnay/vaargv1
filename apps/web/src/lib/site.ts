@@ -32,4 +32,5 @@ export const NAVIGATION: NavigationItem[] = [
   { label: 'Search', href: '/search' },
   { label: 'Compare', href: '/compare' },
   { label: 'Salon Privé', href: '/salon-prive' },
+  { label: 'Coffre d’Archives', href: '/coffre-archives' },
 ];

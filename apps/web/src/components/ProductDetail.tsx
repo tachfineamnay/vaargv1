@@ -43,16 +43,16 @@ export function ProductDetail({
     available: summary.availableForSale,
   });
   return (
-    <div className="product-detail" data-testid="product-detail">
+    <div className="product-detail flex flex-col gap-8 lg:gap-section" data-testid="product-detail">
       <ProductViewReporter productRef={summary.id} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
       <nav className="product-detail__breadcrumb">
         <Link href="/products">← {t('product.backToProducts')}</Link>
       </nav>
-      <div className="product-detail__layout">
-        <ProductGallery images={detail.images} mediaCount={detail.mediaCount} />
-        <div className="product-detail__info">
-          <h1>{summary.title}</h1>
+      <div className="grid grid-cols-12 gap-gutter-xl items-start">
+        <div className="col-span-12 lg:col-span-7"><ProductGallery images={detail.images} mediaCount={detail.mediaCount} /></div>
+        <div className="col-span-12 lg:col-span-5 rounded-xl bg-light-surface-container-low border border-light-outline-variant p-gutter-xl flex flex-col gap-5">
+          <h1 className="font-display text-[28px] leading-[34px] sm:text-display-md font-bold text-espresso">{summary.title}</h1>
           <p className="card__meta">
             {summary.vendor}
             {summary.productType ? ` · ${summary.productType}` : ''}
