@@ -1,6 +1,9 @@
 import type { ReactElement } from 'react';
 import Link from 'next/link';
 import type { Section } from '../lib/composition';
+import type { CatalogV1ProductSummary } from '@vaarg/shared';
+import { BentoFeatureCard } from '../design-system/commerce/BentoFeatureCard';
+import { PriceDisplay } from './PriceDisplay';
 import { t } from '../lib/i18n';
 import { CategoryTileGrid } from './CategoryTile';
 import { CollectionGrid } from './CollectionCard';
@@ -35,15 +38,17 @@ function CommerceGrid({
   );
 }
 
-function renderSection(section: Section): ReactElement {
+function renderSection(section: Section, featured?: CatalogV1ProductSummary): ReactElement {
   switch (section.type) {
     case 'hero':
       return (
-        <>
-          <p className="eyebrow">{t('home.eyebrow')}</p>
-          <h1>{section.title}</h1>
-          <p className="hero__subtitle">{section.subtitle}</p>
-        </>
+        <div className={featured ? "atelier-opening" : "atelier-opening atelier-opening--empty"}>
+          <div className="atelier-opening__intro">
+            <div><p className="eyebrow">{t('home.eyebrow')}</p><h1>{section.title}</h1><p className="hero__subtitle">{section.subtitle}</p></div>
+            <div className="atelier-opening__actions"><Link className="atelier-primary" href="/collections">{t('home.viewCollections')} →</Link><Link className="atelier-secondary" href="/search">{t('search.title')}</Link></div>
+          </div>
+          {featured ? <BentoFeatureCard variant="flagship" href={`/products/${featured.handle}`} image={featured.image?.url} alt={featured.image?.altText ?? featured.title} kicker={featured.vendor} title={featured.title} price={<PriceDisplay priceMin={featured.priceMin} priceMax={featured.priceMax} />} /> : null}
+        </div>
       );
     case 'category-tiles':
       return (
@@ -151,14 +156,14 @@ function renderSection(section: Section): ReactElement {
 }
 
 /** Component registry: one wrapper with stable data attributes per section. */
-export function SectionRenderer({ section }: { section: Section }): ReactElement {
+export function SectionRenderer({ section, featured }: { section: Section; featured?: CatalogV1ProductSummary | undefined }): ReactElement {
   return (
     <section
       className={`section section--${section.type}`}
       data-section={section.type}
       data-section-id={section.id}
     >
-      {renderSection(section)}
+      {renderSection(section, featured)}
     </section>
   );
 }

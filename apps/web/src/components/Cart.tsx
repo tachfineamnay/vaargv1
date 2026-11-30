@@ -264,6 +264,7 @@ export function CartTrigger(): ReactElement | null {
       </button>
       {open ? (
         <dialog
+          className="atelier-cart-drawer"
           ref={dialog}
           aria-label={t('cart.title')}
           onCancel={() => setOpen(false)}

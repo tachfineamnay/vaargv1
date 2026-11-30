@@ -22,6 +22,7 @@ export function PersonalShopperTrigger(): ReactElement | null {
       type="button"
       className={`shopper-trigger ${shopper.isOpen ? 'shopper-trigger--active' : ''}`}
       data-testid="shopper-trigger"
+      aria-label={t('shopper.trigger')}
       aria-expanded={shopper.isOpen}
       aria-controls="vaarg-personal-shopper-drawer"
       onClick={() => shopper.toggle()}
@@ -35,7 +36,7 @@ export function PersonalShopperTrigger(): ReactElement | null {
   );
 }
 
-export function PersonalShopperDrawer(): ReactElement | null {
+export function PersonalShopperDrawer({ embedded = false }: { embedded?: boolean } = {}): ReactElement | null {
   const shopper = useOptionalPersonalShopper();
   const sessionState = useOptionalSession();
   const [draft, setDraft] = useState('');
@@ -45,7 +46,7 @@ export function PersonalShopperDrawer(): ReactElement | null {
   const isOpen = shopper?.isOpen ?? false;
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || embedded) return;
     inputRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -54,19 +55,19 @@ export function PersonalShopperDrawer(): ReactElement | null {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, shopper]);
+  }, [isOpen, shopper, embedded]);
 
   useEffect(() => {
     if (!isOpen) return;
     feedEndRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' });
   }, [
-    isOpen,
+    isOpen, embedded,
     shopper?.messages.length,
     shopper?.streamingText,
     shopper?.a2uiMessages.length,
   ]);
 
-  if (!shopper || !isOpen) {
+  if (!shopper || (embedded ? isOpen : !isOpen)) {
     return null;
   }
 
@@ -97,11 +98,11 @@ export function PersonalShopperDrawer(): ReactElement | null {
 
   return (
     <aside
-      id="vaarg-personal-shopper-drawer"
-      className="shopper-drawer"
+      id={embedded ? undefined : "vaarg-personal-shopper-drawer"}
+      className={embedded ? "shopper-drawer shopper-drawer--embedded" : "shopper-drawer"}
       data-testid="personal-shopper-drawer"
-      role="dialog"
-      aria-modal="false"
+      role={embedded ? "region" : "dialog"}
+      aria-modal={embedded ? undefined : "false"}
       aria-label={t('shopper.title')}
     >
       <header className="shopper-drawer__header">
@@ -120,7 +121,7 @@ export function PersonalShopperDrawer(): ReactElement | null {
               {t('shopper.newConversation')}
             </button>
           ) : null}
-          <button
+          {!embedded ? <button
             type="button"
             className="btn btn--ghost shopper-drawer__icon-btn"
             data-testid="shopper-close"
@@ -128,7 +129,7 @@ export function PersonalShopperDrawer(): ReactElement | null {
             onClick={() => shopper.close()}
           >
             ✕
-          </button>
+          </button> : null}
         </div>
       </header>
 
@@ -271,11 +272,11 @@ export function PersonalShopperDrawer(): ReactElement | null {
 
       {sessionId ? (
         <form className="shopper-drawer__composer" onSubmit={onSubmit}>
-          <label htmlFor="shopper-prompt-input" className="sr-only">
+          <label htmlFor={embedded ? "salon-prompt-input" : "shopper-prompt-input"} className="sr-only">
             {t('shopper.inputLabel')}
           </label>
           <textarea
-            id="shopper-prompt-input"
+            id={embedded ? "salon-prompt-input" : "shopper-prompt-input"}
             ref={inputRef}
             rows={2}
             value={draft}

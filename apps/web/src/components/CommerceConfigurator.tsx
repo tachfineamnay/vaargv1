@@ -73,7 +73,7 @@ export function CommerceConfigurator({
   const options = state?.binding === binding ? state.options : null;
   const rules = options?.rules.filter((r) => !kind || r.kind === kind) ?? [];
   return (
-    <section aria-label={kind ? t(`config.${kind}`) : t('config.title')}>
+    <section className="atelier-configurator" aria-label={kind ? t(`config.${kind}`) : t('config.title')}>
       <h3>{kind ? t(`config.${kind}`) : t('config.title')}</h3>
       <button
         type="button"

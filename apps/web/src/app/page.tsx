@@ -1,6 +1,7 @@
 import { Fragment, type ReactElement } from 'react';
 import { AdaptiveSectionBoundary } from '../components/AdaptiveSectionBoundary';
 import { SectionRenderer } from '../components/SectionRenderer';
+import { ShopperDock } from '../components/ShopperDock';
 import { createCatalogClient } from '../lib/catalog';
 import { buildHomeSections } from '../lib/composition';
 import { toStorefrontError } from '../lib/errors';
@@ -25,10 +26,11 @@ export default async function HomePage(): Promise<ReactElement> {
     <>
       {sections.map((section) => (
         <Fragment key={section.id}>
-          <SectionRenderer section={section} />
+          <SectionRenderer section={section} featured={section.type === 'hero' && results[1].status === 'fulfilled' ? results[1].value.items[0] : undefined} />
           {section.id === 'recent' ? <AdaptiveSectionBoundary /> : null}
         </Fragment>
       ))}
+      <ShopperDock />
     </>
   );
 }
