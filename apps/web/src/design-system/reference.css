@@ -1,0 +1,204 @@
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@source ".";
+
+@theme {
+  --color-espresso: #1C1917;
+  --color-burgundy: #5A232B;
+  --color-champagne: #B8965A;
+  --color-ivory: #FAF7F2;
+  --color-success: #5E8B68;
+  --color-warning: #B8965A;
+
+  --color-light-primary: #1C1917;
+  --color-light-on-primary: #FAF7F2;
+  --color-light-primary-container: #EDE6DA;
+  --color-light-on-primary-container: #1C1917;
+  --color-light-secondary: #8C6D3B;
+  --color-light-on-secondary: #FFFFFF;
+  --color-light-secondary-container: #F2ECE1;
+  --color-light-on-secondary-container: #5C4724;
+  --color-light-tertiary: #5A232B;
+  --color-light-on-tertiary: #FFFFFF;
+  --color-light-tertiary-container: #F4EAEA;
+  --color-light-on-tertiary-container: #5A232B;
+  --color-light-error: #BA1A1A;
+  --color-light-on-error: #FFFFFF;
+  --color-light-error-container: #FFDAD6;
+  --color-light-on-error-container: #93000A;
+  --color-light-background: #FAF7F2;
+  --color-light-on-background: #1C1917;
+  --color-light-surface: #FAF7F2;
+  --color-light-surface-dim: #EAE2D6;
+  --color-light-surface-bright: #FFFFFF;
+  --color-light-surface-container-lowest: #FFFFFF;
+  --color-light-surface-container-low: #F2ECE1;
+  --color-light-surface-container: #EAE2D6;
+  --color-light-surface-container-high: #E2D8C9;
+  --color-light-surface-container-highest: #D8CCB9;
+  --color-light-on-surface: #1C1917;
+  --color-light-surface-variant: #EAE2D6;
+  --color-light-on-surface-variant: #575049;
+  --color-light-outline: #8C8378;
+  --color-light-outline-variant: #DDD4C6;
+  --color-light-inverse-surface: #1C1917;
+  --color-light-inverse-on-surface: #FAF7F2;
+  --color-light-inverse-primary: #D4B47A;
+
+  --color-dark-primary: #D4B47A;
+  --color-dark-on-primary: #1C1917;
+  --color-dark-primary-container: #2C2724;
+  --color-dark-on-primary-container: #FAF7F2;
+  --color-dark-secondary: #D4B47A;
+  --color-dark-on-secondary: #1C1917;
+  --color-dark-secondary-container: #3B3329;
+  --color-dark-on-secondary-container: #F2ECE1;
+  --color-dark-tertiary: #9CD4A6;
+  --color-dark-on-tertiary: #00391A;
+  --color-dark-tertiary-container: #003B1B;
+  --color-dark-on-tertiary-container: #B7F0C1;
+  --color-dark-error: #FFB4AB;
+  --color-dark-on-error: #690005;
+  --color-dark-error-container: #93000A;
+  --color-dark-on-error-container: #FFDAD6;
+  --color-dark-background: #161412;
+  --color-dark-on-background: #F2ECE1;
+  --color-dark-surface: #161412;
+  --color-dark-surface-dim: #12100E;
+  --color-dark-surface-bright: #38332E;
+  --color-dark-surface-container-lowest: #100E0C;
+  --color-dark-surface-container-low: #1E1B18;
+  --color-dark-surface-container: #26221E;
+  --color-dark-surface-container-high: #302B26;
+  --color-dark-surface-container-highest: #3A342E;
+  --color-dark-on-surface: #F2ECE1;
+  --color-dark-surface-variant: #453E37;
+  --color-dark-on-surface-variant: #CEC5B8;
+  --color-dark-outline: #968D81;
+  --color-dark-outline-variant: #453E37;
+  --color-dark-inverse-surface: #F2ECE1;
+  --color-dark-inverse-on-surface: #1C1917;
+  --color-dark-inverse-primary: #8C6D3B;
+
+  --font-display: "Playfair", serif;
+  --font-headline: "Playfair", serif;
+  --font-title: "Voltaire", sans-serif;
+  --font-body: "Voltaire", sans-serif;
+  --font-label: "Voltaire", sans-serif;
+  --font-mono: "Spline Sans Mono", monospace;
+
+  --text-display-lg: 48px;
+  --text-display-lg--line-height: 54px;
+  --text-display-lg--letter-spacing: -0.5px;
+
+  --text-display-md: 36px;
+  --text-display-md--line-height: 42px;
+  --text-display-md--letter-spacing: -0.25px;
+
+  --text-headline-lg: 28px;
+  --text-headline-lg--line-height: 34px;
+  --text-headline-lg--letter-spacing: -0.15px;
+
+  --text-headline-md: 22px;
+  --text-headline-md--line-height: 28px;
+  --text-headline-md--letter-spacing: 0px;
+
+  --text-title-lg: 18px;
+  --text-title-lg--line-height: 24px;
+  --text-title-lg--letter-spacing: 0.2px;
+
+  --text-title-md: 16px;
+  --text-title-md--line-height: 22px;
+  --text-title-md--letter-spacing: 0.15px;
+
+  --text-body-lg: 16px;
+  --text-body-lg--line-height: 24px;
+  --text-body-lg--letter-spacing: 0.1px;
+
+  --text-body-md: 14px;
+  --text-body-md--line-height: 20px;
+  --text-body-md--letter-spacing: 0.1px;
+
+  --text-label-lg: 14px;
+  --text-label-lg--line-height: 18px;
+  --text-label-lg--letter-spacing: 0.4px;
+
+  --text-label-md: 12px;
+  --text-label-md--line-height: 16px;
+  --text-label-md--letter-spacing: 0.5px;
+
+  --text-mono-sm: 13px;
+  --text-mono-sm--line-height: 18px;
+  --text-mono-sm--letter-spacing: 0.2px;
+
+  --spacing-gutter-xs: 4px;
+  --spacing-gutter-sm: 8px;
+  --spacing-gutter-md: 16px;
+  --spacing-gutter-lg: 24px;
+  --spacing-gutter-xl: 32px;
+  --spacing-section: 80px;
+  --spacing-page-margin: 32px;
+
+  --radius-sm: 6px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+
+  --ease-state-change: cubic-bezier(0.2, 0, 0, 1);
+  --ease-surface-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-surface-exit: cubic-bezier(0.4, 0, 1, 1);
+
+  --duration-state-change: 150ms;
+  --duration-surface-enter: 280ms;
+  --duration-surface-exit: 180ms;
+}
+
+.material-symbols-outlined {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  line-height: 1 !important;
+  box-sizing: content-box;
+  overflow: hidden;
+  white-space: nowrap;
+  direction: ltr;
+  vertical-align: middle;
+}
+
+.liquid-glass-header {
+  background: linear-gradient(
+    135deg,
+    rgba(250, 247, 242, 0.84) 0%,
+    rgba(255, 255, 255, 0.74) 50%,
+    rgba(250, 247, 242, 0.82) 100%
+  );
+  box-shadow:
+    0 8px 30px -10px rgba(28, 25, 23, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  transition:
+    opacity 280ms cubic-bezier(0.16, 1, 0.3, 1),
+    background 280ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.liquid-glass-header.is-scrolled {
+  background: rgba(250, 247, 242, 0.95);
+  box-shadow:
+    0 10px 32px -10px rgba(28, 25, 23, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+.liquid-glass-header.is-scrolled:hover,
+.liquid-glass-header.is-scrolled:focus-within {
+  background: rgba(250, 247, 242, 0.99);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
