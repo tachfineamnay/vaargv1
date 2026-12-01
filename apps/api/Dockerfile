@@ -26,3 +26,8 @@ COPY --from=build --chown=node:node /deploy ./
 USER node
 EXPOSE 4111
 CMD ["node", "dist/main.js"]
+
+FROM runtime AS migrate
+CMD ["sh", "-c", "node node_modules/@vaarg/persistence/dist/db/migrate.js && exec tail -f /dev/null"]
+
+FROM runtime AS app
