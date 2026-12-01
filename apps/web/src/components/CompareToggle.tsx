@@ -2,10 +2,11 @@
 
 import type { ReactElement } from 'react';
 import { MAX_COMPARE, useCompare } from './CompareProvider';
-import { t } from '../lib/i18n';
+import { useCommerceI18n } from './useCommerceI18n';
 
 /** Add/remove a product from the comparison selection. */
 export function CompareToggle({ id }: { id: string }): ReactElement {
+  const { t } = useCommerceI18n();
   const compare = useCompare();
   const selected = compare.has(id);
   const full = compare.ids.length >= MAX_COMPARE && !selected;

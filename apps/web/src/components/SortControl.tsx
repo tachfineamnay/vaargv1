@@ -1,11 +1,14 @@
+'use client';
+
 import type { ReactElement } from 'react';
 import { catalogV1SortSchema, type CatalogV1Sort } from '@vaarg/shared';
-import { t } from '../lib/i18n';
+import { useCommerceI18n } from './useCommerceI18n';
 
 const SORTS: CatalogV1Sort[] = catalogV1SortSchema.options;
 
 /** Sort radio group — rendered inside a filter form (no JavaScript required). */
 export function SortControl({ value }: { value: string }): ReactElement {
+  const { t } = useCommerceI18n();
   return (
     <fieldset className="sort-control" data-testid="sort-control">
       <legend>{t('filters.sort')}</legend>

@@ -3,10 +3,11 @@
 import type { ReactElement } from 'react';
 import { useRouter } from 'next/navigation';
 import { useCompare } from './CompareProvider';
-import { t } from '../lib/i18n';
+import { useCommerceI18n } from './useCommerceI18n';
 
 /** Remove one column from the comparison, updating the URL deterministically. */
 export function CompareRemoveButton({ index, ids }: { index: number; ids: string[] }): ReactElement {
+  const { t } = useCommerceI18n();
   const router = useRouter();
   const compare = useCompare();
   return (

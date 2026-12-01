@@ -1,5 +1,7 @@
+'use client';
+
 import type { ReactElement } from 'react';
-import { t } from '../lib/i18n';
+import { useCommerceI18n } from './useCommerceI18n';
 
 /** GET-form search box — works without JavaScript. */
 export function SearchInput({
@@ -13,6 +15,7 @@ export function SearchInput({
   compact?: boolean | undefined;
   hidden?: Record<string, string> | undefined;
 }): ReactElement {
+  const { t } = useCommerceI18n();
   return (
     <form
       className={compact ? 'search search--compact' : 'search'}

@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import type { ReactElement } from 'react';
 import { AccountOrderDetail } from '../../../../components/account/AccountOrders';
-import { t } from '../../../../lib/i18n';
+import { CommerceText } from '../../../../components/CommerceText';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { robots: { index: false, follow: false } };
@@ -12,7 +12,7 @@ export default async function AccountOrderPage({ params }: { params: Promise<{ o
   return (
     <>
       <section className="page-head">
-        <h1>{t('account.orders')}</h1>
+        <h1><CommerceText messageKey="account.orders" /></h1>
       </section>
       <AccountOrderDetail orderId={orderId} />
     </>

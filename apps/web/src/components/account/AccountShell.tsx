@@ -1,11 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useSession } from '../SessionProvider';
 import { useCommerceI18n } from '../useCommerceI18n';
 import { startAccountLogin, safeReturnPath, type AccountCondition, type AccountResult } from '../../lib/account-client';
+import { ConciergeSectionNav } from '../../design-system/concierge/ConciergeSectionNav';
 
 /**
  * Shared FL09 account UI plumbing: resource loading with stale-result
@@ -77,21 +77,7 @@ export function AccountNav(): ReactElement {
     { href: '/account/privacy', label: t('account.privacy') },
     { href: '/account/support', label: t('merchant.nav.support') },
   ];
-  return (
-    <nav aria-label={t('account.title')} className="account-nav" data-testid="account-nav">
-      <p className="workspace-nav__eyebrow">VAARG · {t('account.title')}</p>
-      <ul>
-        {items.map((item) => (
-          <li key={item.href}>
-            <Link href={item.href} aria-current={pathname === item.href || (item.href !== '/account' && pathname.startsWith(`${item.href}/`)) ? 'page' : undefined}>
-              {item.label}
-              <span aria-hidden="true">↗</span>
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </nav>
-  );
+  return <ConciergeSectionNav items={items} activePath={pathname ?? ''} ariaLabel={t('account.title')} />;
 }
 
 export function LoginButton({ returnPath, label }: { returnPath?: string; label?: string }): ReactElement {
@@ -182,10 +168,7 @@ export function ResourceView<T>({
 export function AccountPage({ children }: { children: ReactNode }): ReactElement {
   return (
     <AccountBoundary>
-      <div className="grid grid-cols-12 gap-gutter-xl items-start">
-        <div className="col-span-12 lg:col-span-3"><AccountNav /></div>
-        <div className="account-body col-span-12 lg:col-span-9">{children}</div>
-      </div>
+      <div className="concierge-portal"><AccountNav /><div className="account-body">{children}</div></div>
     </AccountBoundary>
   );
 }

@@ -1,13 +1,14 @@
 import type { ReactElement } from 'react';
+import Link from 'next/link';
 import type { CatalogV1CollectionsResponse } from '@vaarg/shared';
 import { CatalogStatus } from '../../components/CatalogStatus';
 import { CollectionGrid } from '../../components/CollectionCard';
+import { CommerceText } from '../../components/CommerceText';
 import { EmptyState, emptyKindForStatus } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
 import { PaginationControl } from '../../components/PaginationControl';
 import { createCatalogClient } from '../../lib/catalog';
 import { toStorefrontError } from '../../lib/errors';
-import { t } from '../../lib/i18n';
 import {
   currentListSearch,
   hasPreviousPage,
@@ -49,8 +50,9 @@ export default async function CollectionsPage({
   const prevHref = hasPreviousPage(params) ? `/collections${previousPageListSearch(params)}` : null;
   return (
     <>
-      <section className="page-head">
-        <h1>{t('nav.collections')}</h1>
+      <section className="page-head studio-intro">
+        <div><p className="studio-intro__eyebrow">VAARG · <CommerceText messageKey="home.eyebrow" /></p><h1><CommerceText messageKey="nav.collections" /></h1><p className="page-head__text"><CommerceText messageKey="catalog.intro" /></p></div>
+        <div className="studio-intro__actions"><Link className="atelier-secondary" href="/compare"><CommerceText messageKey="compare.title" /></Link><Link className="atelier-primary" href="/salon-prive">Salon Privé</Link></div>
       </section>
       {data.items.length === 0 ? (
         <EmptyState kind={emptyKind(data)} />

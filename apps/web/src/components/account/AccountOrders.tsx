@@ -13,6 +13,7 @@ import {
   type AccountCondition,
 } from '../../lib/account-client';
 import { AccountNotice, AccountPage, ResourceView, useAccountResource } from './AccountShell';
+import { OrderTrackingTimeline } from '../../design-system/concierge/OrderTrackingTimeline';
 
 export function AccountOrders(): ReactElement {
   return (
@@ -124,25 +125,22 @@ function OrderDetailBody({ orderId }: { orderId: string }): ReactElement {
               ))}
             </ul>
 
-            <h3>{t('order.tracking')}</h3>
             {order.fulfillments.length === 0 ? (
-              <p className="prefs__note">{t('order.noTracking')}</p>
+              <><h3>{t('order.tracking')}</h3><p className="prefs__note">{t('order.noTracking')}</p></>
             ) : (
-              <ul className="prefs__list" data-testid="order-fulfillments">
-                {order.fulfillments.map((f, index) => (
-                  <li key={`${f.status}-${index}`}>
-                    <span className="prefs__purpose">{f.status}</span>
-                    {f.carrier ? <span className="prefs__meta">{t('order.carrier')}: {f.carrier}</span> : null}
-                    {f.trackingNumber ? (
-                      <span className="prefs__meta">
-                        {t('order.trackingNumber')}:{' '}
-                        {f.trackingUrl ? <a href={f.trackingUrl} rel="noopener noreferrer" target="_blank">{f.trackingNumber}</a> : f.trackingNumber}
-                      </span>
-                    ) : null}
-                    {f.estimatedDeliveryAt ? <span className="prefs__meta">{t('order.eta')}: {formatDateTime(f.estimatedDeliveryAt)}</span> : null}
-                  </li>
-                ))}
-              </ul>
+              <div data-testid="order-fulfillments">
+                <OrderTrackingTimeline orderNumber={order.name} statusLabel={order.cancelled ? t('orders.cancelled') : order.fulfillmentStatus} heading={t('order.tracking')}
+                  stages={order.fulfillments.map((f, index) => ({
+                    id: `${f.status}-${index}`,
+                    label: f.status,
+                    ...(f.updatedAt ? { timestamp: formatDateTime(f.updatedAt) } : {}),
+                    detail: <>
+                      {f.carrier ? <span>{t('order.carrier')}: {f.carrier}</span> : null}
+                      {f.trackingNumber ? <span>{t('order.trackingNumber')}: {f.trackingUrl ? <a href={f.trackingUrl} rel="noopener noreferrer" target="_blank">{f.trackingNumber}</a> : f.trackingNumber}</span> : null}
+                      {f.estimatedDeliveryAt ? <span>{t('order.eta')}: {formatDateTime(f.estimatedDeliveryAt)}</span> : null}
+                    </>,
+                  }))} />
+              </div>
             )}
 
             {order.refunds.length > 0 ? (

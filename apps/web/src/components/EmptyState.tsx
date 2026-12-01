@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react';
 import Link from 'next/link';
-import { t, type MessageKey } from '../lib/i18n';
+import type { MessageKey } from '../lib/i18n';
+import { CommerceText } from './CommerceText';
 
 export type EmptyStateKind =
   | 'notConfigured'
@@ -43,11 +44,11 @@ export function EmptyState({
 }): ReactElement {
   return (
     <section className="state state--empty" data-testid="empty-state" data-kind={kind} aria-live="polite">
-      <h2>{title ?? t(COPY[kind].title)}</h2>
-      <p>{description ?? t(COPY[kind].description)}</p>
+      <h2>{title ?? <CommerceText messageKey={COPY[kind].title} />}</h2>
+      <p>{description ?? <CommerceText messageKey={COPY[kind].description} />}</p>
       {actionHref ? (
         <Link className="btn" href={actionHref}>
-          {actionLabel ?? t('common.backHome')}
+          {actionLabel ?? <CommerceText messageKey="common.backHome" />}
         </Link>
       ) : null}
     </section>

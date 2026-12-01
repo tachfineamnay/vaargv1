@@ -10,7 +10,7 @@ export function BentoFeatureCard({ href, image, alt, kicker, title, price, varia
 }) {
   const flagship = variant === 'flagship';
   return (
-    <Link href={href} className={cn('group relative rounded-xl overflow-hidden bg-espresso flex flex-col justify-end', flagship ? 'min-h-80 lg:min-h-96' : 'min-h-44', className)}>
+    <Link href={href} className={cn('group relative rounded-xl overflow-hidden bg-espresso flex flex-col justify-end', flagship ? 'min-h-80 lg:min-h-[27rem]' : 'min-h-44', className)}>
       {image ? <AtelierImage src={image} alt={alt} loading={flagship ? 'eager' : 'lazy'} showFallbackLabel={false} className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-surface-enter" /> : <span className="tile__placeholder" aria-hidden="true" />}
       <span className={cn('absolute inset-0 bg-gradient-to-t from-espresso to-transparent', flagship ? 'via-espresso/70' : 'via-espresso/65')} />
       <div className={cn('relative flex items-end justify-between', flagship ? 'p-gutter-xl gap-4' : 'p-3 sm:p-gutter-md gap-2')}>

@@ -14,6 +14,7 @@ import {
   type AccountResult,
 } from '../../lib/account-client';
 import { AccountNotice, AccountPage, ResourceView, useAccountResource } from './AccountShell';
+import { MemoryLedgerCard } from '../../design-system/concierge/MemoryLedgerCard';
 
 const DECLARABLE_SCOPES = ['PREFERENCE', 'AVERSION', 'SIZE', 'BUDGET', 'STYLE', 'OCCASION'] as const;
 const SUBJECTS = ['SELF', 'GIFT'] as const;
@@ -185,13 +186,13 @@ function MemoryRow({
   const [value, setValue] = useState(record.value);
   const [polarity, setPolarity] = useState<Polarity>(record.polarity);
   return (
-    <li data-testid="memory-row" data-memory-id={record.memoryId}>
-      <span className="prefs__purpose">
-        {record.key}: <strong>{record.value}</strong>
-        <span className="prefs__meta"> · {t(`prefs.scope${record.scope}`)} · {t(`prefs.subject${record.subject}`)}</span>
-      </span>
-      <span className="prefs__meta">{t('prefs.provenance')}: {record.provenance}</span>
-      {record.expiresAt ? <span className="prefs__meta">{t('prefs.expires')}: {formatDateTime(record.expiresAt)}</span> : null}
+    <MemoryLedgerCard id={record.memoryId} category={t(`prefs.scope${record.scope}`)}
+      source={<>{t('prefs.provenance')}: {record.provenance}{record.expiresAt ? <> · {t('prefs.expires')}: {formatDateTime(record.expiresAt)}</> : null}</>}
+      actions={!editing ? <>
+        <button type="button" className="btn btn--small" disabled={busy} onClick={() => setEditing(true)} data-testid="memory-correct">{t('prefs.correct')}</button>
+        <button type="button" className="btn btn--small btn--ghost" disabled={busy} onClick={() => void onDelete()} data-testid="memory-delete">{t('prefs.delete')}</button>
+      </> : null}>
+      <p className="prefs__purpose">{record.key}: <strong>{record.value}</strong> <span className="prefs__meta">· {t(`prefs.subject${record.subject}`)}</span></p>
       {editing ? (
         <form
           className="account-form account-form--inline"
@@ -207,12 +208,7 @@ function MemoryRow({
           <button type="submit" className="btn btn--small" disabled={busy}>{t('prefs.save')}</button>
           <button type="button" className="btn btn--small btn--ghost" onClick={() => setEditing(false)}>{t('prefs.cancel')}</button>
         </form>
-      ) : (
-        <>
-          <button type="button" className="btn btn--small" disabled={busy} onClick={() => setEditing(true)} data-testid="memory-correct">{t('prefs.correct')}</button>
-          <button type="button" className="btn btn--small btn--ghost" disabled={busy} onClick={() => void onDelete()} data-testid="memory-delete">{t('prefs.delete')}</button>
-        </>
-      )}
-    </li>
+      ) : null}
+    </MemoryLedgerCard>
   );
 }

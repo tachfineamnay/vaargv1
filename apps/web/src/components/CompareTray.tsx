@@ -3,10 +3,11 @@
 import type { ReactElement } from 'react';
 import Link from 'next/link';
 import { useCompare } from './CompareProvider';
-import { t } from '../lib/i18n';
+import { useCommerceI18n } from './useCommerceI18n';
 
 /** Floating selection tray shown while a comparison is being assembled. */
 export function CompareTray(): ReactElement | null {
+  const { t } = useCommerceI18n();
   const compare = useCompare();
   if (compare.ids.length === 0) return null;
   return (

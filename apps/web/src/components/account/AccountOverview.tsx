@@ -26,16 +26,25 @@ function OverviewBody(): ReactElement {
         if (overview.state === 'NOT_CONFIGURED') return <AccountNotice condition="NOT_CONFIGURED" />;
         if (overview.state === 'ANONYMOUS') {
           return (
-            <section className="prefs__card" data-testid="account-anonymous">
-              <p className="prefs__note">{t('account.anonymous')}</p>
-              <div className="prefs__actions"><LoginButton returnPath="/account" /></div>
+            <section className="concierge-signin" data-testid="account-anonymous">
+              <div className="concierge-signin__invitation">
+                <p className="concierge-welcome__eyebrow">VAARG · {t('account.title')}</p>
+                <div><h2>{t('account.privateSpace')}</h2><p>{t('account.privateIntro')}</p></div>
+              </div>
+              <div className="concierge-signin__access">
+                <p className="studio-intro__eyebrow">VAARG · {t('account.title')}</p>
+                <h2>{t('account.login')}</h2>
+                <p className="prefs__note">{t('account.anonymous')}</p>
+                <div className="prefs__actions"><LoginButton returnPath="/account" /></div>
+              </div>
             </section>
           );
         }
         if (overview.state === 'REAUTH_REQUIRED') return <AccountNotice condition="REAUTH_REQUIRED" returnPath="/account" />;
         const coverage = overview.ordersCoverage;
         return (
-          <section className="prefs__card account-overview" data-testid="account-authenticated">
+          <section className="prefs__card account-overview concierge-welcome" data-testid="account-authenticated">
+            <p className="concierge-welcome__eyebrow">VAARG · {t('account.title')}</p>
             <h2>{t('account.welcome')}</h2>
             {overview.customer?.displayName ? <p data-testid="account-name">{overview.customer.displayName}</p> : null}
             {overview.customer?.email ? (

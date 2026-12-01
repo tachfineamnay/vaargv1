@@ -1,6 +1,8 @@
+'use client';
+
 import type { ReactElement } from 'react';
 import type { CatalogV1Price } from '@vaarg/shared';
-import { formatMoney, t } from '../lib/i18n';
+import { useCommerceI18n } from './useCommerceI18n';
 
 export function PriceDisplay({
   priceMin,
@@ -11,6 +13,7 @@ export function PriceDisplay({
   priceMax?: CatalogV1Price | null | undefined;
   compareAtPrice?: CatalogV1Price | null | undefined;
 }): ReactElement | null {
+  const { t, formatMoney } = useCommerceI18n();
   if (!priceMin && !priceMax) return null;
   let text: string;
   if (priceMin && priceMax) {

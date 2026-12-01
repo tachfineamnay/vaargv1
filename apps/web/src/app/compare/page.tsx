@@ -1,7 +1,10 @@
 import type { ReactElement } from 'react';
+import Link from 'next/link';
 import type { CatalogV1Comparison } from '@vaarg/shared';
 import { CatalogStatus } from '../../components/CatalogStatus';
 import { CompareSync } from '../../components/CompareSync';
+import { CommerceText } from '../../components/CommerceText';
+import { ComparatorStudio } from '../../components/ComparatorStudio';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
 import { ProductComparator } from '../../components/ProductComparator';
@@ -26,8 +29,9 @@ export default async function ComparePage({
   const retryHref = ids.length >= 2 ? `/compare?ids=${encodeURIComponent(ids.join(','))}` : '/compare';
 
   const head = (
-    <section className="page-head">
-      <h1>{t('compare.title')}</h1>
+    <section className="page-head studio-intro">
+      <div><p className="studio-intro__eyebrow">VAARG · <CommerceText messageKey="home.eyebrow" /></p><h1><CommerceText messageKey="compare.title" /></h1><p className="page-head__text"><CommerceText messageKey="compare.intro" /></p></div>
+      <div className="studio-intro__actions"><Link className="atelier-secondary" href="/products"><CommerceText messageKey="nav.products" /></Link><Link className="atelier-primary" href="/salon-prive">Salon Privé</Link></div>
     </section>
   );
 
@@ -52,8 +56,9 @@ export default async function ComparePage({
     );
   }
   let comparison: CatalogV1Comparison;
+  const client = createCatalogClient(host);
   try {
-    comparison = await createCatalogClient(host).compareProducts(ids);
+    comparison = await client.compareProducts(ids);
   } catch (error) {
     return (
       <>
@@ -62,12 +67,21 @@ export default async function ComparePage({
       </>
     );
   }
+  const summaries = comparison.products.flatMap((entry) => entry.summary ? [entry.summary] : []);
+  const details = await Promise.allSettled(summaries.map((summary) => client.getProduct(summary.handle)));
+  const products = details.flatMap((result, index) => result.status === 'fulfilled' && result.value.summary.id === summaries[index]?.id
+    ? [{ productId: result.value.summary.id, title: result.value.summary.title, variants: result.value.variants.map(({ id, title, availableForSale }) => ({ id, title, availableForSale })) }]
+    : []);
+  const lookupUnavailable = details.some((result, index) => result.status === 'rejected' || result.value.summary.id !== summaries[index]?.id);
   return (
     <>
       {head}
       <CompareSync ids={ids} />
-      <CatalogStatus status={comparison.status} completedAt={comparison.completedAt} />
-      <ProductComparator comparison={comparison} ids={ids} />
+      <section className="studio-comparison" aria-labelledby="comparison-heading">
+        <div className="section__head"><h2 id="comparison-heading"><CommerceText messageKey="compare.title" /></h2><CatalogStatus status={comparison.status} completedAt={comparison.completedAt} /></div>
+        <ProductComparator comparison={comparison} ids={ids} />
+      </section>
+      <ComparatorStudio products={products} lookupUnavailable={lookupUnavailable} />
     </>
   );
 }

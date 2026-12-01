@@ -1,5 +1,8 @@
 import type { ReactElement } from 'react';
+import Link from 'next/link';
 import { CatalogStatus } from '../../components/CatalogStatus';
+import { CollectionGrid } from '../../components/CollectionCard';
+import { CommerceText } from '../../components/CommerceText';
 import { EmptyState, emptyKindForStatus } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
 import { FilterPanel } from '../../components/FilterPanel';
@@ -7,7 +10,6 @@ import { PaginationControl } from '../../components/PaginationControl';
 import { ProductGrid } from '../../components/ProductCard';
 import { createCatalogClient } from '../../lib/catalog';
 import { toStorefrontError } from '../../lib/errors';
-import { t } from '../../lib/i18n';
 import {
   currentListSearch,
   hasPreviousPage,
@@ -34,9 +36,10 @@ export default async function ProductsPage({
     return <ErrorState error={toStorefrontError(error)} retryHref={retryHref} />;
   }
   const client = createCatalogClient(host);
-  const [listResult, filtersResult] = await Promise.allSettled([
+  const [listResult, filtersResult, collectionsResult] = await Promise.allSettled([
     client.listProducts(params.api),
     client.getFilters(params.api.collection ? { collection: params.api.collection } : undefined),
+    client.listCollections({ limit: '6' }),
   ]);
   if (listResult.status === 'rejected') {
     return <ErrorState error={toStorefrontError(listResult.reason)} retryHref={retryHref} />;
@@ -48,9 +51,16 @@ export default async function ProductsPage({
 
   return (
     <>
-      <section className="page-head">
-        <h1>{t('nav.products')}</h1>
+      <section className="page-head studio-intro">
+        <div><p className="studio-intro__eyebrow">VAARG · <CommerceText messageKey="home.eyebrow" /></p><h1><CommerceText messageKey="nav.products" /></h1><p className="page-head__text"><CommerceText messageKey="catalog.intro" /></p></div>
+        <div className="studio-intro__actions"><Link className="atelier-secondary" href="/collections"><CommerceText messageKey="nav.collections" /></Link><Link className="atelier-primary" href="/compare"><CommerceText messageKey="compare.title" /></Link></div>
       </section>
+      {collectionsResult.status === 'fulfilled' && collectionsResult.value.items.length > 0 ? (
+        <section className="catalogue-universes" aria-labelledby="catalogue-universes-title">
+          <div className="section__head"><h2 id="catalogue-universes-title"><CommerceText messageKey="nav.collections" /></h2><Link className="section__link" href="/collections"><CommerceText messageKey="common.viewAll" /></Link></div>
+          <CollectionGrid collections={collectionsResult.value.items} />
+        </section>
+      ) : null}
       <div className="page-layout">
         <aside className="page-layout__aside">
           <FilterPanel

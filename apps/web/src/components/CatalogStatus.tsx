@@ -1,5 +1,8 @@
+'use client';
+
 import type { ReactElement } from 'react';
-import { formatDateTime, t, type MessageKey } from '../lib/i18n';
+import { formatDateTime, type MessageKey } from '../lib/i18n';
+import { useCommerceI18n } from './useCommerceI18n';
 
 type AvailabilityStatus = 'NOT_CONFIGURED' | 'NOT_SYNCED' | 'IN_PROGRESS' | 'STALE' | 'FRESH';
 
@@ -21,6 +24,7 @@ export function CatalogStatus({
   completedAt?: string | null | undefined;
   generation?: string | null | undefined;
 }): ReactElement {
+  const { t } = useCommerceI18n();
   const key = STATUS_COPY[status as AvailabilityStatus] ?? 'status.NOT_SYNCED';
   return (
     <p

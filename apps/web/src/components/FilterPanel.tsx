@@ -1,7 +1,9 @@
+'use client';
+
 import type { ReactElement } from 'react';
 import type { CatalogV1Filters } from '@vaarg/shared';
 import type { ListParams } from '../lib/params';
-import { t } from '../lib/i18n';
+import { useCommerceI18n } from './useCommerceI18n';
 import { FilterReporter } from './ExperienceReporter';
 import { SortControl } from './SortControl';
 
@@ -21,6 +23,7 @@ export function FilterPanel({
   filters: CatalogV1Filters | null | undefined;
   filtersUnavailable?: boolean | undefined;
 }): ReactElement {
+  const { t } = useCommerceI18n();
   const ui = params.ui;
   const attributeGroups = filters ? [...filters.options, ...filters.attributes] : [];
   return (
