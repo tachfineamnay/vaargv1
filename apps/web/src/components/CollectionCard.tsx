@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react';
 import Link from 'next/link';
 import type { CatalogV1Collection } from '@vaarg/shared';
+import { AtelierImage } from '../design-system/primitives/AtelierImage';
 
 /** Full collection card used on the collections listing. */
 export function CollectionCard({ collection }: { collection: CatalogV1Collection }): ReactElement {
@@ -8,12 +9,11 @@ export function CollectionCard({ collection }: { collection: CatalogV1Collection
     <article className="card card--collection" data-testid="collection-card">
       <Link className="card__media" href={`/collections/${collection.handle}`}>
         {collection.image ? (
-          <img
+          <AtelierImage
             src={collection.image.url}
             alt={collection.image.altText ?? collection.title}
-            width={480}
-            height={320}
-            loading="lazy"
+            showFallbackLabel={false}
+            className="w-full h-full object-cover"
           />
         ) : (
           <span className="tile__placeholder" aria-hidden="true" />

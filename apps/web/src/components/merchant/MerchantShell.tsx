@@ -7,6 +7,7 @@ import type { MerchantWorkspace, Permission } from '@vaarg/shared';
 import { useCommerceI18n } from '../useCommerceI18n';
 import { getWorkspace, merchantLogin, merchantLogout, type MerchantCondition, type MerchantResult } from '../../lib/merchant-client';
 import type { MessageKey } from '../../lib/i18n';
+import { MaisonMark } from '../../design-system/primitives/Navigation';
 
 /**
  * FL10 merchant workspace shell: resolves the server-verified merchant
@@ -61,11 +62,14 @@ export function MerchantShell({ children }: { children: ReactNode }): ReactEleme
   return (
     <MerchantContext.Provider value={{ workspace, can }}>
       <div className="merchant grid grid-cols-12 gap-gutter-xl items-start" data-testid="merchant-shell" data-role={workspace.role}>
-        <nav className="merchant-nav col-span-12 lg:col-span-3" aria-label={t('merchant.title')}>
+        <aside className="merchant-sidebar col-span-12 lg:col-span-3">
+          <Link href="/" className="merchant-nav__brand"><MaisonMark /><span>VAARG</span></Link>
+          <nav className="merchant-nav" aria-label={t('merchant.title')}>
+          <p className="workspace-nav__eyebrow">{t('merchant.title')}</p>
           <ul>
             {NAV.filter((item) => can(item.permission)).map((item) => (
               <li key={item.href}>
-                <Link href={item.href} aria-current={pathname === item.href ? 'page' : undefined}>{t(item.key)}</Link>
+                <Link href={item.href} aria-current={pathname === item.href || (item.href !== '/merchant' && pathname.startsWith(`${item.href}/`)) ? 'page' : undefined}>{t(item.key)}<span aria-hidden="true">↗</span></Link>
               </li>
             ))}
           </ul>
@@ -78,7 +82,8 @@ export function MerchantShell({ children }: { children: ReactNode }): ReactEleme
           >
             {t('merchant.logout')}
           </button>
-        </nav>
+          </nav>
+        </aside>
         <div className="merchant__body col-span-12 lg:col-span-9">{children}</div>
       </div>
     </MerchantContext.Provider>
@@ -103,6 +108,8 @@ function MerchantLogin({ onSignedIn }: { onSignedIn: () => void }): ReactElement
   };
   return (
     <form className="prefs__card account-form merchant-login" onSubmit={(e) => void submit(e)} data-testid="merchant-login">
+      <Link href="/" className="merchant-nav__brand"><MaisonMark /><span>VAARG</span></Link>
+      <p className="workspace-nav__eyebrow">{t('merchant.title')}</p>
       <h2>{t('merchant.login.title')}</h2>
       <label>
         {t('merchant.login.email')}

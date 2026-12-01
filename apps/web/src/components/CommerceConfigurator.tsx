@@ -184,6 +184,11 @@ function RuleForm({
       ))}
       {engraving ? (
         <>
+          <div className="atelier-engraving-preview" aria-label={t('config.ENGRAVING')}>
+            <span>{t('config.ENGRAVING')}</span>
+            <strong>{text || t('config.text')}</strong>
+            {font || position ? <small>{[font, position].filter(Boolean).join(' · ')}</small> : null}
+          </div>
           <p>
             {t('config.characters', {
               characters: engraving.allowedCharacters,

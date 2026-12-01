@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { cn } from '../utils/cn';
+import { AtelierImage } from '../primitives/AtelierImage';
 
 /** Reference product tile, with commerce supplied by the verified storefront. */
 export function ProductTileCard({ href, image, alt, kicker, name, subtitle, price, availability, actions, note }: {
@@ -10,7 +11,7 @@ export function ProductTileCard({ href, image, alt, kicker, name, subtitle, pric
   return (
     <article data-testid="product-card" className="group flex flex-col rounded-xl bg-light-surface-container-low border border-light-outline-variant overflow-hidden transition-all duration-surface-enter hover:border-champagne">
       <Link href={href} className="relative aspect-[4/3] bg-espresso overflow-hidden block">
-        {image ? <img src={image} alt={alt} width={480} height={360} loading="lazy" className="w-full h-full object-cover transition-transform duration-surface-enter group-hover:scale-105" /> : <span className="tile__placeholder" aria-hidden="true" />}
+        {image ? <AtelierImage src={image} alt={alt} showFallbackLabel={false} className="w-full h-full object-cover transition-transform duration-surface-enter group-hover:scale-105" /> : <span className="tile__placeholder" aria-hidden="true" />}
         <span className="absolute inset-0 bg-gradient-to-t from-espresso/70 via-transparent to-transparent pointer-events-none" />
       </Link>
       <div className="p-4 flex-1 flex flex-col justify-between gap-3">

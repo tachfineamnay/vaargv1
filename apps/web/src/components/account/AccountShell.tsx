@@ -79,11 +79,13 @@ export function AccountNav(): ReactElement {
   ];
   return (
     <nav aria-label={t('account.title')} className="account-nav" data-testid="account-nav">
+      <p className="workspace-nav__eyebrow">VAARG · {t('account.title')}</p>
       <ul>
         {items.map((item) => (
           <li key={item.href}>
-            <Link href={item.href} aria-current={pathname === item.href ? 'page' : undefined}>
+            <Link href={item.href} aria-current={pathname === item.href || (item.href !== '/account' && pathname.startsWith(`${item.href}/`)) ? 'page' : undefined}>
               {item.label}
+              <span aria-hidden="true">↗</span>
             </Link>
           </li>
         ))}

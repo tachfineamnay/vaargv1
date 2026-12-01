@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, type ReactElement } from 'react';
+import Link from 'next/link';
 import { useSession } from '../SessionProvider';
 import { useCommerceI18n } from '../useCommerceI18n';
 import { bindExperienceSession } from '../../lib/experience-client';
@@ -34,7 +35,7 @@ function OverviewBody(): ReactElement {
         if (overview.state === 'REAUTH_REQUIRED') return <AccountNotice condition="REAUTH_REQUIRED" returnPath="/account" />;
         const coverage = overview.ordersCoverage;
         return (
-          <section className="prefs__card" data-testid="account-authenticated">
+          <section className="prefs__card account-overview" data-testid="account-authenticated">
             <h2>{t('account.welcome')}</h2>
             {overview.customer?.displayName ? <p data-testid="account-name">{overview.customer.displayName}</p> : null}
             {overview.customer?.email ? (
@@ -54,6 +55,11 @@ function OverviewBody(): ReactElement {
                 {coverage.syncedAt ? ` · ${formatDateTime(coverage.syncedAt)}` : ''}
               </p>
             ) : null}
+            <div className="account-overview__links">
+              <Link href="/account/orders">{t('account.orders')} <span aria-hidden="true">↗</span></Link>
+              <Link href="/account/preferences">{t('account.preferences')} <span aria-hidden="true">↗</span></Link>
+              <Link href="/account/support">{t('merchant.nav.support')} <span aria-hidden="true">↗</span></Link>
+            </div>
             <div className="prefs__actions"><LogoutButton /></div>
           </section>
         );

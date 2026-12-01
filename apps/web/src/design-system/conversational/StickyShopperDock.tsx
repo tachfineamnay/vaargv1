@@ -141,10 +141,10 @@ export function StickyShopperDock({
                 <button
                   key={starter.label}
                   type="button"
+                  disabled={disabled}
                   onClick={() => {
-                    setDraft(starter.prompt);
-                    if (!isWorkspaceOpen) onToggleWorkspace();
-                    inputRef?.current?.focus();
+                    onSendMessage(starter.prompt);
+                    setDraft('');
                   }}
                   className="px-3 py-1 rounded-full bg-dark-surface-container-high text-dark-on-surface-variant hover:text-dark-secondary font-label text-label-md transition-colors duration-state-change whitespace-nowrap cursor-pointer"
                 >

@@ -176,7 +176,7 @@ const en = {
   'adaptive.validationFallback': 'Showing standard storefront exploration.',
   'shopper.trigger': 'Personal Shopper',
   'shopper.title': 'Personal Shopper',
-  'shopper.subtitle': 'Grounded to active store, market, and availability.',
+  'shopper.subtitle': 'A thoughtful guide to the collection.',
   'shopper.close': 'Close Personal Shopper',
   'shopper.newConversation': 'New conversation',
   'shopper.inputLabel': 'Ask the Personal Shopper',
@@ -190,7 +190,7 @@ const en = {
   'shopper.reconnecting': 'Reconnecting live stream…',
   'shopper.resynced': 'Synchronized latest session state.',
   'shopper.emptyHint':
-    'Browse normally or ask a question — filters, comparisons, and product selections stay synchronized.',
+    'Tell us what you are looking for, or explore the collection at your own pace.',
   'shopper.unavailableRuntime':
     'Personal Shopper is currently unavailable. Standard catalog search, filters, and adaptive sections remain active.',
   'shopper.sessionRequired': 'Start a visitor session to chat with the Personal Shopper.',
@@ -201,8 +201,20 @@ export type MessageKey = keyof typeof en;
 
 const dictionaries: Record<Locale, Partial<Record<MessageKey, string>>> = {
   en,
-  fr: { ...commercialFr, ...accountFr, ...merchantFr, 'archive.title': 'Coffre d’Archives', 'archive.gifts': 'Résultats : coffrets cadeaux', 'archive.personalization': 'Résultats : personnalisation', 'archive.unavailable': 'Collection d’archives indisponible', 'archive.description': 'Découvrez les résultats du catalogue pour les coffrets cadeaux et la personnalisation.', 'home.manifesto': "L’art de l’objet, pensé pour", 'home.manifestoEmphasis': 'durer.', 'home.intro': "Flânez librement ou confiez votre recherche au Personal Shopper.", 'home.explore': "Parcourir l’exposition" },
-  de: { ...commercialDe, ...accountDe, ...merchantDe, 'archive.title': 'Archivkollektion', 'archive.gifts': 'Suchergebnisse: Geschenksets', 'archive.personalization': 'Suchergebnisse: Personalisierung', 'archive.unavailable': 'Archivkollektion nicht verfügbar', 'archive.description': 'Entdecken Sie Suchergebnisse für Geschenksets und Personalisierung.', 'home.manifesto': 'Die Kunst des Objekts, gemacht für', 'home.manifestoEmphasis': 'die Dauer.', 'home.intro': 'Entdecken Sie die Kollektion oder lassen Sie sich vom Personal Shopper beraten.', 'home.explore': 'Kollektion entdecken' },
+  fr: {
+    ...commercialFr, ...accountFr, ...merchantFr,
+    'nav.collections': 'Collections', 'nav.products': 'Pièces', 'nav.search': 'Rechercher', 'nav.compare': 'Comparer',
+    'archive.title': 'Coffre d’Archives', 'archive.gifts': 'Résultats : coffrets cadeaux', 'archive.personalization': 'Résultats : personnalisation', 'archive.unavailable': 'Collection d’archives indisponible', 'archive.description': 'Découvrez les résultats du catalogue pour les coffrets cadeaux et la personnalisation.',
+    'home.manifesto': 'L’art de l’objet, pensé pour', 'home.manifestoEmphasis': 'durer.', 'home.intro': 'Flânez librement ou confiez votre recherche au Personal Shopper.', 'home.explore': 'Parcourir l’exposition',
+    'shopper.subtitle': 'Un regard attentif sur la collection.', 'shopper.close': 'Fermer le Personal Shopper', 'shopper.newConversation': 'Nouvelle conversation', 'shopper.inputLabel': 'Demander au Personal Shopper', 'shopper.placeholder': 'Posez une question sur les pièces, leurs dimensions ou leur compatibilité…', 'shopper.send': 'Envoyer', 'shopper.stop': 'Arrêter', 'shopper.emptyHint': 'Dites-nous ce que vous cherchez ou découvrez la collection à votre rythme.', 'shopper.streaming': 'Recherche dans la collection…', 'shopper.reconnecting': 'Reconnexion…', 'shopper.resynced': 'Conversation synchronisée.', 'shopper.sessionRequired': 'Démarrez une session pour discuter avec le Personal Shopper.', 'shopper.unavailableRuntime': 'Le Personal Shopper est momentanément indisponible. Vous pouvez continuer à découvrir la collection.',
+  },
+  de: {
+    ...commercialDe, ...accountDe, ...merchantDe,
+    'nav.collections': 'Kollektionen', 'nav.products': 'Produkte', 'nav.search': 'Suche', 'nav.compare': 'Vergleichen',
+    'archive.title': 'Archivkollektion', 'archive.gifts': 'Suchergebnisse: Geschenksets', 'archive.personalization': 'Suchergebnisse: Personalisierung', 'archive.unavailable': 'Archivkollektion nicht verfügbar', 'archive.description': 'Entdecken Sie Suchergebnisse für Geschenksets und Personalisierung.',
+    'home.manifesto': 'Die Kunst des Objekts, gemacht für', 'home.manifestoEmphasis': 'die Dauer.', 'home.intro': 'Entdecken Sie die Kollektion oder lassen Sie sich vom Personal Shopper beraten.', 'home.explore': 'Kollektion entdecken',
+    'shopper.subtitle': 'Ihr persönlicher Begleiter durch die Kollektion.', 'shopper.close': 'Personal Shopper schließen', 'shopper.newConversation': 'Neues Gespräch', 'shopper.inputLabel': 'Personal Shopper fragen', 'shopper.placeholder': 'Fragen Sie nach Produkten, Maßen oder passenden Kombinationen…', 'shopper.send': 'Senden', 'shopper.stop': 'Stoppen', 'shopper.emptyHint': 'Sagen Sie uns, was Sie suchen, oder entdecken Sie die Kollektion in Ihrem eigenen Tempo.', 'shopper.streaming': 'Kollektion wird durchsucht…', 'shopper.reconnecting': 'Verbindung wird wiederhergestellt…', 'shopper.resynced': 'Gespräch synchronisiert.', 'shopper.sessionRequired': 'Starten Sie eine Sitzung für das Gespräch mit dem Personal Shopper.', 'shopper.unavailableRuntime': 'Der Personal Shopper ist vorübergehend nicht verfügbar. Sie können die Kollektion weiter entdecken.',
+  },
 };
 
 export function t(

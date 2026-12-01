@@ -88,24 +88,6 @@ export function VariantSelector({
           </div>
         </fieldset>
       ))}
-      {productId ? (
-        <AddToCart
-          input={
-            selectedVariant?.price
-              ? {
-                  productId,
-                  variantId: selectedVariant.id,
-                  quantity: 1,
-                  expectedPrice: selectedVariant.price,
-                }
-              : null
-          }
-          disabled={!selectedVariant?.availableForSale}
-        />
-      ) : null}
-      {productId && selectedVariant?.availableForSale ? (
-        <CommerceConfigurator productId={productId} variantId={selectedVariant.id} />
-      ) : null}
       <div className="variant-selector__summary">
         {selectedVariant ? (
           <>
@@ -137,6 +119,24 @@ export function VariantSelector({
           </>
         )}
       </div>
+      {productId ? (
+        <AddToCart
+          input={
+            selectedVariant?.price
+              ? {
+                  productId,
+                  variantId: selectedVariant.id,
+                  quantity: 1,
+                  expectedPrice: selectedVariant.price,
+                }
+              : null
+          }
+          disabled={!selectedVariant?.availableForSale}
+        />
+      ) : null}
+      {productId && selectedVariant?.availableForSale ? (
+        <CommerceConfigurator productId={productId} variantId={selectedVariant.id} />
+      ) : null}
     </div>
   );
 }

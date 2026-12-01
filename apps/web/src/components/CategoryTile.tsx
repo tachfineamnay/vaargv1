@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { postDraft } from './ExperienceReporter';
 import { useOptionalSession } from './SessionProvider';
 import type { CatalogV1Collection } from '@vaarg/shared';
+import { AtelierImage } from '../design-system/primitives/AtelierImage';
 
 /** Compact collection tile used by the home category section. */
 export function CategoryTile({ collection }: { collection: CatalogV1Collection }): ReactElement {
@@ -12,12 +13,11 @@ export function CategoryTile({ collection }: { collection: CatalogV1Collection }
   return (
     <Link onClick={() => { if (session?.view === 'active') postDraft({ type: 'category_selected', category: collection.handle }, true); }} className="tile" href={`/collections/${collection.handle}`} data-testid="category-tile">
       {collection.image ? (
-        <img
+        <AtelierImage
           src={collection.image.url}
           alt={collection.image.altText ?? collection.title}
-          width={480}
-          height={360}
-          loading="lazy"
+          showFallbackLabel={false}
+          className="absolute inset-0 w-full h-full object-cover"
         />
       ) : (
         <span className="tile__placeholder" aria-hidden="true" />

@@ -8,14 +8,16 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactElement,
 } from 'react';
-import { t } from '../lib/i18n';
 import { A2UiSurfaceRenderer } from './A2UiSurfaceRenderer';
+import { CartProposals } from './CartProposals';
 import { ConversationThread } from '../design-system/conversational/ConversationThread';
 import { useOptionalPersonalShopper } from './PersonalShopperProvider';
 import { useOptionalSession } from './SessionProvider';
+import { useCommerceI18n } from './useCommerceI18n';
 
 export function PersonalShopperTrigger(): ReactElement | null {
   const shopper = useOptionalPersonalShopper();
+  const { t } = useCommerceI18n();
   if (!shopper) return null;
 
   return (
@@ -40,6 +42,7 @@ export function PersonalShopperTrigger(): ReactElement | null {
 export function PersonalShopperDrawer({ embedded = false }: { embedded?: boolean } = {}): ReactElement | null {
   const shopper = useOptionalPersonalShopper();
   const sessionState = useOptionalSession();
+  const { t } = useCommerceI18n();
   const [draft, setDraft] = useState('');
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
@@ -229,6 +232,11 @@ export function PersonalShopperDrawer({ embedded = false }: { embedded?: boolean
                 ))}
               </div>
             ) : null}
+
+            <details className="shopper-commercial">
+              <summary>{t('cart.proposals')}</summary>
+              <CartProposals />
+            </details>
 
             {shopper.runtimeUnavailable ? (
               <div

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { cn } from '../utils/cn';
 
 export interface AtelierImageProps {
@@ -10,6 +10,7 @@ export interface AtelierImageProps {
   fallbackLabel?: string;
   showFallbackLabel?: boolean;
   isLoading?: boolean;
+  loading?: 'eager' | 'lazy';
 }
 
 export function AtelierImage({
@@ -19,8 +20,13 @@ export function AtelierImage({
   fallbackLabel,
   showFallbackLabel = true,
   isLoading = false,
+  loading = 'lazy',
 }: AtelierImageProps) {
-  const [hasError, setHasError] = useState(false);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const imageRef = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    if (imageRef.current?.complete && imageRef.current.naturalWidth === 0) setFailedSrc(src);
+  }, [src, isLoading]);
 
   if (isLoading) {
     return (
@@ -37,7 +43,7 @@ export function AtelierImage({
     );
   }
 
-  if (hasError) {
+  if (failedSrc === src) {
     return (
       <div
         role="img"
@@ -79,10 +85,12 @@ export function AtelierImage({
 
   return (
     <img
+      ref={imageRef}
       src={src}
       alt={alt}
+      loading={loading}
       referrerPolicy="no-referrer"
-      onError={() => setHasError(true)}
+      onError={() => setFailedSrc(src)}
       className={className}
     />
   );

@@ -7,5 +7,5 @@ export const metadata: Metadata = { robots: { index: false, follow: false }, ref
 
 /** FL10 merchant workspace: separate auth plane (merchant session cookie), never indexed or cached. */
 export default function MerchantLayout({ children }: { children: ReactNode }): ReactElement {
-  return <MerchantShell>{children}</MerchantShell>;
+  return <div className="merchant-area"><MerchantShell>{children}</MerchantShell></div>;
 }

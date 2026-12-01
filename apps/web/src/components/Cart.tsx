@@ -17,7 +17,7 @@ export function AddToCart({
   const cart = useOptionalCart();
   const [quantity, setQuantity] = useState(1);
   return (
-    <div>
+    <div className="cart-add">
       <label>
         {t('cart.quantity')}{' '}
         <input
@@ -74,7 +74,7 @@ export function CartContents({ layout = 'drawer' }: { layout?: 'drawer' | 'check
     checkout.version === cart.version &&
     Date.now() - checkout.preparedAt < 240000;
   return (
-    <section aria-label={t('cart.title')} aria-busy={busy}>
+    <section className={`cart-contents cart-contents--${layout}`} aria-label={t('cart.title')} aria-busy={busy}>
       {context.error ? <p role="alert">{t('cart.network')}</p> : null}
       {context.canRetry ? (
         <button disabled={busy} onClick={() => void context.retry()}>
@@ -263,8 +263,9 @@ export function CartTrigger(): ReactElement | null {
       : 0;
   return (
     <>
-      <button ref={trigger} aria-haspopup="dialog" onClick={() => setOpen(true)}>
-        {t('cart.title')} ({count})
+      <button ref={trigger} aria-haspopup="dialog" aria-label={`${t('cart.title')} (${count})`} onClick={() => setOpen(true)}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="M4 8h16l-1 12H5L4 8Z" /><path d="M8 9V7a4 4 0 0 1 8 0v2" /></svg>
+        <span className="header-action__label">{t('cart.title')}</span><span>({count})</span>
       </button>
       {open ? (
         <dialog

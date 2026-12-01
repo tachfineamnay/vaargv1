@@ -2,7 +2,6 @@ import { Fragment, type ReactElement } from 'react';
 import { AdaptiveSectionBoundary } from '../components/AdaptiveSectionBoundary';
 import { AtelierOpening, AtelierSearch } from '../components/AtelierHome';
 import { SectionRenderer } from '../components/SectionRenderer';
-import { ShopperDock } from '../components/ShopperDock';
 import { createCatalogClient } from '../lib/catalog';
 import { buildHomeSections } from '../lib/composition';
 import { toStorefrontError } from '../lib/errors';
@@ -24,6 +23,5 @@ export default async function HomePage(): Promise<ReactElement> {
       <div id={section.id === 'recent' ? 'pieces-exhibit' : undefined}><SectionRenderer section={section} /></div>
       {section.id === 'recent' ? <AdaptiveSectionBoundary /> : null}
     </Fragment>)}
-    <ShopperDock />
   </div>;
 }
