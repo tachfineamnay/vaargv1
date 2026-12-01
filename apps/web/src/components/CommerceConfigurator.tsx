@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   configurationOptionsSchema,
   configurationRequestSchema,
@@ -113,6 +113,7 @@ function RuleForm({
 }) {
   const cart = useOptionalCart()!;
   const { t, formatMoney } = useCommerceI18n();
+  const slotPrefix = useId();
   const [selection, setSelection] = useState<Record<string, string>>({});
   const [text, setText] = useState('');
   const [font, setFont] = useState('');
@@ -155,7 +156,7 @@ function RuleForm({
       <p>
         {t('cart.expires')}: {rule.verification.expiresAt} · {rule.id}/{rule.revision}
       </p>
-      <p>{formatMoney(base.price)}</p>
+      <p>{t('config.basePrice')}: {formatMoney(base.price)}</p>
       <label>
         {t('cart.quantity')}
         <input
@@ -166,7 +167,31 @@ function RuleForm({
           onChange={(e) => reset(() => setQuantity(Number(e.target.value)))}
         />
       </label>
-      {rule.slots.map((slot) => (
+      {rule.kind === 'BUNDLE' ? (
+        <div className="atelier-composer">
+          <div className="atelier-composer__header">
+            <span>{t('config.BUNDLE')}</span>
+            <strong>{rule.title}</strong>
+            <span>{t('config.basePrice')} · {formatMoney(base.price)}</span>
+          </div>
+          <div className="atelier-composer__slots">
+            {rule.slots.map((slot) => (
+              <fieldset className="atelier-composer__slot" key={slot.id}>
+                <legend>{slot.label} · {slot.required ? t('config.required') : t('config.optional')}</legend>
+                {!slot.required ? <label className="atelier-composer__choice">
+                  <input type="radio" name={`${slotPrefix}-${slot.id}`} value="" checked={!selection[slot.id]} onChange={() => reset(() => setSelection({ ...selection, [slot.id]: '' }))} />
+                  <span>{t('config.none')}</span>
+                </label> : null}
+                {slot.choices.map((choice) => <label className="atelier-composer__choice" key={choice.variantId}>
+                  <input type="radio" name={`${slotPrefix}-${slot.id}`} value={choice.variantId} checked={selection[slot.id] === choice.variantId} onChange={() => reset(() => setSelection({ ...selection, [slot.id]: choice.variantId }))} />
+                  <span>{choice.label}</span>
+                  <span>{choice.units} × {formatMoney(choice.price)}</span>
+                </label>)}
+              </fieldset>
+            ))}
+          </div>
+        </div>
+      ) : rule.slots.map((slot) => (
         <label key={slot.id}>
           {slot.label} ({slot.required ? t('config.required') : t('config.optional')})
           <select

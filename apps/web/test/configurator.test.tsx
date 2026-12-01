@@ -162,3 +162,50 @@ it('selects commercial EN/FR/DE dictionaries and formats authoritative currency,
   expect(t('cart.add', undefined, 'de')).toBe('In den Warenkorb');
   expect(formatMoney({ amount: '12.00', currencyCode: 'USD' }, 'de')).toContain('$');
 });
+
+it('composes a bundle from verified slot choices and confirms the selected variants', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  viewer.language = 'FR';
+  const bundle = {
+    ...options,
+    rules: [{
+      ...options.rules[0]!, kind: 'BUNDLE', title: 'Coffret',
+      slots: [
+        options.rules[0]!.slots[0]!,
+        { id: 'case', label: 'Écrin', required: false, choices: [{
+          productId: 'gid://shopify/Product/3', variantId: 'gid://shopify/ProductVariant/3',
+          label: 'Écrin de voyage', price: money, units: 1,
+        }] },
+      ],
+    }],
+  };
+  const requests: { url: string; body: Record<string, unknown> }[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    requests.push({ url, body: init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {} });
+    return Response.json(url.includes('configuration-options') ? bundle : cart);
+  }));
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<CartProvider><CommerceConfigurator productId={base.productId} variantId={base.variantId} kind="BUNDLE" /></CartProvider>));
+    const button = (label: string) => [...host.querySelectorAll('button')].find((item) => item.textContent === label)!;
+    await act(async () => button('Charger les options vérifiées').click());
+    const part = host.querySelector<HTMLInputElement>('input[type="radio"][value="gid://shopify/ProductVariant/2"]');
+    const caseChoice = host.querySelector<HTMLInputElement>('input[type="radio"][value="gid://shopify/ProductVariant/3"]');
+    expect(part).not.toBeNull();
+    expect(caseChoice).not.toBeNull();
+    await act(async () => { part!.click(); caseChoice!.click(); });
+    await act(async () => button('Vérifier la configuration').click());
+    expect(requests.some((request) => request.url === '/api/cart/configure')).toBe(false);
+    await act(async () => button('Je confirme cette configuration et ces prix').click());
+    expect(requests.find((request) => request.url === '/api/cart/configure')?.body).toMatchObject({
+      confirmed: true,
+      configuration: { expectedVersion: 1, selections: [
+        { slotId: 'accessory', variantId: 'gid://shopify/ProductVariant/2' },
+        { slotId: 'case', variantId: 'gid://shopify/ProductVariant/3' },
+      ] },
+    });
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
