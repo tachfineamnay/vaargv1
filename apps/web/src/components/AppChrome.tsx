@@ -22,7 +22,7 @@ export function AppChrome({ children }: { children: ReactNode }): ReactElement {
       <PersonalShopperDrawer />
       <CompareTray />
       {pathname !== '/salon-prive' && <div hidden={shopper?.isOpen}><ShopperDock /></div>}
-      <StorefrontFooter />
+      {!pathname.startsWith('/account') && <StorefrontFooter />}
     </>}
   </>;
 }

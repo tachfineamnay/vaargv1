@@ -8,6 +8,8 @@ import { useCommerceI18n } from '../useCommerceI18n';
 import { getWorkspace, merchantLogin, merchantLogout, type MerchantCondition, type MerchantResult } from '../../lib/merchant-client';
 import type { MessageKey } from '../../lib/i18n';
 import { MaisonMark } from '../../design-system/primitives/Navigation';
+import { AtelierIcon, type AtelierIconName } from '../../design-system/primitives/AtelierIcon';
+const merchantIcons: Record<string, AtelierIconName> = { '/merchant': 'chart', '/merchant/customers': 'account', '/merchant/segments': 'segment', '/merchant/campaigns': 'campaign', '/merchant/support': 'support', '/merchant/settings': 'settings' };
 
 /**
  * FL10 merchant workspace shell: resolves the server-verified merchant
@@ -69,7 +71,7 @@ export function MerchantShell({ children }: { children: ReactNode }): ReactEleme
           <ul>
             {NAV.filter((item) => can(item.permission)).map((item) => (
               <li key={item.href}>
-                <Link href={item.href} aria-current={pathname === item.href || (item.href !== '/merchant' && pathname.startsWith(`${item.href}/`)) ? 'page' : undefined}>{t(item.key)}<span aria-hidden="true">↗</span></Link>
+                <Link href={item.href} aria-current={pathname === item.href || (item.href !== '/merchant' && pathname.startsWith(`${item.href}/`)) ? 'page' : undefined}><AtelierIcon name={merchantIcons[item.href] ?? 'atelier'} /><span>{t(item.key)}</span><AtelierIcon name="arrow" className="merchant-nav__arrow" /></Link>
               </li>
             ))}
           </ul>
@@ -84,7 +86,7 @@ export function MerchantShell({ children }: { children: ReactNode }): ReactEleme
           </button>
           </nav>
         </aside>
-        <div className="merchant__body col-span-12 lg:col-span-9">{children}</div>
+        <div className="merchant__body col-span-12 lg:col-span-9"><div className="merchant-workspace-top"><span>VAARG · {t("merchant.title")}</span><span><AtelierIcon name="shield" />{t("merchant.role", { role: t(`merchant.role${workspace.role}` as MessageKey) })}</span></div>{children}</div>
       </div>
     </MerchantContext.Provider>
   );

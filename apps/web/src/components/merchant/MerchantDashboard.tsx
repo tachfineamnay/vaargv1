@@ -33,7 +33,7 @@ export function MerchantDashboard(): ReactElement {
   };
 
   return (
-    <div data-testid="merchant-dashboard">
+    <div className="merchant-dashboard merchant-workspace-content" data-testid="merchant-dashboard">
       <form className="merchant-filters" onSubmit={apply} aria-label={t('merchant.apply')}>
         <label>{t('dashboard.from')} <input type="date" value={draft.from} onChange={(e) => setDraft({ ...draft, from: e.target.value })} /></label>
         <label>{t('dashboard.to')} <input type="date" value={draft.to} onChange={(e) => setDraft({ ...draft, to: e.target.value })} /></label>
@@ -59,7 +59,7 @@ function DashboardBody({ data }: { data: DashboardResponse }): ReactElement {
       <p className="prefs__meta" data-testid="dashboard-window">
         {t('dashboard.window')}: {isoDay(data.window.from)} → {isoDay(data.window.to)}
       </p>
-      {data.currencies.length === 0 ? <p className="prefs__note" data-testid="dashboard-no-orders">{t('dashboard.noOrders')}</p> : null}
+      {data.currencies.length === 0 ? <section className="merchant-empty-panel" data-testid="dashboard-no-orders"><span className="merchant-empty-panel__mark" aria-hidden="true">◇</span><h2>{t("merchant.nav.dashboard")}</h2><p>{t("dashboard.noOrders")}</p></section> : null}
       {groups.map((group) => {
         const metrics = data.metrics.filter((m) => (m.currency ?? '') === group.key);
         if (metrics.length === 0) return null;

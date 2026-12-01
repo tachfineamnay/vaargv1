@@ -2,6 +2,7 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { cn } from '../utils/cn';
 import { AtelierImage } from '../primitives/AtelierImage';
+import { AtelierIcon } from '../primitives/AtelierIcon';
 
 /** Reference Bento composition with an accessible, conventional product link. */
 export function BentoFeatureCard({ href, image, alt, kicker, title, price, variant = 'compact', className }: {
@@ -19,6 +20,7 @@ export function BentoFeatureCard({ href, image, alt, kicker, title, price, varia
           <span className={cn('font-semibold text-ivory', flagship ? 'font-display text-display-md' : 'font-headline text-headline-md')}>{title}</span>
           <div className="font-mono tabular-nums text-mono-sm text-ivory">{price}</div>
         </div>
+        <span className="bento-inspect" aria-hidden="true"><AtelierIcon name="arrow" /></span>
       </div>
     </Link>
   );

@@ -35,7 +35,7 @@ function SupportBody(): ReactElement {
   const { t } = useCommerceI18n();
   const { state, reload } = useAccountResource(listMySupportCases);
   return (
-    <div className="prefs" data-testid="account-support">
+    <div className="prefs concierge-detail-grid" data-testid="account-support">
       <ResourceView state={state} reload={() => void reload()} returnPath="/account/support">
         {(data) => (
           <section className="prefs__card">

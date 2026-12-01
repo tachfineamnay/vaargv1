@@ -54,7 +54,7 @@ function OrdersBody(): ReactElement {
         const next = cursor === undefined ? first.nextCursor : cursor;
         if (orders.length === 0) return <p className="prefs__note" data-testid="orders-empty">{t('orders.empty')}</p>;
         return (
-          <section className="prefs__card" data-testid="orders-list">
+          <section className="prefs__card concierge-panel" data-testid="orders-list">
             <h2>{t('account.orders')}</h2>
             <ul className="prefs__list">
               {orders.map((order) => {
@@ -104,7 +104,7 @@ function OrderDetailBody({ orderId }: { orderId: string }): ReactElement {
       <p><Link href="/account/orders">{t('orders.back')}</Link></p>
       <ResourceView state={state} reload={() => void reload()} returnPath={`/account/orders/${orderId}`}>
         {(order) => (
-          <section className="prefs__card" data-testid="order-detail">
+          <section className="prefs__card concierge-panel" data-testid="order-detail">
             <h2>{order.name}</h2>
             <p className="prefs__meta">{t('orders.placed')} {formatDateTime(order.processedAt)}</p>
             <p className="prefs__meta">
@@ -186,7 +186,7 @@ function AddressesBody(): ReactElement {
         if (data.status === 'LIMITED_SCOPE') return <AccountNotice condition="LIMITED_SCOPE" />;
         if (data.addresses.length === 0) return <p className="prefs__note" data-testid="addresses-empty">{t('addresses.empty')}</p>;
         return (
-          <section className="prefs__card" data-testid="addresses-list">
+          <section className="prefs__card concierge-panel" data-testid="addresses-list">
             <h2>{t('account.addresses')}</h2>
             <ul className="prefs__list">
               {data.addresses.map((address) => (

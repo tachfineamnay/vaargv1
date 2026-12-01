@@ -35,7 +35,7 @@ export function CustomerDirectory(): ReactElement {
     }
   };
   return (
-    <div data-testid="customer-directory">
+    <div className="merchant-workspace-content merchant-customer-directory" data-testid="customer-directory">
       <form className="merchant-filters" onSubmit={apply}>
         <label className="merchant-filters__wide">
           {t('customers.search')}
@@ -70,7 +70,7 @@ export function CustomerDirectory(): ReactElement {
         (() => {
           const items = [...state.data.items, ...extra];
           const next = cursor === undefined ? state.data.nextCursor : cursor;
-          if (items.length === 0) return <p className="prefs__note" data-testid="customers-empty">{t('merchant.empty')}</p>;
+          if (items.length === 0) return <section className="merchant-empty-panel" data-testid="customers-empty"><h2>{t("merchant.nav.customers")}</h2><p>{t("merchant.empty")}</p></section>;
           return (
             <section className="prefs__card">
               <p className="prefs__meta" data-testid="customers-total">
@@ -80,7 +80,7 @@ export function CustomerDirectory(): ReactElement {
                 {items.map((c) => (
                   <div role="row" key={c.customerId} className="merchant-table__row" data-testid="customer-row">
                     <span role="cell"><Link href={`/merchant/customers/${c.customerId}`}>{c.shopifyCustomerId ? `#${c.shopifyCustomerId}` : c.customerId.slice(0, 8)}</Link></span>
-                    <span role="cell">{t(`lifecycle.${c.lifecycle}`)}</span>
+                    <span role="cell"><span className="merchant-status-chip">{t(`lifecycle.${c.lifecycle}`)}</span></span>
                     <span role="cell">{c.locale ?? '—'}</span>
                     <span role="cell">{t('customers.orders')}: {c.orderCount}</span>
                     <span role="cell">{t('customers.lastOrder')}: {formatDateTime(c.lastOrderAt)}</span>
@@ -122,10 +122,10 @@ function Customer360Body({ data, onChange }: { data: Customer360; onChange: (dat
   const [moreOrders, setMoreOrders] = useState<{ items: NonNullable<Extract<Customer360['orders'], { access: 'GRANTED' }>['data']>['items']; next: string | null } | null>(null);
   const id = data.identity;
   return (
-    <div className="merchant-360" data-testid="customer-360">
-      <section className="prefs__card" data-testid="c360-identity">
+    <div className="merchant-360 merchant-workspace-content" data-testid="customer-360">
+      <section className="prefs__card merchant-profile-hero" data-testid="c360-identity">
         <h2>{t('c360.identity')}</h2>
-        <p>{id.shopifyCustomerId ? `Shopify #${id.shopifyCustomerId}` : id.customerId}</p>
+        <p className="merchant-profile-id">{id.shopifyCustomerId ? `Shopify #${id.shopifyCustomerId}` : id.customerId}</p>
         <p className="prefs__meta">{t(`lifecycle.${id.lifecycle}`)} · {id.locale ?? '—'} · {id.accountLinked ? t('customers.linked') : t('customers.notLinked')}</p>
         <p className="prefs__meta">{formatDateTime(id.firstVerifiedAt)} · {formatDateTime(id.lastSeenAt)}</p>
       </section>

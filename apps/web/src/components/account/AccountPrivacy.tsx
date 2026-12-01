@@ -72,7 +72,7 @@ function PrivacyBody(): ReactElement {
   return (
     <ResourceView state={state} reload={() => void reload()} returnPath="/account/privacy">
       {(data) => (
-        <div className="prefs" data-testid="account-privacy">
+        <div className="prefs concierge-detail-grid" data-testid="account-privacy">
           <section className="prefs__card">
             <h2>{t('privacy.export')}</h2>
             <p className="prefs__hint">{t('privacy.exportNote')}</p>

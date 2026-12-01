@@ -46,7 +46,7 @@ export function SupportInbox(): ReactElement {
     </select>
   );
   return (
-    <div data-testid="support-inbox">
+    <div className="merchant-workspace-content merchant-support-inbox" data-testid="support-inbox">
       <form className="merchant-filters" onSubmit={apply}>
         <label className="merchant-filters__wide">{t('customers.search')}<input value={draft.q ?? ''} onChange={(e) => setDraft({ ...draft, q: e.target.value })} maxLength={80} name="q" /></label>
         <label>{t('support.status')}{sel('status', STATUSES, (v) => t(`support.status.${v}` as MessageKey))}</label>
@@ -63,14 +63,14 @@ export function SupportInbox(): ReactElement {
         const next = cursor === undefined ? state.data.nextCursor : cursor;
         return (
           <section className="prefs__card">
-            <p className="prefs__meta" data-testid="support-counts">{STATUSES.map((s) => `${t(`support.status.${s}` as MessageKey)}: ${state.data.counts[s] ?? 0}`).join(' · ')}</p>
+            <div className="merchant-status-grid" data-testid="support-counts">{STATUSES.map(s => <div className="merchant-status-tile" key={s}><span>{t(`support.status.${s}` as MessageKey)}</span><strong>{state.data.counts[s] ?? 0}</strong></div>)}</div>
             {cases.length === 0 ? <p className="prefs__note" data-testid="support-empty">{t('support.empty')}</p> : (
               <ul className="prefs__list">
                 {cases.map((c) => (
                   <li key={c.caseId} data-testid="support-row">
                     <Link href={`/merchant/support/${c.caseId}`}>{t('support.caseNumber', { number: c.caseNumber })}</Link>
                     <span className="prefs__purpose">{c.subject}</span>
-                    <span className="prefs__state">{t(`support.status.${c.status}` as MessageKey)}</span>
+                    <span className="prefs__state merchant-status-chip">{t(`support.status.${c.status}` as MessageKey)}</span>
                     <span className="prefs__meta">{t(`support.prio.${c.priority}` as MessageKey)} · {t(`support.cat.${c.category}` as MessageKey)}{c.escalated ? ` · ${t('support.escalated')}` : ''}</span>
                     <span className="prefs__meta">{formatDateTime(c.updatedAt)}</span>
                   </li>
@@ -121,7 +121,7 @@ function CaseBody({ view, onView, onReload }: { view: MerchantSupportCaseView; o
     }
   };
   return (
-    <div className="merchant-split" data-testid="support-case">
+    <div className="merchant-split merchant-workspace-content merchant-support-case" data-testid="support-case">
       <section className="prefs__card">
         <h2>{t('support.caseNumber', { number: c.caseNumber })} — {c.subject}</h2>
         <p className="prefs__meta">

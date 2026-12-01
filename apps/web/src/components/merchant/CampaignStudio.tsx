@@ -82,7 +82,7 @@ export function CampaignList(): ReactElement {
                 <td>{c.name}</td>
                 <td>{t(`campaign.objective.${c.objective}` as never)}</td>
                 <td>
-                  <span data-testid={`campaign-status-${c.status}`}>{statusLabel(c.status)}</span>
+                  <span className="merchant-status-chip" data-testid={`campaign-status-${c.status}`}>{statusLabel(c.status)}</span>
                 </td>
                 <td>{c.audienceEligible ?? '—'}</td>
                 <td>{formatDateTime(c.updatedAt)}</td>
@@ -335,7 +335,7 @@ function PreviewPane({ campaignId, revision }: { campaignId: string; revision: n
   if (state.status === 'loading') return <p className="state__detail">{t('merchant.loading')}</p>;
   if (state.status === 'error') return <MerchantNotice condition={state.condition} />;
   return (
-    <div data-testid="campaign-preview">
+    <div className="merchant-campaign-preview" data-testid="campaign-preview">
       <p>
         <strong>{state.data.subject}</strong>
       </p>
@@ -472,7 +472,7 @@ export function CampaignDetailView({ campaignId }: { campaignId: string }): Reac
   }
 
   return (
-    <div data-testid="campaign-detail">
+    <div className="merchant-workspace-content merchant-campaign-detail" data-testid="campaign-detail">
       <p>
         <button type="button" className="btn btn--ghost btn--small" onClick={() => router.push('/merchant/campaigns')}>
           {t('merchant.back')}

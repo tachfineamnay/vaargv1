@@ -72,7 +72,7 @@ export function SegmentWorkspace(): ReactElement {
     }
   };
   return (
-    <div className="merchant-split" data-testid="segment-workspace">
+    <div className="merchant-split merchant-workspace-content merchant-segments" data-testid="segment-workspace">
       <section className="prefs__card">
         <h2>{t('merchant.nav.segments')}</h2>
         {can('segments:write') ? (
@@ -84,7 +84,7 @@ export function SegmentWorkspace(): ReactElement {
           list.state.data.segments.length === 0 ? <p className="prefs__note" data-testid="segments-empty">{t('merchant.empty')}</p> : (
             <ul className="prefs__list" data-testid="segment-list">
               {list.state.data.segments.map((s) => (
-                <li key={s.segmentId}>
+                <li key={s.segmentId} className={selected?.segmentId === s.segmentId ? "merchant-segment-selected" : undefined}>
                   <button type="button" className="link-button" onClick={() => void open(s.segmentId)}>{s.name}</button>
                   <span className="prefs__meta">{t('segments.revision', { revision: s.revision })}</span>
                   <span className="prefs__meta">{s.memberCount === null ? t('segments.notEvaluated') : t('segments.members', { count: s.memberCount })}</span>
@@ -124,7 +124,7 @@ function SegmentEditor({ segment, onSaved }: { segment: SegmentDetail | null; on
   };
   const writable = can('segments:write') && (segment === null || segment.status === 'ACTIVE');
   return (
-    <section className="prefs__card" data-testid="segment-editor">
+    <section className="prefs__card merchant-segment-editor" data-testid="segment-editor">
       <h2>{segment ? segment.name : t('segments.new')}</h2>
       {segment ? (
         <p className="prefs__meta" data-testid="segment-freshness">

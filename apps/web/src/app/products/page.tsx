@@ -52,12 +52,12 @@ export default async function ProductsPage({
   return (
     <>
       <section className="page-head studio-intro">
-        <div><p className="studio-intro__eyebrow">VAARG · <CommerceText messageKey="home.eyebrow" /></p><h1><CommerceText messageKey="nav.products" /></h1><p className="page-head__text"><CommerceText messageKey="catalog.intro" /></p></div>
+        <div><p className="studio-intro__eyebrow">VAARG · <CommerceText messageKey="home.eyebrow" /></p><h1><CommerceText messageKey="catalogue.editorialTitle" /></h1><p className="page-head__text"><CommerceText messageKey="catalog.intro" /></p></div>
         <div className="studio-intro__actions"><Link className="atelier-secondary" href="/collections"><CommerceText messageKey="nav.collections" /></Link><Link className="atelier-primary" href="/compare"><CommerceText messageKey="compare.title" /></Link></div>
       </section>
       {collectionsResult.status === 'fulfilled' && collectionsResult.value.items.length > 0 ? (
         <section className="catalogue-universes" aria-labelledby="catalogue-universes-title">
-          <div className="section__head"><h2 id="catalogue-universes-title"><CommerceText messageKey="nav.collections" /></h2><Link className="section__link" href="/collections"><CommerceText messageKey="common.viewAll" /></Link></div>
+          <div className="section__head"><div><p className="studio-intro__eyebrow"><CommerceText messageKey="catalogue.craft" /></p><h2 id="catalogue-universes-title"><CommerceText messageKey="catalogue.universes" /></h2></div><Link className="section__link" href="/collections"><CommerceText messageKey="common.viewAll" /></Link></div>
           <CollectionGrid collections={collectionsResult.value.items} />
         </section>
       ) : null}

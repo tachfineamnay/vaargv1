@@ -355,7 +355,7 @@ function renderComponentNode(
           aria-label={ariaLabel ?? node.title}
         >
           <div className="a2ui-guided__header">
-            <h3 className="a2ui-guided__title">{node.title}</h3>
+            <h3 className="a2ui-guided__title"><span className="a2ui-guided__mark" aria-hidden="true">✧</span> {node.title}</h3>
             <p className="a2ui-guided__prompt">{node.prompt}</p>
           </div>
           <div className="a2ui-guided__options" role="group" aria-label={node.title}>
@@ -368,7 +368,7 @@ function renderComponentNode(
                   onAction?.(createActionEnvelope(surface.surfaceId, node.id, opt.action))
                 }
               >
-                <span className="a2ui-guided__option-label">{opt.label}</span>
+                <span className="a2ui-guided__option-label">{opt.label}<span className="a2ui-guided__arrow" aria-hidden="true">→</span></span>
                 {opt.description ? (
                   <span className="a2ui-guided__option-desc">{opt.description}</span>
                 ) : null}

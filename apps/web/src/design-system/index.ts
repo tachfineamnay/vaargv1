@@ -3,6 +3,7 @@ export * from './primitives/Badge';
 export * from './primitives/Button';
 export * from './primitives/Card';
 export * from './primitives/Navigation';
+export * from './primitives/AtelierIcon';
 export * from './primitives/Input';
 export * from './primitives/Tabs';
 export * from './primitives/Toast';

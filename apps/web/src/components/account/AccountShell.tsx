@@ -165,10 +165,10 @@ export function ResourceView<T>({
   return <>{children(state.data)}</>;
 }
 
-export function AccountPage({ children }: { children: ReactNode }): ReactElement {
+export function AccountPage({ children, showNavigation = true }: { children: ReactNode; showNavigation?: boolean }): ReactElement {
   return (
     <AccountBoundary>
-      <div className="concierge-portal"><AccountNav /><div className="account-body">{children}</div></div>
+      <div className="concierge-portal">{showNavigation ? <AccountNav /> : null}<div className="account-body">{children}</div></div>
     </AccountBoundary>
   );
 }

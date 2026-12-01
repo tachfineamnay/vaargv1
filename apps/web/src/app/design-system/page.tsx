@@ -2,13 +2,13 @@
 
 import { useState, type ReactElement } from 'react';
 import {
-  AtelierBadge, AtelierEmptyState, AtelierErrorState, AtelierInput, AtelierLoadingState,
+  AtelierIcon, AtelierBadge, AtelierEmptyState, AtelierSelect, AtelierTextarea, AtelierChoiceControl, AtelierToast, BentoFeatureCard, CalibreComparator, StickyShopperDock, AtelierErrorState, AtelierInput, AtelierLoadingState,
   AtelierSuccessState, Button, COLOR_TOKENS, ConciergeSectionNav, ConversationThread,
   EditorialCard, FilterTabGroup, MemoryLedgerCard, OrderTrackingTimeline, ProductTileCard,
   RADIUS_TOKENS, SPACING_TOKENS, TYPOGRAPHY_TOKENS, ToggleChip,
 } from '../../design-system';
 
-const sections = ['Foundations', 'Controls', 'Commerce', 'Concierge', 'Conversation', 'States'] as const;
+const sections = ['Foundations', 'Controls', 'Commerce', 'Concierge', 'Conversation', 'Merchant', 'States'] as const;
 
 /** An interactive inventory of the components used by the storefront. */
 export default function DesignSystemPage(): ReactElement {
@@ -16,6 +16,9 @@ export default function DesignSystemPage(): ReactElement {
   const [tab, setTab] = useState('one');
   const [pressed, setPressed] = useState(false);
   const [value, setValue] = useState('');
+  const [selected, setSelected] = useState('one');
+  const [workspace, setWorkspace] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
   const show = (name: string) => section === 'All' || section === name;
   const product = <ProductTileCard href="/products" alt="" kicker="VAARG" name="Product title" subtitle="Component preview" price="—" availability={null} actions={<Button size="sm" disabled>Action</Button>} />;
   return (
@@ -33,16 +36,18 @@ export default function DesignSystemPage(): ReactElement {
         <EditorialCard><div className="design-showcase__row"><Button>Primary</Button><Button variant="secondary">Secondary</Button><Button variant="champagne">Champagne</Button><Button variant="burgundy">Burgundy</Button><Button disabled>Disabled</Button><Button isLoading>Loading</Button></div>
           <div className="design-showcase__row"><AtelierBadge variant="espresso">Espresso</AtelierBadge><AtelierBadge variant="sandstone">Sandstone</AtelierBadge><AtelierBadge variant="success">Success</AtelierBadge><AtelierBadge variant="error">Error</AtelierBadge></div>
           <div className="design-showcase__grid"><AtelierInput label="Input" value={value} onChange={(event) => setValue(event.target.value)} hint="A reusable labelled field" /><AtelierInput label="Error" error="Check this field" /></div>
+          <div className="design-showcase__grid"><AtelierTextarea label="Textarea" rows={3} /><AtelierSelect label="Select"><option>Option one</option><option>Option two</option></AtelierSelect><AtelierChoiceControl checked={pressed} onChange={setPressed} label="Choice" /><AtelierToast message="Inline notification" inlinePreview /></div>
           <div className="design-showcase__row"><FilterTabGroup ariaLabel="Example options" options={[{ id: 'one', label: 'Option one' }, { id: 'two', label: 'Option two' }]} activeId={tab} onSelect={setTab} /><ToggleChip pressed={pressed} onClick={() => setPressed(!pressed)}>Toggle</ToggleChip></div>
         </EditorialCard>
       </section>}
-      {show('Commerce') && <section className="design-showcase__section"><p className="studio-intro__eyebrow">03 · Commerce</p><h2>Product card at two widths</h2><div className="design-showcase__grid"><div><h3>Desktop</h3><div className="design-showcase__product">{product}</div></div><div><h3>Mobile · 390px</h3><div className="design-showcase__mobile">{product}</div></div></div></section>}
+      {show('Commerce') && <section className="design-showcase__section"><p className="studio-intro__eyebrow">03 · Commerce</p><h2>Product card at two widths</h2><div className="design-showcase__grid"><div><h3>Desktop</h3><div className="design-showcase__product">{product}</div></div><div><h3>Mobile · 390px</h3><div className="design-showcase__mobile">{product}</div></div></div><BentoFeatureCard href="/products" alt="" kicker="Atelier" title="Feature card" price="—" /><CalibreComparator eyebrow="Comparison" heading="Comparator preview" items={[{id:"one", name:"A",pieceName:"Piece A",movement:"—",diameter:"—",priceDisplay:"—"},{id:"two",name:"B",pieceName:"Piece B",movement:"—",diameter:"—",priceDisplay:"—"}]} selectedId={selected} onSelect={item=>setSelected(item.id)} /></section>}
       {show('Concierge') && <section className="design-showcase__section"><p className="studio-intro__eyebrow">04 · Concierge</p><h2>Navigation, memory &amp; tracking</h2>
         <ConciergeSectionNav ariaLabel="Account sections" activePath="/account" items={[{ href: '/account', label: 'Overview' }, { href: '/account/orders', label: 'Orders' }, { href: '/account/preferences', label: 'Preferences' }]} />
         <div className="design-showcase__grid"><ul className="prefs__list"><MemoryLedgerCard id="preview" category="Category" source="Source" actions={<Button size="sm" disabled>Action</Button>}><p>Memory component preview</p></MemoryLedgerCard></ul><OrderTrackingTimeline orderNumber="Order" statusLabel="Status" heading="Tracking" stages={[{ id: 'preview', label: 'Status', detail: 'Fulfillment details' }]} /></div>
       </section>}
-      {show('Conversation') && <section className="design-showcase__section"><p className="studio-intro__eyebrow">05 · Conversation</p><h2>Personal Shopper</h2><EditorialCard surface="espresso"><ConversationThread messages={[{ id: 'example', role: 'user', text: 'Message preview' }]} /></EditorialCard></section>}
-      {show('States') && <section className="design-showcase__section"><p className="studio-intro__eyebrow">06 · Feedback</p><h2>Loading, empty, error &amp; success</h2><div className="design-showcase__grid"><AtelierLoadingState label="Loading" rows={1} /><AtelierEmptyState title="No results" description="An empty state." compact /><AtelierErrorState title="Unable to load" message="An error state." onRetry={() => setSection('States')} /><AtelierSuccessState eyebrow="Complete" title="Saved" description="A success state." /></div></section>}
+      {show('Conversation') && <section className="design-showcase__section"><p className="studio-intro__eyebrow">05 · Conversation</p><h2>Personal Shopper</h2><EditorialCard surface="espresso"><ConversationThread messages={[{ id: 'example', role: 'user', text: 'Message preview' }]} /></EditorialCard><StickyShopperDock fixed={false} isScrolled={false} isWorkspaceOpen={workspace} onToggleWorkspace={()=>setWorkspace(!workspace)} onSendMessage={setMessage} starterPrompts={[{label:"Explore",prompt:"Explore"}]} inputLabel="Message" toggleLabel="Open" sendLabel="Send" /><AtelierToast message={message} inlinePreview onDismiss={()=>setMessage(null)} /></section>}
+      {show('Merchant') && <section className="design-showcase__section"><p className="studio-intro__eyebrow">06 · Workspace</p><h2>Navigation &amp; controls</h2><EditorialCard><div className="design-showcase__row">{(['chart','account','segment','campaign','support','settings'] as const).map(name => <span key={name} className="inline-flex gap-2 items-center"><AtelierIcon name={name} />{name}</span>)}</div></EditorialCard></section>}
+      {show('States') && <section className="design-showcase__section"><p className="studio-intro__eyebrow">07 · Feedback</p><h2>Loading, empty, error &amp; success</h2><div className="design-showcase__grid"><AtelierLoadingState label="Loading" rows={1} /><AtelierEmptyState title="No results" description="An empty state." compact /><AtelierErrorState title="Unable to load" message="An error state." onRetry={() => setSection('States')} /><AtelierSuccessState eyebrow="Complete" title="Saved" description="A success state." /></div></section>}
     </div>
   );
 }

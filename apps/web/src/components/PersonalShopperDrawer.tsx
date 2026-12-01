@@ -15,7 +15,7 @@ import { useOptionalPersonalShopper } from './PersonalShopperProvider';
 import { useOptionalSession } from './SessionProvider';
 import { useCommerceI18n } from './useCommerceI18n';
 
-export function PersonalShopperTrigger(): ReactElement | null {
+export function PersonalShopperTrigger({ editorial = false }: { editorial?: boolean } = {}): ReactElement | null {
   const shopper = useOptionalPersonalShopper();
   const { t } = useCommerceI18n();
   if (!shopper) return null;
@@ -23,14 +23,14 @@ export function PersonalShopperTrigger(): ReactElement | null {
   return (
     <button
       type="button"
-      className={`shopper-trigger ${shopper.isOpen ? 'shopper-trigger--active' : ''}`}
+      className={`shopper-trigger ${editorial ? 'shopper-trigger--editorial' : ''} ${shopper.isOpen ? 'shopper-trigger--active' : ''}`}
       data-testid="shopper-trigger"
       aria-label={t('shopper.trigger')}
       aria-expanded={shopper.isOpen}
       aria-controls="vaarg-personal-shopper-drawer"
       onClick={() => shopper.toggle()}
     >
-      <span className="shopper-trigger__dot" aria-hidden="true" />
+      <span className="shopper-trigger__dot" aria-hidden="true">{editorial ? "✧" : null}</span>
       <span>{t('shopper.trigger')}</span>
       {shopper.isStreaming ? (
         <span className="shopper-trigger__pulse" aria-hidden="true" />

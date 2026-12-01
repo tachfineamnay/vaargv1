@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import type { ReactElement, ReactNode } from 'react';
 import './globals.css';
 import '../design-system/surfaces.css';
+import '../design-system/workspace.css';
 import { CompareProvider } from '../components/CompareProvider';
 import { PersonalShopperProvider } from '../components/PersonalShopperProvider';
 import { CartProvider } from '../components/CartProvider';

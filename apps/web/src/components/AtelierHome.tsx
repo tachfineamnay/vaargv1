@@ -8,6 +8,7 @@ import { SearchInput } from './SearchInput';
 import { t } from '../lib/i18n';
 import { SITE_CONFIG } from '../lib/site';
 import { CommerceText } from './CommerceText';
+import { AtelierIcon } from '../design-system/primitives/AtelierIcon';
 
 function Piece({ product, flagship = false }: { product: CatalogV1ProductSummary; flagship?: boolean }): ReactElement {
   return <BentoFeatureCard variant={flagship ? 'flagship' : 'compact'} href={`/products/${product.handle}`}
@@ -26,14 +27,20 @@ export function AtelierOpening({ products, collections }: { products: CatalogV1P
         <p className="font-body text-body-lg text-light-on-surface-variant text-pretty max-w-lg"><CommerceText messageKey="home.intro" /></p>
       </div>
       <div className="flex flex-col gap-4 sm:gap-5 pt-5 sm:pt-6 border-t border-light-outline-variant">
-        <div className="flex flex-wrap items-center gap-4"><a href="#pieces-exhibit" className="inline-flex items-center gap-2.5 px-6 py-3 rounded-full bg-espresso text-ivory font-label text-label-lg hover:bg-light-secondary transition-colors"><CommerceText messageKey="home.explore" /> ↓</a><PersonalShopperTrigger /></div>
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-light-on-surface-variant"><Link href="/collections"><CommerceText messageKey="home.viewCollections" /></Link><Link href="/products"><CommerceText messageKey="nav.products" /></Link><Link href="/search"><CommerceText messageKey="nav.search" /></Link><Link href="/compare"><CommerceText messageKey="nav.compare" /></Link><Link href="/salon-prive">Salon Privé</Link></div>
+        <div className="flex flex-wrap items-center gap-4"><a href="#pieces-exhibit" className="inline-flex items-center gap-2.5 px-6 py-3 rounded-full bg-espresso text-ivory font-label text-label-lg hover:bg-light-secondary transition-colors"><CommerceText messageKey="home.explore" /> ↓</a><PersonalShopperTrigger editorial /></div>
+        <nav className="atelier-editorial-index" aria-label={t('home.eyebrow')}>
+          {collections.map((collection, index) => <Link key={collection.id} href={`/collections/${collection.handle}`}><span>{String(index + 1).padStart(2, '0')} · </span>{collection.title}</Link>)}
+          <Link href="/products"><CommerceText messageKey="nav.products" /></Link>
+          <Link href="/compare"><CommerceText messageKey="nav.compare" /></Link>
+          <Link href="/account"><CommerceText messageKey="account.title" /></Link>
+          <Link href="/salon-prive">Salon Privé</Link>
+        </nav>
       </div>
     </div>
     {flagship ? <div className="col-span-12 lg:col-span-6 flex"><div className="w-full"><Piece product={flagship} flagship /></div></div> : null}
     {collections.length ? <div id="exploration-bento" className="col-span-12 lg:col-span-4 rounded-xl bg-light-surface-container-low p-gutter-lg flex flex-col justify-between gap-5 border border-light-outline-variant">
-      <div><span className="font-label text-label-md text-light-on-surface-variant uppercase tracking-widest"><CommerceText messageKey="home.eyebrow" /></span><h2 className="font-headline text-headline-lg font-semibold text-espresso mt-1"><CommerceText messageKey="home.categoriesTitle" /></h2></div>
-      <div className="flex flex-wrap gap-2">{collections.slice(0, 4).map((collection) => <Link key={collection.id} href={`/collections/${collection.handle}`} className="px-3.5 py-1.5 rounded-full border border-light-outline-variant bg-ivory text-espresso font-label text-label-md">{collection.title}</Link>)}</div>
+      <div className="atelier-gift-intro"><div className="atelier-gift-title"><span className="font-label text-label-md text-light-secondary uppercase tracking-widest"><CommerceText messageKey="home.giftEyebrow" /></span><AtelierIcon name="gift" /></div><h2 className="font-headline text-headline-lg font-semibold text-espresso mt-1"><CommerceText messageKey="home.categoriesTitle" /></h2><p><CommerceText messageKey="home.giftIntro" /></p></div>
+      <div className="flex flex-wrap gap-2">{collections.map((collection) => <Link key={collection.id} href={`/collections/${collection.handle}`} className="px-3.5 py-1.5 rounded-full border border-light-outline-variant bg-ivory text-espresso font-label text-label-md">{collection.title}</Link>)}</div><PersonalShopperTrigger editorial />
     </div> : null}
     {[pieces.slice(0, 2), pieces.slice(2, 4)].map((column, index) => column.length ? <div key={index} className={collections.length ? "col-span-6 lg:col-span-4 flex flex-col gap-3.5 sm:gap-gutter-lg" : "col-span-6 flex flex-col gap-3.5 sm:gap-gutter-lg"}>{column.map((piece) => <Piece key={piece.id} product={piece} />)}</div> : null)}
   </section>;

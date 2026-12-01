@@ -16,7 +16,7 @@ export function MerchantSettings(): ReactElement {
   const policies = useMerchantResource(() => listPolicies(), []);
   if (!can('settings:read')) return <Restricted />;
   return (
-    <div className="merchant-split" data-testid="merchant-settings">
+    <div className="merchant-split merchant-workspace-content merchant-settings" data-testid="merchant-settings">
       <section className="prefs__card">
         <h2>{t('settings.integrations')}</h2>
         {settings.state.status === 'error' ? <MerchantNotice condition={settings.state.condition} onRetry={() => void settings.reload()} /> : null}
@@ -28,7 +28,8 @@ export function MerchantSettings(): ReactElement {
             <p className="prefs__meta">{t('settings.retention', { days: settings.state.data.retention.supportClosedDays })}</p>
           </>
         ) : null}
-        <h2>{t('settings.team')}</h2>
+        </section>
+      <section className="prefs__card merchant-team-panel"><h2>{t('settings.team')}</h2>
         {team.state.status === 'error' ? <MerchantNotice condition={team.state.condition} /> : null}
         {team.state.status === 'ready' ? (
           <ul className="prefs__list" data-testid="settings-team">

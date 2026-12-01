@@ -9,9 +9,7 @@ export const metadata: Metadata = { robots: { index: false, follow: false } };
 export default function AccountOverviewPage(): ReactElement {
   return (
     <>
-      <section className="page-head">
-        <h1><CommerceText messageKey="account.title" /></h1>
-      </section>
+      <h1 className="sr-only"><CommerceText messageKey="account.title" /></h1>
       <AccountOverview />
     </>
   );

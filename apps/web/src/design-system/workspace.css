@@ -1,0 +1,16 @@
+/* Workspace and commerce detail refinements. */
+.merchant-profile-hero { grid-column: 1 / -1; background: var(--ink) !important; color: var(--paper); }
+.merchant-profile-hero h2, .merchant-profile-hero .prefs__meta { color: #e1d4c0; }
+.merchant-profile-id { font: 600 clamp(1.4rem,2.8vw,2rem)/1.2 Playfair, Georgia, serif; overflow-wrap: anywhere; }
+.merchant-status-chip { display: inline-flex; width: fit-content; padding: .25rem .65rem; border-radius: 99px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); font-size: .8rem; }
+.merchant-status-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,8rem),1fr)); gap: .65rem; margin: 0 0 1.25rem; }
+.merchant-status-tile { padding: .75rem; border: 1px solid var(--border); border-radius: .9rem; background: var(--surface); display: grid; gap: .4rem; }
+.merchant-status-tile strong { font: 500 1.5rem/1 'Spline Sans Mono', monospace; }
+.merchant-status-tile span { color: var(--muted); font-size: .8rem; }
+.merchant-segment-selected { background: var(--surface); border-radius: .7rem; padding-inline: .75rem; }
+.merchant-segment-editor { min-width: 0; }
+.merchant-campaign-preview { background: var(--paper); border: 1px solid var(--border); padding: 1rem; border-radius: 1rem; min-width: 0; }
+.merchant-team-panel { min-width: 0; }
+.a2ui-guided__mark { color: var(--accent); }
+.a2ui-guided__option-label { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.a2ui-guided__arrow { color: var(--accent); }
