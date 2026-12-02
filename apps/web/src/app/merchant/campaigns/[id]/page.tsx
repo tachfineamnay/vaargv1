@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { CampaignDetailView } from '../../../../components/merchant/CampaignStudio';
-import { t } from '../../../../lib/i18n';
+import { CommerceText } from '../../../../components/CommerceText';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,14 +11,14 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   if (!UUID.test(id)) {
     return (
       <section className="page-head">
-        <h1>{t('campaign.nav')}</h1>
+        <h1><CommerceText messageKey="campaign.nav" /></h1>
       </section>
     );
   }
   return (
     <>
       <section className="page-head">
-        <h1>{t('campaign.nav')}</h1>
+        <h1><CommerceText messageKey="campaign.nav" /></h1>
       </section>
       <CampaignDetailView campaignId={id.toLowerCase()} />
     </>

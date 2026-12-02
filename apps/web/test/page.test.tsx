@@ -87,6 +87,20 @@ describe('home composition (FL04)', () => {
     expect(html).toContain('data-testid="editorial-entry"');
   });
 
+  it('renders the presentation assigned to the request host', async () => {
+    vi.stubEnv('STOREFRONT_PRESENTATION_JSON', JSON.stringify({
+      'another.example': { name: 'Another Maison', locale: 'de' },
+      'synthetic.example': { name: 'Maison Fixture', locale: 'fr' },
+    }));
+    try {
+      const html = await renderHome();
+      expect(html).toContain('Maison Fixture');
+      expect(html).not.toContain('Another Maison');
+    } finally {
+      vi.stubEnv('STOREFRONT_PRESENTATION_JSON', undefined);
+    }
+  });
+
   it('maps an empty catalog to an explicit empty state', async () => {
     productsMode = 'empty';
     const html = await renderHome();

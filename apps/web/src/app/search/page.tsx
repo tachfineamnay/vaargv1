@@ -1,4 +1,5 @@
 import type { ReactElement } from 'react';
+import { CommerceText } from '../../components/CommerceText';
 import type { StorefrontSearchResponse } from '@vaarg/shared';
 import { CatalogStatus } from '../../components/CatalogStatus';
 import { EmptyState, emptyKindForStatus } from '../../components/EmptyState';
@@ -34,7 +35,7 @@ export default async function SearchPage({
   const retryHref = `/search?${new URLSearchParams({ ...searchFilters, q: qRaw }).toString()}`;
   const head = (
     <section className="page-head">
-      <h1>{t('search.title')}</h1>
+      <h1><CommerceText messageKey="search.title" /></h1>
       <SearchInput action="/search" defaultValue={qRaw} hidden={searchFilters} />
     </section>
   );
@@ -79,7 +80,7 @@ export default async function SearchPage({
       {head}
       <SearchViewReporter query={data.query ?? qRaw} />
       <section className="page-head">
-        <h2>{t('search.resultsFor', { q: data.query ?? qRaw })}</h2>
+        <h2><CommerceText messageKey="search.resultsFor" params={{ q: data.query ?? qRaw }} /></h2>
       </section>
       {data.status === 'DEGRADED_LEXICAL' ? <p role="status">{t('search.degraded')}</p> : null}
       {data.items.length === 0 ? (

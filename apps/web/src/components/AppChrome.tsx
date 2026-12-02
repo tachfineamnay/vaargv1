@@ -8,21 +8,25 @@ import { useOptionalPersonalShopper } from './PersonalShopperProvider';
 import { ShopperDock } from './ShopperDock';
 import { StorefrontFooter } from './StorefrontFooter';
 import { StorefrontHeader } from './StorefrontHeader';
+import { useCommerceI18n } from './useCommerceI18n';
+import { SITE_CONFIG } from '../lib/site';
 
 /** Keep the shopper and its conversation mounted across storefront navigation. */
-export function AppChrome({ children }: { children: ReactNode }): ReactElement {
+export function AppChrome({ children, brandName = SITE_CONFIG.name }: { children: ReactNode; brandName?: string }): ReactElement {
   const pathname = usePathname() ?? '';
   const merchant = pathname === '/merchant' || pathname.startsWith('/merchant/');
   const shopper = useOptionalPersonalShopper();
+  const { t } = useCommerceI18n();
 
   return <>
-    {!merchant && <StorefrontHeader />}
+    <a href="#main" className="skip-link">{t('nav.skip')}</a>
+    {!merchant && <StorefrontHeader brandName={brandName} />}
     <main id="main" className={merchant ? 'merchant-main' : 'storefront-main'}>{children}</main>
     {!merchant && <>
       <PersonalShopperDrawer />
       <CompareTray />
       {pathname !== '/salon-prive' && <div hidden={shopper?.isOpen}><ShopperDock /></div>}
-      {!pathname.startsWith('/account') && <StorefrontFooter />}
+      {!pathname.startsWith('/account') && <StorefrontFooter brandName={brandName} />}
     </>}
   </>;
 }

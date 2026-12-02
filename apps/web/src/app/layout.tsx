@@ -9,26 +9,29 @@ import { CartProvider } from '../components/CartProvider';
 import { SessionProvider } from '../components/SessionProvider';
 import { AppChrome } from '../components/AppChrome';
 import { SITE_CONFIG } from '../lib/site';
+import { requestPresentation } from '../lib/storefront';
+import { t } from '../lib/i18n';
 
-export const metadata: Metadata = {
-  title: `${SITE_CONFIG.name} — ${SITE_CONFIG.tagline}`,
-  description: SITE_CONFIG.tagline,
-  metadataBase: new URL(process.env.APP_BASE_URL ?? 'http://localhost:3000'),
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { name, locale } = await requestPresentation();
+  return {
+    title: name === SITE_CONFIG.name ? `${name} — ${SITE_CONFIG.tagline}` : name,
+    description: name === SITE_CONFIG.name ? SITE_CONFIG.tagline : t('home.intro', undefined, locale),
+    metadataBase: new URL(process.env.APP_BASE_URL ?? 'http://localhost:3000'),
+  };
+}
 
-export default function RootLayout({ children }: { children: ReactNode }): ReactElement {
+export default async function RootLayout({ children }: { children: ReactNode }): Promise<ReactElement> {
+  const { name, locale } = await requestPresentation();
   return (
-    <html lang="en" data-scroll-behavior="smooth">
+    <html lang={locale} data-scroll-behavior="smooth">
       <head><link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" /><link href="https://fonts.googleapis.com/css2?family=Playfair:ital,opsz,wght@0,5..1200,400..700;1,5..1200,400..600&amp;family=Voltaire&amp;family=Spline+Sans+Mono:wght@400;500&amp;display=swap" rel="stylesheet" /><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet" /></head>
       <body>
-        <a href="#main" className="skip-link">
-          Skip to content
-        </a>
-        <SessionProvider>
-          <CartProvider>
+        <SessionProvider fallbackLocale={locale}>
+          <CartProvider fallbackLocale={locale}>
             <CompareProvider>
               <PersonalShopperProvider>
-                <AppChrome>{children}</AppChrome>
+                <AppChrome brandName={name}>{children}</AppChrome>
               </PersonalShopperProvider>
             </CompareProvider>
           </CartProvider>

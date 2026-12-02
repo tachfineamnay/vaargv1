@@ -5,9 +5,8 @@ import { ProductDetail, type SettledSection } from '../../../components/ProductD
 import { ErrorState } from '../../../components/ErrorState';
 import { createCatalogClient } from '../../../lib/catalog';
 import { toStorefrontError } from '../../../lib/errors';
-import { storefrontHost } from '../../../lib/storefront';
+import { requestPresentation, storefrontHost, storefrontPresentation } from '../../../lib/storefront';
 import { storefrontMetadata } from '../../../lib/seo';
-import { SITE_CONFIG } from '../../../lib/site';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,12 +26,12 @@ export async function generateMetadata({
     const host = await resolveHost();
     const detail = await getProductDetail(host, handle);
     return storefrontMetadata({
-      title: `${detail.summary.title} · ${SITE_CONFIG.name}`,
+      title: `${detail.summary.title} · ${storefrontPresentation(host).name}`,
       description: detail.description || detail.summary.title,
       path: `/products/${detail.summary.handle}`,
     });
   } catch {
-    return storefrontMetadata({ title: SITE_CONFIG.name });
+    return storefrontMetadata({ title: (await requestPresentation()).name });
   }
 }
 

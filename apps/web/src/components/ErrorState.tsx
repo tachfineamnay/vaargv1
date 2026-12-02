@@ -1,7 +1,8 @@
 import type { ReactElement } from 'react';
 import Link from 'next/link';
 import type { StorefrontError, StorefrontErrorKind } from '../lib/errors';
-import { t, type MessageKey } from '../lib/i18n';
+import type { MessageKey } from '../lib/i18n';
+import { CommerceText } from './CommerceText';
 
 const KIND_COPY: Record<StorefrontErrorKind, MessageKey> = {
   network: 'error.network',
@@ -35,20 +36,19 @@ export function ErrorState({
   retryHref?: string | undefined;
 }): ReactElement {
   const kind: StorefrontErrorKind = error.kind;
-  const friendly = t(KIND_COPY[kind] ?? 'error.internal');
   const requestId = 'requestId' in error ? error.requestId : undefined;
   return (
     <section className="state state--error" data-testid="error-state" data-kind={kind} role="alert">
-      <h2>{t('error.title')}</h2>
-      <p data-testid="error-copy">{friendly}</p>
+      <h2><CommerceText messageKey="error.title" /></h2>
+      <p data-testid="error-copy"><CommerceText messageKey={KIND_COPY[kind] ?? 'error.internal'} /></p>
       {requestId ? (
         <p className="state__meta">
-          {t('error.requestId')}: {requestId}
+          <CommerceText messageKey="error.requestId" />: {requestId}
         </p>
       ) : null}
       {retryHref ? (
         <Link className="btn" href={retryHref}>
-          {t('common.retry')}
+          <CommerceText messageKey="common.retry" />
         </Link>
       ) : null}
     </section>

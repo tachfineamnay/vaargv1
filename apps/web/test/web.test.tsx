@@ -17,7 +17,7 @@ import { startStubApi, type StubApi } from './support/stub-api';
 describe('web entrypoint — layout and navigation', () => {
   it('renders the accessible header with primary navigation', () => {
     const html = renderToString(<SiteHeader />);
-    expect(html).toContain('aria-label="Primary"');
+    expect(html).toContain('aria-label="Main navigation"');
     expect(html).toContain(SITE_CONFIG.name);
     for (const item of NAVIGATION) {
       expect(html).toContain(item.label);

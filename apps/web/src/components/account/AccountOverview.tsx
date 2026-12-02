@@ -32,12 +32,11 @@ function OverviewBody(): ReactElement {
             <section className="concierge-signin" data-testid="account-anonymous">
               <div className="concierge-signin__invitation">
                 <div className="concierge-signin__mark"><MaisonMark /><span>{t('account.title')}</span></div>
-                <p className="concierge-welcome__eyebrow">VAARG · {t('account.title')}</p>
                 <div><h2>{t('account.privateSpace')}</h2><p>{t('account.privateIntro')}</p></div>
                 <div className="concierge-signin__features">{([['order','account.orders'],['sparkles','prefs.memory'],['shield','account.privacy']] as const).map(([icon,key]) => <span key={key}><AtelierIcon name={icon} />{t(key)}</span>)}</div>
               </div>
               <div className="concierge-signin__access">
-                <p className="studio-intro__eyebrow">VAARG · {t('account.title')}</p>
+                <p className="studio-intro__eyebrow">{t('account.title')}</p>
                 <h2>{t('account.login')}</h2>
                 <p className="prefs__note">{t('account.anonymous')}</p>
                 <div className="prefs__actions concierge-signin__action"><LoginButton returnPath="/account" /></div>
@@ -51,7 +50,7 @@ function OverviewBody(): ReactElement {
         return (
           <div className="concierge-overview">
           <section className="prefs__card account-overview concierge-welcome" data-testid="account-authenticated">
-            <p className="concierge-welcome__eyebrow">VAARG · {t('account.title')}</p>
+            <p className="concierge-welcome__eyebrow">{t('account.title')}</p>
             <h2>{t('account.welcome')}{overview.customer?.displayName ? <> · <span data-testid="account-name">{overview.customer.displayName}</span></> : null}</h2>
             {overview.customer?.email ? (
               <p className="prefs__meta">{t('account.email')}: {overview.customer.email}</p>

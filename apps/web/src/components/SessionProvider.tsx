@@ -15,7 +15,7 @@ import { bindExperienceSession, cancelExperience } from '../lib/experience-clien
 import type { SessionEnvelope } from '@vaarg/shared';
 import type { StorefrontError } from '../lib/errors';
 import { bootstrapSession, getSession, revokeSession, rotateSession } from '../lib/session-client';
-import { resolveLocale } from '../lib/i18n';
+import { DEFAULT_LOCALE, resolveLocale, type Locale } from '../lib/i18n';
 
 /**
  * Visitor session lifecycle (FL04): bootstrap on first load, current-session
@@ -52,11 +52,13 @@ export function useOptionalSession(): SessionContextValue | null {
   return useContext(SessionContext);
 }
 
-export function SessionProvider({ children }: { children: ReactNode }): ReactElement {
+export function SessionProvider({ children, fallbackLocale = DEFAULT_LOCALE }: { children: ReactNode; fallbackLocale?: Locale }): ReactElement {
   const [state, setState] = useState<SessionState>({ view: 'loading', session: null, tenant: null, error: null });
   const pathname = usePathname();
   useEffect(() => { cancelExperience(false, true); }, [pathname]);
-  useEffect(() => { document.documentElement.lang = resolveLocale(state.tenant?.language); }, [state.tenant?.language]);
+  useEffect(() => {
+    document.documentElement.lang = state.tenant?.language ? resolveLocale(state.tenant.language) : fallbackLocale;
+  }, [fallbackLocale, state.tenant?.language]);
   const startedRef = useRef(false);
   const lifecycleRef = useRef(0);
 

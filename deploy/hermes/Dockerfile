@@ -3,11 +3,19 @@
 # Private server-side runtime ONLY — never publish ports publicly, never mount Docker socket or host FS.
 
 FROM ghcr.io/astral-sh/uv:0.13.5 AS dependency-resolver
-FROM python:3.14-slim-bookworm
 
-ARG HERMES_VERSION=v0.23.4
+FROM python:3.14-slim-bookworm AS hermes-source
 ARG HERMES_COMMIT=8fc0374447313e276f6b9a2764bfc750190c966a
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git \
+    && rm -rf /var/lib/apt/lists/*
+RUN git init -q /tmp/hermes \
+    && git -C /tmp/hermes fetch --depth 1 https://github.com/NousResearch/hermes-agent.git "$HERMES_COMMIT" \
+    && test "$(git -C /tmp/hermes rev-parse FETCH_HEAD)" = "$HERMES_COMMIT" \
+    && git -C /tmp/hermes archive -o /tmp/hermes.tar FETCH_HEAD \
+    && mkdir /opt/hermes \
+    && tar -xf /tmp/hermes.tar -C /opt/hermes
 
+FROM python:3.14-slim-bookworm
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates \
       curl \
@@ -16,8 +24,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin hermes
 
 WORKDIR /opt/hermes
-RUN curl -fsSL --retry 3 "https://codeload.github.com/NousResearch/hermes-agent/tar.gz/${HERMES_COMMIT}" \
-      | tar -xz --strip-components=1 -C /opt/hermes
+COPY --from=hermes-source /opt/hermes ./
 # The pinned source uses uv overrides for dependencies such as Pillow. Only
 # aiohttp is needed from the upstream messaging extra for the HTTP API server.
 RUN --mount=from=dependency-resolver,source=/uv,target=/usr/local/bin/uv \

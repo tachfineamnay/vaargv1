@@ -38,6 +38,8 @@ export interface LiquidGlassShellProps {
   brandSlot: ReactNode;
   centerSlot?: ReactNode;
   trailingSlot?: ReactNode;
+  children?: ReactNode;
+  testId?: string;
   className?: string;
 }
 
@@ -48,6 +50,8 @@ export function LiquidGlassShell({
   brandSlot,
   centerSlot,
   trailingSlot,
+  children,
+  testId,
   className,
 }: LiquidGlassShellProps) {
   return (
@@ -59,8 +63,9 @@ export function LiquidGlassShell({
     >
       <header
         id={id}
+        data-testid={testId}
         className={cn(
-          'liquid-glass-header pointer-events-auto max-w-6xl mx-auto h-12 lg:h-14 px-4 lg:px-5 rounded-full backdrop-blur-2xl backdrop-saturate-150 border border-light-outline-variant flex items-center justify-between gap-3 lg:gap-4 xl:gap-6',
+          'liquid-glass-header pointer-events-auto max-w-6xl mx-auto min-h-12 lg:min-h-14 px-4 lg:px-5 rounded-full backdrop-blur-2xl backdrop-saturate-150 border border-light-outline-variant flex items-center justify-between gap-3 lg:gap-4 xl:gap-6',
           isScrolled && 'is-scrolled'
         )}
       >
@@ -68,6 +73,7 @@ export function LiquidGlassShell({
         {centerSlot}
         {trailingSlot}
       </header>
+      {children}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import type { ReactElement } from 'react';
 import { AccountCallback } from '../../../components/account/AccountCallback';
-import { t } from '../../../lib/i18n';
+import { CommerceText } from '../../../components/CommerceText';
 
 export const dynamic = 'force-dynamic';
 /** The URL carries a one-time OAuth code: never indexed, never sent as Referer. */
@@ -11,7 +11,7 @@ export default function AccountCallbackPage(): ReactElement {
   return (
     <>
       <section className="page-head">
-        <h1>{t('callback.title')}</h1>
+        <h1><CommerceText messageKey="callback.title" /></h1>
       </section>
       <AccountCallback />
     </>

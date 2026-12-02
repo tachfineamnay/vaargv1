@@ -19,7 +19,7 @@ import {
   type CartView,
 } from '@vaarg/shared';
 import { useSession } from './SessionProvider';
-import { resolveLocale, type Locale } from '../lib/i18n';
+import { DEFAULT_LOCALE, resolveLocale, type Locale } from '../lib/i18n';
 import { cancelExperience } from '../lib/experience-client';
 
 type Pending = { path: string; body: unknown; key: string; identity: string };
@@ -44,7 +44,7 @@ type CartContextValue = {
 };
 const CartContext = createContext<CartContextValue | null>(null);
 export const useOptionalCart = () => useContext(CartContext);
-export function CartProvider({ children }: { children: ReactNode }) {
+export function CartProvider({ children, fallbackLocale = DEFAULT_LOCALE }: { children: ReactNode; fallbackLocale?: Locale }) {
   const session = useSession();
   const identity =
     session.view === 'active'
@@ -147,7 +147,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
     };
   }, [identity, request]);
   const value: CartContextValue = {
-    locale: resolveLocale(session.tenant?.language),
+    locale: session.tenant?.language ? resolveLocale(session.tenant.language) : fallbackLocale,
     identity,
     cart,
     busy,

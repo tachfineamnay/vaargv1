@@ -13,7 +13,7 @@ const footerCopy = {
   de: { description: 'Eine ausgewählte Kollektion für die besonderen Momente.', explore: 'Entdecken', assistance: 'Für Sie da', privacy: 'Datenschutz & Einstellungen', status: 'Servicestatus' },
 };
 
-export function StorefrontFooter(): ReactElement {
+export function StorefrontFooter({ brandName = SITE_CONFIG.name }: { brandName?: string }): ReactElement {
   const { locale, t } = useCommerceI18n();
   const copy = footerCopy[locale];
   return (
@@ -21,7 +21,7 @@ export function StorefrontFooter(): ReactElement {
       <NewsletterForm />
       <div className="site-footer__content">
         <div className="site-footer__identity">
-          <Link href="/" className="site-footer__brand"><MaisonMark /><span>{SITE_CONFIG.name}</span></Link>
+          <Link href="/" className="site-footer__brand"><MaisonMark /><span>{brandName}</span></Link>
           <p>{copy.description}</p>
         </div>
         <nav aria-label={copy.explore}>
@@ -43,7 +43,7 @@ export function StorefrontFooter(): ReactElement {
           </ul>
         </nav>
       </div>
-      <div className="site-footer__bottom"><span>© {new Date().getFullYear()} {SITE_CONFIG.name}</span><span>Atelier · Salon Privé</span></div>
+      <div className="site-footer__bottom"><span>© {new Date().getFullYear()} {brandName}</span><span>Atelier · Salon Privé</span></div>
     </footer>
   );
 }

@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { AccountSupportCase } from '../../../../components/account/AccountSupport';
-import { t } from '../../../../lib/i18n';
+import { CommerceText } from '../../../../components/CommerceText';
 
 export const dynamic = 'force-dynamic';
 
@@ -9,7 +9,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   return (
     <>
       <section className="page-head">
-        <h1>{t('merchant.nav.support')}</h1>
+        <h1><CommerceText messageKey="merchant.nav.support" /></h1>
       </section>
       <AccountSupportCase caseId={id} />
     </>

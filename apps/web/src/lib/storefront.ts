@@ -1,5 +1,7 @@
 import { headers } from 'next/headers';
 import { parseStorefrontHost, storefrontOrigin } from './host';
+import { DEFAULT_LOCALE, type Locale } from './i18n';
+import { SITE_CONFIG } from './site';
 
 export { parseStorefrontHost, storefrontOrigin };
 
@@ -7,4 +9,29 @@ export { parseStorefrontHost, storefrontOrigin };
 export async function storefrontHost(): Promise<string> {
   const requestHeaders = await headers();
   return parseStorefrontHost(requestHeaders.get('host'), requestHeaders.get('x-forwarded-host'));
+}
+
+/** Presentation only. Commerce and identity continue to use the API binding. */
+export function storefrontPresentation(host?: string): { name: string; locale: Locale } {
+  const fallback = { name: SITE_CONFIG.name, locale: DEFAULT_LOCALE };
+  const configured = process.env.STOREFRONT_PRESENTATION_JSON;
+  if (!host || !configured) return fallback;
+  try {
+    const brands = JSON.parse(configured);
+    const key = host.replace(/:\d+$/, '');
+    if (!brands || !Object.hasOwn(brands, key)) return fallback;
+    const brand = brands[key];
+    if (typeof brand?.name !== 'string') return fallback;
+    const name = brand.name.trim();
+    if (!name || name.length > 60) return fallback;
+    const locale = brand.locale === 'fr' || brand.locale === 'de' ? brand.locale : DEFAULT_LOCALE;
+    return { name, locale };
+  } catch {
+    return fallback;
+  }
+}
+
+export async function requestPresentation() {
+  const host = await storefrontHost().catch(() => undefined);
+  return storefrontPresentation(host);
 }
