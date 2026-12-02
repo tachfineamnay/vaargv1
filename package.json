@@ -18,7 +18,7 @@
     "test": "turbo run test",
     "test:watch": "turbo run test:watch",
     "smoke": "node scripts/certification/smoke.mjs",
-    "certify": "node scripts/certification/certify.mjs",
+    "certify": "pnpm -r --workspace-concurrency=1 run build && pnpm -r --workspace-concurrency=1 run lint && pnpm -r --workspace-concurrency=1 run typecheck && pnpm -r --workspace-concurrency=1 run test",
     "db:up": "docker compose -f docker-compose.dev.yml up -d",
     "db:up:prod": "docker compose -f docker-compose.prod.yml up -d",
     "db:down": "docker compose -f docker-compose.dev.yml down",
