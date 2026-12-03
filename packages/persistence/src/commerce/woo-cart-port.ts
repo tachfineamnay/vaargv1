@@ -14,7 +14,7 @@ const product = z.object({
 });
 const ok = (reference: string): CommerceMutation => ({ cart: { id: reference }, userErrors: [], warnings: [] });
 
-/** Store API cart adapter. Checkout is intentionally unavailable without a browser session bridge. */
+/** Store API cart adapter with native checkout continuity via WordPress bridge. */
 export function createWooCartPort(credentials: WooCommerceCredentials, expected: { country: string; language: string; currency: string }, deps: { client?: ReturnType<typeof createWooStoreCart>; readSettings?: typeof readWooCommerceStoreSettings } = {}): CartPort {
   const client = deps.client ?? createWooStoreCart(credentials.website);
   async function market(context: CommerceContext) {
@@ -34,6 +34,10 @@ export function createWooCartPort(credentials: WooCommerceCredentials, expected:
     if (parent.id !== (variant.parent || number) || !['simple', 'variable'].includes(parent.type) || parent.is_password_protected) return null;
     const price = { amount: wooMinorUnitsToDecimal(variant.prices.price, variant.prices.currency_minor_unit), currencyCode: expected.currency };
     return { variant, parent, price };
+  }
+  function buildCheckoutUrl(cartToken: string): string {
+    const base = credentials.website.replace(/\/\/$/, '');
+    return `${base}/checkout?wc-store-api-cart-token=${encodeURIComponent(cartToken)}`;
   }
   return {
     async create(context, signal) {
@@ -71,7 +75,7 @@ export function createWooCartPort(credentials: WooCommerceCredentials, expected:
       }
       const totals = cart.totals;
       const updatedAt = createHash('sha256').update(JSON.stringify(cart)).digest('hex');
-      return { id: reference, checkoutUrl: '', updatedAt, totalQuantity: lines.reduce((n, line) => n + line.quantity, 0), buyerIdentity: { countryCode: expected.country },
+      return { id: reference, checkoutUrl: buildCheckoutUrl(token), updatedAt, totalQuantity: lines.reduce((n, line) => n + line.quantity, 0), buyerIdentity: { countryCode: expected.country },
         discountCodes: cart.coupons.map(coupon => ({ code: coupon.code, applicable: true })), cost: { subtotalAmount: { amount: wooMinorUnitsToDecimal(totals.total_items, totals.currency_minor_unit), currencyCode: expected.currency }, totalAmount: { amount: wooMinorUnitsToDecimal(totals.total_price, totals.currency_minor_unit), currencyCode: expected.currency } },
         lines: { nodes: lines, pageInfo: { hasNextPage: false, endCursor: null } } };
     },
@@ -94,6 +98,12 @@ export function createWooCartPort(credentials: WooCommerceCredentials, expected:
       await client.remove(parseWooCartReference(credentials.website, reference), lines[0]!, signal);
       return ok(reference);
     },
-    async updateBuyerIdentity() { throw new Error('WOOCOMMERCE_UNSUPPORTED_CART_OPERATION'); },
+    async updateBuyerIdentity(context, reference, signal) {
+      await market(context);
+      const token = parseWooCartReference(credentials.website, reference);
+      const cart = await client.read(token, signal);
+      if (cart.totals.currency_code !== expected.currency) throw new Error('WOOCOMMERCE_CURRENCY_MISMATCH');
+      return ok(reference);
+    },
   };
 }

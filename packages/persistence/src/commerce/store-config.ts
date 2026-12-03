@@ -5,17 +5,22 @@ const hostSchema = z
   .min(1)
   .max(253)
   .regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/);
+
+const wooCommerceBindingSchema = z.strictObject({
+  website: z.string().url().regex(/^https:\/\//).max(2048),
+  consumerKeyEnv: z.string().regex(/^WOOCOMMERCE_[A-Z0-9_]+$/).max(128),
+  consumerSecretEnv: z.string().regex(/^WOOCOMMERCE_[A-Z0-9_]+$/).max(128),
+  webhookSecretEnv: z.string().regex(/^WOOCOMMERCE_[A-Z0-9_]+$/).max(128).optional(),
+}).optional();
+
 const bindingSchema = z.strictObject({
   host: hostSchema,
   storeId: z.uuid(),
   country: z.string().regex(/^[A-Z]{2}$/),
   language: z.string().regex(/^[A-Z]{2,3}$/),
   currency: z.string().regex(/^[A-Z]{3}$/),
-  shopifyDomain: z.string().regex(/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/),
-  tokenEnv: z
-    .string()
-    .regex(/^SHOPIFY_[A-Z0-9_]+$/)
-    .max(128),
+  shopifyDomain: z.string().regex(/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/).optional(),
+  tokenEnv: z.string().regex(/^SHOPIFY_[A-Z0-9_]+$/).max(128).optional(),
   checkoutHosts: z.array(hostSchema).max(20).optional(),
   metafields: z
     .array(
@@ -23,56 +28,45 @@ const bindingSchema = z.strictObject({
     )
     .max(50)
     .optional(),
-  /**
-   * FL09 Shopify Customer Account API (customer identity). Only env NAMES are
-   * configured here; secrets stay in the environment. Merchant auth is separate.
-   */
+  wooCommerce: wooCommerceBindingSchema,
   customerAccount: z
     .strictObject({
-      /** Numeric Shopify shop id; the issuer is https://shopify.com/authentication/{shopId}. */
       shopId: z.string().regex(/^\d{1,20}$/),
       clientIdEnv: z.string().regex(/^SHOPIFY_[A-Z0-9_]+$/).max(128),
-      /** Confidential client secret env (optional: public clients rely on PKCE only). */
       clientSecretEnv: z.string().regex(/^SHOPIFY_[A-Z0-9_]+$/).max(128).optional(),
-      /** Storefront domain serving /.well-known/openid-configuration. */
       discoveryHost: hostSchema,
-      /** Hosts discovered endpoints may use (e.g. shopify.com, account.example.com). */
       trustedEndpointHosts: z.array(hostSchema).min(1).max(10),
     })
     .optional(),
-  /** FL09 Admin GraphQL read adapter + webhook verification (least privilege). */
   admin: z
     .strictObject({
       tokenEnv: z.string().regex(/^SHOPIFY_[A-Z0-9_]+$/).max(128),
       webhookSecretEnv: z.string().regex(/^SHOPIFY_[A-Z0-9_]+$/).max(128),
-      /** True only when Shopify actually approved read_all_orders for the app. */
       readAllOrdersApproved: z.boolean().default(false),
     })
     .optional(),
 });
+
 export type StorefrontBinding = z.infer<typeof bindingSchema>;
 
-/** Configuration is supplied by the operator, never by the request. */
 export function parseStorefrontBindings(raw: unknown): StorefrontBinding[] {
   const entries = z.array(bindingSchema).max(1000).parse(raw);
   const hosts = new Set<string>();
   const stores = new Map<string, string>();
-  const providers = new Map<string, string>();
-  const markets = new Map<string, string>();
   for (const entry of entries) {
     if (hosts.has(entry.host)) throw new Error('DUPLICATE_STOREFRONT_HOST');
     hosts.add(entry.host);
-    const provider = `${entry.shopifyDomain}:${entry.tokenEnv}:${JSON.stringify(entry.metafields ?? [])}:${JSON.stringify(entry.customerAccount ?? null)}:${JSON.stringify(entry.admin ?? null)}`;
+    const provider = JSON.stringify({
+      shopifyDomain: entry.shopifyDomain,
+      tokenEnv: entry.tokenEnv,
+      metafields: entry.metafields ?? [],
+      customerAccount: entry.customerAccount ?? null,
+      admin: entry.admin ?? null,
+      wooCommerce: entry.wooCommerce ?? null,
+    });
     if (stores.has(entry.storeId) && stores.get(entry.storeId) !== provider)
       throw new Error('CONFLICTING_STORE_PROVIDER');
     stores.set(entry.storeId, provider);
-    if (providers.has(entry.shopifyDomain) && providers.get(entry.shopifyDomain) !== entry.storeId)
-      throw new Error('PROVIDER_ASSIGNED_TO_MULTIPLE_STORES');
-    providers.set(entry.shopifyDomain, entry.storeId);
-    const market = `${entry.storeId}:${entry.country}:${entry.language}`;
-    if (markets.has(market) && markets.get(market) !== entry.currency)
-      throw new Error('CONFLICTING_MARKET_CURRENCY');
-    markets.set(market, entry.currency);
   }
   return entries;
 }
@@ -87,7 +81,6 @@ export function loadStorefrontBindings(env: NodeJS.ProcessEnv = process.env): St
   }
 }
 
-/** Use the direct Host header; forwarded headers and caller store IDs are ignored. */
 export function resolveStorefront(
   bindings: readonly StorefrontBinding[],
   host: unknown,

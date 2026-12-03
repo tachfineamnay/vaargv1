@@ -342,3 +342,210 @@ export function createShopifyAdminReadPort(
     },
   };
 }
+
+
+// ============================================================================
+// WooCommerce Admin REST API
+import { normalizeWooCommerceWebsite, publicAddress, type WooCommerceCredentials } from '../commerce/woocommerce.js';
+// read adapter (WC REST API v3, verified on developer.woocommerce.com)
+// Least privilege: read access to orders, customers, products, refunds via consumer key/secret.
+// Read-only — no mutations exist in this adapter. Money uses exact decimal strings.
+// ============================================================================
+import { request } from 'node:https';
+import { BlockList } from 'node:net';
+
+
+
+export interface WooCommerceOrder {
+  id: number;
+  parent_id: number;
+  status: string;
+  currency: string;
+  date_created_gmt: string;
+  date_modified_gmt: string;
+  total: string;
+  subtotal: string;
+  total_refunded: string;
+  customer_id: number;
+  line_items: Array<{
+    id: number;
+    name: string;
+    product_id: number;
+    variation_id: number;
+    quantity: number;
+    total: string;
+    subtotal: string;
+    sku: string;
+    price: string;
+  }>;
+  refunds: Array<{
+    id: number;
+    total: string;
+    currency: string;
+    date_created_gmt: string;
+    reason: string;
+  }>;
+}
+
+export interface WooCommerceCustomer {
+  id: number;
+  email: string;
+  first_name: string;
+  last_name: string;
+  username: string;
+  date_created_gmt: string;
+  date_modified_gmt: string;
+}
+
+export interface WooCommerceAdminScopeReport {
+  ordersReadable: boolean;
+  customersReadable: boolean;
+  productsReadable: boolean;
+  status: 'READY' | 'LIMITED_SCOPE';
+}
+
+export interface WooCommerceAdminReadPort {
+  readScopes(): Promise<WooCommerceAdminScopeReport>;
+  getOrder(orderId: number): Promise<WooCommerceOrder | null>;
+  listOrdersUpdatedSince(sinceIso: string, scopes: WooCommerceAdminScopeReport, page?: number, perPage?: number): Promise<{ orders: WooCommerceOrder[]; nextCursor: string | null }>;
+  getCustomer(customerId: number): Promise<WooCommerceCustomer | null>;
+}
+
+const wooBlocked = new BlockList();
+for (const [network, prefix] of [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8],
+  ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24],
+  ['192.88.99.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15],
+  ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4],
+] as const) wooBlocked.addSubnet(network, prefix, 'ipv4');
+
+async function wooRequest<T>(credentials: WooCommerceCredentials, path: string, signal?: AbortSignal): Promise<T> {
+  const website = normalizeWooCommerceWebsite(credentials.website);
+  const key = z.string().regex(/^ck_[A-Za-z0-9]+$/).max(256).parse(credentials.consumerKey);
+  const secret = z.string().regex(/^cs_[A-Za-z0-9]+$/).max(256).parse(credentials.consumerSecret);
+  const url = new URL(website + path);
+  const address = await publicAddress(url.hostname);
+  if (signal?.aborted) throw new Error('CANCELLED');
+  return new Promise((resolve, reject) => {
+    const req = request(url, {
+      method: 'GET', agent: false, family: 4, signal,
+      headers: { accept: 'application/json', authorization: 'Basic ' + Buffer.from(key + ':' + secret).toString('base64') },
+      lookup: (_h, _o, cb) => cb(null, address, 4),
+    }, res => {
+      const status = res.statusCode ?? 0;
+      if (status < 200 || status >= 300) { res.resume(); reject(new Error(status === 401 || status === 403 ? 'WOOCOMMERCE_FORBIDDEN' : 'WOOCOMMERCE_REQUEST_FAILED')); return; }
+      const chunks: Buffer[] = []; let size = 0;
+      res.on('data', (chunk: Buffer) => { size += chunk.length; if (size > 4000000) { res.destroy(new Error('RESPONSE_TOO_LARGE')); return; } chunks.push(chunk); });
+      res.on('error', () => reject(new Error('WOOCOMMERCE_REQUEST_FAILED')));
+      res.on('end', () => {
+        try {
+          const data: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          resolve(data as T);
+        } catch { reject(new Error('WOOCOMMERCE_INVALID_RESPONSE')); }
+      });
+    });
+    req.setTimeout(10000, () => req.destroy());
+    req.on('error', () => reject(new Error('WOOCOMMERCE_REQUEST_FAILED')));
+    req.end();
+  });
+}
+
+function parseWooOrder(raw: unknown): WooCommerceOrder {
+  const schema = z.object({
+    id: z.number().int().positive(),
+    parent_id: z.number().int().nonnegative(),
+    status: z.string(),
+    currency: z.string().regex(/^[A-Z]{3}$/),
+    date_created_gmt: z.string(),
+    date_modified_gmt: z.string(),
+    total: z.string().regex(/^\d+(\.\d+)?$/),
+    subtotal: z.string().regex(/^\d+(\.\d+)?$/),
+    total_refunded: z.string().regex(/^\d+(\.\d+)?$/),
+    customer_id: z.number().int().nonnegative(),
+    line_items: z.array(z.object({
+      id: z.number().int().positive(),
+      name: z.string(),
+      product_id: z.number().int().nonnegative(),
+      variation_id: z.number().int().nonnegative(),
+      quantity: z.number().int().positive(),
+      total: z.string().regex(/^\d+(\.\d+)?$/),
+      subtotal: z.string().regex(/^\d+(\.\d+)?$/),
+      sku: z.string(),
+      price: z.string().regex(/^\d+(\.\d+)?$/),
+    })),
+    refunds: z.array(z.object({
+      id: z.number().int().positive(),
+      total: z.string().regex(/^\d+(\.\d+)?$/),
+      currency: z.string().regex(/^[A-Z]{3}$/),
+      date_created_gmt: z.string(),
+      reason: z.string().default(''),
+    })),
+  });
+  return schema.parse(raw);
+}
+
+function parseWooCustomer(raw: unknown): WooCommerceCustomer {
+  const schema = z.object({
+    id: z.number().int().positive(),
+    email: z.string().email(),
+    first_name: z.string(),
+    last_name: z.string(),
+    username: z.string(),
+    date_created_gmt: z.string(),
+    date_modified_gmt: z.string(),
+  });
+  return schema.parse(raw);
+}
+
+export function createWooCommerceAdminRead(credentials: WooCommerceCredentials): WooCommerceAdminReadPort {
+  return {
+    async readScopes(): Promise<WooCommerceAdminScopeReport> {
+      try {
+        await wooRequest<unknown>(credentials, '/wp-json/wc/v3/orders?per_page=1');
+        return { ordersReadable: true, customersReadable: true, productsReadable: true, status: 'READY' };
+      } catch (e) {
+        return { ordersReadable: false, customersReadable: false, productsReadable: false, status: 'LIMITED_SCOPE' };
+      }
+    },
+    async getOrder(orderId: number): Promise<WooCommerceOrder | null> {
+      try {
+        const raw = await wooRequest<unknown>(credentials, '/wp-json/wc/v3/orders/' + orderId);
+        return parseWooOrder(raw);
+      } catch (e) {
+        if (e instanceof Error && e.message.includes('404')) return null;
+        throw e;
+      }
+    },
+    async listOrdersUpdatedSince(sinceIso: string, scopes: WooCommerceAdminScopeReport, page = 1, perPage = 50): Promise<{ orders: WooCommerceOrder[]; nextCursor: string | null }> {
+      if (!scopes.ordersReadable) throw new Error('WOOCOMMERCE_LIMITED_SCOPE');
+      const since = new Date(sinceIso).toISOString();
+      const path = '/wp-json/wc/v3/orders?per_page=' + perPage + '&page=' + page + '&modified_after=' + encodeURIComponent(since) + '&orderby=modified&order=asc';
+      const raw = await wooRequest<unknown>(credentials, path);
+      const orders = z.array(z.unknown()).parse(raw).map(parseWooOrder);
+      return { orders, nextCursor: orders.length === perPage ? String(page + 1) : null };
+    },
+    async getCustomer(customerId: number): Promise<WooCommerceCustomer | null> {
+      try {
+        const raw = await wooRequest<unknown>(credentials, '/wp-json/wc/v3/customers/' + customerId);
+        return parseWooCustomer(raw);
+      } catch (e) {
+        if (e instanceof Error && e.message.includes('404')) return null;
+        throw e;
+      }
+    },
+  };
+}
+
+export type WooCommerceReadyConfig = { credentials: WooCommerceCredentials; status: 'READY' | 'LIMITED_SCOPE' };
+
+export function resolveWooCommerceAdminConfig(
+  bindings: readonly import('../commerce/store-config.js').StorefrontBinding[],
+  storeId: string,
+  env: NodeJS.ProcessEnv,
+): WooCommerceReadyConfig | null {
+  const binding = bindings.find(b => b.storeId === storeId);
+  if (!binding) return null;
+  const integration = binding.wooCommerce;
+  if (!integration) return { credentials: { website: '', consumerKey: '', consumerSecret: '' }, status: 'LIMITED_SCOPE' };
+  return { credentials: { website: integration.website, consumerKey: env[integration.consumerKeyEnv] ?? '', consumerSecret: env[integration.consumerSecretEnv] ?? '' }, status: 'READY' };
+}

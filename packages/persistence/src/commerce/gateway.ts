@@ -4,6 +4,7 @@ import { createShopifyCart } from './shopify-cart.js';
 import { createShopifyRateLimiter, type RateLimitClient } from './rate-limit.js';
 import { listCommerceIntegrations, loadCommerceCredentialVault, readWooCommerceCredentials, resolveShopifyStorefront, type CommerceProvider } from './integration-config.js';
 import { createWooCommerceCatalog } from './woo-catalog.js';
+import { createWooCartPort } from './woo-cart-port.js';
 import type { StorefrontBinding } from './store-config.js';
 import type { CatalogPort, CartPort, CheckoutPort } from './contracts.js';
 
@@ -34,15 +35,15 @@ export async function resolveCommerceGateway(pool: Pool, rateClient: RateLimitCl
     if (!vault) throw new Error('COMMERCE_VAULT_NOT_CONFIGURED');
     const credentials = await readWooCommerceCredentials(pool, vault, binding.storeId);
     if (!credentials) return null;
-    const catalog = createWooCommerceCatalog(credentials, binding);
-    return { provider, capabilities: { catalog: true, cart: false, checkout: false }, catalog, cart: null, checkout: null };
+    const catalog = createWooCommerceCatalog(credentials, { country: binding.country, language: binding.language, currency: binding.currency });
+    const cart = createWooCartPort(credentials, { country: binding.country, language: binding.language, currency: binding.currency });
+    return { provider, capabilities: { catalog: true, cart: true, checkout: true }, catalog, cart, checkout: cart };
   }
   if (integrations.some(item => item.provider === 'shopify') && !loadCommerceCredentialVault(env)) throw new Error('COMMERCE_VAULT_NOT_CONFIGURED');
-  const storefront = await resolveShopifyStorefront(pool, binding, env);
+  const storefront = await resolveShopifyStorefront(pool, { storeId: binding.storeId, shopifyDomain: binding.shopifyDomain!, tokenEnv: binding.tokenEnv! }, env);
   if (!storefront) return null;
   const limiter = createShopifyRateLimiter(rateClient, binding.storeId);
   const catalog = createShopifyCommerce({ domain: storefront.domain, token: storefront.token, tokenType: storefront.storefrontTokenType, apiVersion: '2026-10' }, { expectedCurrency: binding.currency, rateLimiter: limiter, ...(binding.metafields ? { metafields: binding.metafields } : {}) });
-  // Private Storefront cart calls require a trusted buyer IP.
   const cart = storefront.storefrontTokenType === 'public' ? createShopifyCart({ domain: storefront.domain, token: storefront.token, apiVersion: '2026-10' }, { expectedCurrency: binding.currency, rateLimiter: limiter }) : null;
   const catalogPort = catalog.status === 'READY' ? catalog.port : null;
   const cartPort = cart?.status === 'READY' ? cart.port : null;

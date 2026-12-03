@@ -84,7 +84,7 @@ export function resolveAdminConfig(
   return {
     status: 'READY',
     storeId: binding.storeId,
-    shopifyDomain: binding.shopifyDomain,
+    shopifyDomain: binding.shopifyDomain!,
     accessToken: token,
     readAllOrdersApproved: settings.readAllOrdersApproved === true,
     apiVersion: SHOPIFY_ADMIN_API_VERSION,

@@ -82,6 +82,7 @@ import {
   type ShopifyAdminReadPort,
   type StorefrontBinding,
 } from '@vaarg/persistence';
+import { processWooCommerceWebhookEvent, syncWooCommerceOrders, createWooCommerceAdminRead, type WooCommerceAdminReadPort } from '@vaarg/persistence';
 
 export interface HatchetWorkflowRuntimeDeps {
   pool: Pool;
@@ -567,6 +568,106 @@ export async function runWebhookReconciliationWorkflowHandler(
   });
 }
 
+
+
+export interface WooCommerceWebhookReconciliationInput {
+  storeId: string;
+  webhookInboxId: string;
+  idempotencyKey: string;
+  correlationId: string;
+  concurrencyKey: string;
+}
+
+const wooCommerceWebhookReconciliationInputSchema: InputSchema<WooCommerceWebhookReconciliationInput> = {
+  parse: (input: unknown) => input as WooCommerceWebhookReconciliationInput,
+  safeParse: (input: unknown) => ({ success: true, data: input as WooCommerceWebhookReconciliationInput }),
+};
+
+export interface WooCommerceWebhookReconciliationOutput {
+  status: 'PROCESSED' | 'DUPLICATE' | 'SKIPPED' | 'RETRY_SCHEDULED' | 'FAILED';
+  inboxStatus: string;
+  outcome: string;
+}
+
+const wooCommerceWebhookReconciliationOutputSchema: InputSchema<WooCommerceWebhookReconciliationOutput> = {
+  parse: (input: unknown) => input as WooCommerceWebhookReconciliationOutput,
+  safeParse: (input: unknown) => ({ success: true, data: input as WooCommerceWebhookReconciliationOutput }),
+};
+
+export async function runWooCommerceWebhookReconciliationWorkflowHandler(
+  deps: FL09Deps,
+  rawInput: unknown,
+  execCtx: WorkflowTaskExecutionContext = {},
+): Promise<WooCommerceWebhookReconciliationOutput> {
+  const input = parseOrNonRetryable(wooCommerceWebhookReconciliationInputSchema, rawInput, 'INVALID_WOOCOMMERCE_WEBHOOK_RECONCILIATION_INPUT');
+  return withLifecycle(deps.pool, input.storeId, execCtx, async () => {
+    const credentials = resolveWooCommerceAdminConfig(deps.bindings, input.storeId, deps.env);
+    const admin = credentials?.status === 'READY' ? createWooCommerceAdminRead(credentials.credentials) : null;
+    const result = await processWooCommerceWebhookEvent(deps.pool, input.storeId, input.webhookInboxId, { admin });
+    const status: WooCommerceWebhookReconciliationOutput['status'] =
+      result.status === 'PROCESSED' ? 'PROCESSED'
+      : result.status === 'ALREADY_DONE' ? 'DUPLICATE'
+      : result.status === 'NOT_DUE' ? 'SKIPPED'
+      : result.status === 'RETRY_SCHEDULED' ? 'RETRY_SCHEDULED'
+      : 'FAILED';
+    return wooCommerceWebhookReconciliationOutputSchema.parse({
+      status,
+      inboxStatus: result.status,
+      outcome: (result.outcome ?? 'NONE').slice(0, 120),
+    });
+  });
+}
+
+export interface WooCommerceOrderHistorySyncInput {
+  storeId: string;
+  idempotencyKey: string;
+  correlationId: string;
+  maxPages?: number;
+  restart?: boolean;
+}
+
+const wooCommerceOrderHistorySyncInputSchema: InputSchema<WooCommerceOrderHistorySyncInput> = {
+  parse: (input: unknown) => input as WooCommerceOrderHistorySyncInput,
+  safeParse: (input: unknown) => ({ success: true, data: input as WooCommerceOrderHistorySyncInput }),
+};
+
+export interface WooCommerceOrderHistorySyncOutput {
+  status: 'COMPLETED' | 'PARTIAL' | 'RECOVERY_ONLY';
+  pagesProcessed: number;
+  ordersProjected: number;
+  cursor: string | null;
+  recovery: { processed: number; deadLettered: number; pendingErasures: number; memoryCandidates: number };
+}
+
+const wooCommerceOrderHistorySyncOutputSchema: InputSchema<WooCommerceOrderHistorySyncOutput> = {
+  parse: (input: unknown) => input as WooCommerceOrderHistorySyncOutput,
+  safeParse: (input: unknown) => ({ success: true, data: input as WooCommerceOrderHistorySyncOutput }),
+};
+
+export async function runWooCommerceOrderHistorySyncWorkflowHandler(
+  deps: FL09Deps,
+  rawInput: unknown,
+  execCtx: WorkflowTaskExecutionContext = {},
+): Promise<WooCommerceOrderHistorySyncOutput> {
+  const input = parseOrNonRetryable(wooCommerceOrderHistorySyncInputSchema, rawInput, 'INVALID_WOOCOMMERCE_ORDER_HISTORY_SYNC_INPUT');
+  return withLifecycle(deps.pool, input.storeId, execCtx, async () => {
+    const credentials = resolveWooCommerceAdminConfig(deps.bindings, input.storeId, deps.env);
+    const admin = credentials?.status === 'READY' ? createWooCommerceAdminRead(credentials.credentials) : null;
+    const recovery = await runCustomerRecoverySweep(deps.pool, input.storeId, input.idempotencyKey, {
+      admin: null, // WooCommerce uses different admin
+      cacheClient: deps.cacheClient ?? null,
+      ...(execCtx.cancelled ? { cancelled: execCtx.cancelled } : {}),
+    });
+    if (input.maxPages === 0) {
+      return wooCommerceOrderHistorySyncOutputSchema.parse({
+        status: 'RECOVERY_ONLY', pagesProcessed: 0, ordersProjected: 0, cursor: null, recovery,
+      });
+    }
+    const result = await syncWooCommerceOrders(deps.pool, input.storeId, { admin }, { maxPages: input.maxPages, restart: input.restart });
+    return wooCommerceOrderHistorySyncOutputSchema.parse({ ...result, recovery });
+  });
+}
+
 export async function runOrderHistorySyncWorkflowHandler(
   deps: FL09Deps,
   rawInput: unknown,
@@ -849,7 +950,23 @@ export function buildRegisteredHatchetWorkflows(
     (input, execution) => runWebhookReconciliationWorkflowHandler(deps, input, execution),
     shopifyWebhookReconciliationInputSchema,
   );
-  const orderHistorySyncWorkflow = fl11(
+  
+  const wooCommerceWebhookReconciliationWorkflow = fl11(
+    'vaarg.woocommerce.webhook_reconciliation',
+    'Durable WooCommerce webhook inbox processing with authoritative provider reads',
+    Priority.HIGH,
+    (input, execution) => runWooCommerceWebhookReconciliationWorkflowHandler(deps, input, execution),
+    wooCommerceWebhookReconciliationInputSchema,
+  );
+  const wooCommerceOrderHistorySyncWorkflow = fl11(
+    'vaarg.woocommerce.order_history_sync',
+    'Bounded order history sync + due webhook reconciliation sweep',
+    Priority.LOW,
+    (input, execution) => runWooCommerceOrderHistorySyncWorkflowHandler(deps, input, execution),
+    wooCommerceOrderHistorySyncInputSchema,
+  );
+
+const orderHistorySyncWorkflow = fl11(
     'vaarg.shopify.order_history_sync',
     'Bounded order history sync (60-day default coverage) + due webhook reconciliation sweep',
     Priority.LOW,
@@ -912,7 +1029,9 @@ export function buildRegisteredHatchetWorkflows(
       'vaarg.support.case_processing',
       'vaarg.marketing.campaign_preparation',
       'vaarg.marketing.campaign_dispatch',
-    ],
+    ,
+      'vaarg.woocommerce.webhook_reconciliation',
+      'vaarg.woocommerce.order_history_sync'],
     declarations: [
       catalogSyncWorkflow,
       embeddingRefreshWorkflow,
@@ -925,6 +1044,8 @@ export function buildRegisteredHatchetWorkflows(
       supportCaseProcessingWorkflow,
       campaignPreparationWorkflow,
       campaignDispatchWorkflow,
-    ],
+    ,
+      wooCommerceWebhookReconciliationWorkflow,
+      wooCommerceOrderHistorySyncWorkflow],
   };
 }
