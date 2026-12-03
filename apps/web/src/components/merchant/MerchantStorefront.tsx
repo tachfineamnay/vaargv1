@@ -7,7 +7,7 @@ import { useCommerceI18n } from '../useCommerceI18n';
 import { t as translate } from '../../lib/i18n';
 import { MerchantNotice, useMerchantResource } from './MerchantShell';
 
-const brand = z.object({ name: z.string().min(1).max(60), locale: z.enum(['en', 'fr', 'de']), accent: z.enum(['gold', 'burgundy', 'blue']).optional(), voice: z.enum(['warm', 'concise', 'editorial']).optional(), shopperEnabled: z.boolean().optional() });
+const brand = z.object({ name: z.string().min(1).max(60), locale: z.enum(['en', 'fr', 'de']), accent: z.enum(['gold', 'burgundy', 'blue']).optional(), tagline: z.string().max(120).optional(), description: z.string().max(320).optional(), archiveEnabled: z.boolean().optional(), archiveGiftQuery: z.string().max(100).optional(), archivePersonalizationQuery: z.string().max(100).optional(), voice: z.enum(['warm', 'concise', 'editorial']).optional(), shopperEnabled: z.boolean().optional() });
 const revision = z.object({ id: z.string().uuid(), revision: z.number().int().positive(), status: z.string(), config: brand, createdAt: z.string() });
 const list = z.object({ revisions: z.array(revision) });
 
@@ -22,8 +22,13 @@ export function MerchantStorefront({ writable }: { writable: boolean }): ReactEl
   const [name, setName] = useState('');
   const [language, setLanguage] = useState<'en' | 'fr' | 'de'>(locale);
   const [accent, setAccent] = useState<'gold' | 'burgundy' | 'blue'>('gold');
+  const [tagline, setTagline] = useState('');
+  const [description, setDescription] = useState('');
   const [voice, setVoice] = useState<'warm' | 'concise' | 'editorial'>('warm');
   const [shopperEnabled, setShopperEnabled] = useState(true);
+  const [archiveEnabled, setArchiveEnabled] = useState(true);
+  const [archiveGiftQuery, setArchiveGiftQuery] = useState('');
+  const [archivePersonalizationQuery, setArchivePersonalizationQuery] = useState('');
   const [edited, setEdited] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<MerchantCondition | null>(null);
@@ -36,16 +41,24 @@ export function MerchantStorefront({ writable }: { writable: boolean }): ReactEl
   const visibleName = edited ? name : latest?.config.name ?? '';
   const visibleLocale = edited ? language : latest?.config.locale ?? locale;
   const visibleAccent = edited ? accent : latest?.config.accent ?? 'gold';
+  const visibleTagline = edited ? tagline : latest?.config.tagline ?? '';
+  const visibleDescription = edited ? description : latest?.config.description ?? '';
   const visibleVoice = edited ? voice : latest?.config.voice ?? 'warm';
   const visibleShopper = edited ? shopperEnabled : latest?.config.shopperEnabled ?? true;
-  function edit(patch: Partial<{ name: string; locale: 'en' | 'fr' | 'de'; accent: 'gold' | 'burgundy' | 'blue'; voice: 'warm' | 'concise' | 'editorial'; shopperEnabled: boolean }>) {
+  const visibleArchive = edited ? archiveEnabled : latest?.config.archiveEnabled ?? true;
+  const visibleGiftQuery = edited ? archiveGiftQuery : latest?.config.archiveGiftQuery ?? '';
+  const visiblePersonalizationQuery = edited ? archivePersonalizationQuery : latest?.config.archivePersonalizationQuery ?? '';
+  function edit(patch: Partial<{ name: string; locale: 'en' | 'fr' | 'de'; accent: 'gold' | 'burgundy' | 'blue'; tagline: string; description: string; voice: 'warm' | 'concise' | 'editorial'; shopperEnabled: boolean; archiveEnabled: boolean; archiveGiftQuery: string; archivePersonalizationQuery: string }>) {
     setName(patch.name ?? visibleName); setLanguage(patch.locale ?? visibleLocale); setAccent(patch.accent ?? visibleAccent);
     setVoice(patch.voice ?? visibleVoice); setShopperEnabled(patch.shopperEnabled ?? visibleShopper);
+    setTagline(patch.tagline ?? visibleTagline); setDescription(patch.description ?? visibleDescription);
+    setArchiveEnabled(patch.archiveEnabled ?? visibleArchive);
+    setArchiveGiftQuery(patch.archiveGiftQuery ?? visibleGiftQuery); setArchivePersonalizationQuery(patch.archivePersonalizationQuery ?? visiblePersonalizationQuery);
     setEdited(true); setMessage('');
   }
   async function save(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError(null); setMessage('');
-    const result = await post('storefront/drafts', { name: visibleName, locale: visibleLocale, accent: visibleAccent, voice: visibleVoice, shopperEnabled: visibleShopper }, raw => revision.parse(raw));
+    const result = await post('storefront/drafts', { name: visibleName, locale: visibleLocale, accent: visibleAccent, tagline: visibleTagline, description: visibleDescription, archiveEnabled: visibleArchive, archiveGiftQuery: visibleGiftQuery, archivePersonalizationQuery: visiblePersonalizationQuery, voice: visibleVoice, shopperEnabled: visibleShopper }, raw => revision.parse(raw));
     setBusy(false);
     if (result.ok) { setSelectedRevision(result.data.revision); setEdited(false); setMessage(copy[9]!); await data.reload(); } else setError(result.condition);
   }
@@ -80,8 +93,12 @@ export function MerchantStorefront({ writable }: { writable: boolean }): ReactEl
       <p className="prefs__note">{previewCopy.hint}</p>
       <div className="studio-storefront-layout"><form className="account-form" onSubmit={event => void save(event)}>
         <label>{copy[1]}<input maxLength={60} required disabled={!writable || busy} value={visibleName} onChange={event => edit({ name: event.target.value })} /></label>
+        <label>{locale === 'fr' ? 'Signature de marque' : locale === 'de' ? 'Markenbotschaft' : 'Brand headline'}<input maxLength={120} disabled={!writable || busy} value={visibleTagline} onChange={event => edit({ tagline: event.target.value })} /></label>
+        <label>{locale === 'fr' ? 'Description de la boutique' : locale === 'de' ? 'Shop-Beschreibung' : 'Store description'}<textarea maxLength={320} rows={3} disabled={!writable || busy} value={visibleDescription} onChange={event => edit({ description: event.target.value })} /></label>
         <label>{copy[2]}<select value={visibleLocale} disabled={!writable || busy} onChange={event => edit({ locale: event.target.value as 'en' | 'fr' | 'de' })}><option value="en">English</option><option value="fr">Français</option><option value="de">Deutsch</option></select></label>
         <label>{locale === 'fr' ? 'Couleur' : locale === 'de' ? 'Farbe' : 'Accent colour'}<select value={visibleAccent} disabled={!writable || busy} onChange={event => edit({ accent: event.target.value as 'gold' | 'burgundy' | 'blue' })}><option value="gold">{locale === 'fr' ? 'Or' : 'Gold'}</option><option value="burgundy">{locale === 'fr' ? 'Bordeaux' : locale === 'de' ? 'Burgunder' : 'Burgundy'}</option><option value="blue">{locale === 'fr' ? 'Bleu' : locale === 'de' ? 'Blau' : 'Blue'}</option></select></label>
+        <label className="studio-check"><input type="checkbox" checked={visibleArchive} disabled={!writable || busy} onChange={event => edit({ archiveEnabled: event.target.checked })} />{locale === 'fr' ? 'Afficher le Coffre d’Archives' : locale === 'de' ? 'Archiv anzeigen' : 'Show the archive'}</label>
+        {visibleArchive ? <><label>{locale === 'fr' ? 'Recherche cadeaux' : locale === 'de' ? 'Suche für Geschenke' : 'Gift search'}<input maxLength={100} disabled={!writable || busy} value={visibleGiftQuery} placeholder="coffret cadeau" onChange={event => edit({ archiveGiftQuery: event.target.value })} /></label><label>{locale === 'fr' ? 'Recherche personnalisation' : locale === 'de' ? 'Suche für Personalisierung' : 'Personalization search'}<input maxLength={100} disabled={!writable || busy} value={visiblePersonalizationQuery} placeholder="personnalisation" onChange={event => edit({ archivePersonalizationQuery: event.target.value })} /></label></> : null}
         <fieldset className="studio-ai-settings"><legend>{aiCopy.title}</legend><label>{aiCopy.voice}<select value={visibleVoice} disabled={!writable || busy} onChange={event => edit({ voice: event.target.value as 'warm' | 'concise' | 'editorial' })}><option value="warm">{aiCopy.warm}</option><option value="concise">{aiCopy.concise}</option><option value="editorial">{aiCopy.editorial}</option></select></label><label className="studio-check"><input type="checkbox" checked={visibleShopper} disabled={!writable || busy} onChange={event => edit({ shopperEnabled: event.target.checked })} />{aiCopy.shopper}</label><p className="prefs__note">{aiCopy.note}</p></fieldset>
         {writable ? <button className="btn btn--small" disabled={busy || !visibleName.trim()} type="submit">{copy[4]}</button> : null}
       </form>
@@ -91,7 +108,7 @@ export function MerchantStorefront({ writable }: { writable: boolean }): ReactEl
           <div className="studio-preview" style={{ '--preview-accent': { gold: '#795b28', burgundy: '#7a2940', blue: '#24557a' }[visibleAccent] } as import('react').CSSProperties}>
             <div className="studio-preview-brand">{visibleName || 'VAARG'}</div>
             <nav aria-label={copy[3]}><button type="button" aria-pressed={previewPage === 'home'} onClick={() => setPreviewPage('home')}>{previewContent.home}</button><button type="button" aria-pressed={previewPage === 'collections'} onClick={() => setPreviewPage('collections')}>{previewContent.collections}</button></nav>
-            <div className="studio-preview-content"><span>{previewPage === 'home' ? previewContent.home : previewContent.collections}</span><h3>{previewPage === 'home' ? previewContent.headline : previewContent.collections}</h3><p>{previewContent.description}</p><div className="studio-preview-button">{previewContent.button}</div></div>
+            <div className="studio-preview-content"><span>{previewPage === 'home' ? previewContent.home : previewContent.collections}</span><h3>{previewPage === 'home' ? visibleTagline || previewContent.headline : previewContent.collections}</h3><p>{visibleDescription || previewContent.description}</p><div className="studio-preview-button">{previewContent.button}</div></div>
           </div>
         </div>
       </div></div>

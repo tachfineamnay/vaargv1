@@ -116,13 +116,14 @@ export function findForbiddenAuthorityKeys(rawInput: unknown): string[] {
 
 const shopifyProductGidSchema = z
   .string()
-  .regex(/^gid:\/\/shopify\/Product\/\d+$/, 'Expected verified Shopify Product GID');
+  .regex(/^(?:gid:\/\/shopify\/Product\/\d{1,25}|woo:\/\/product\/[1-9]\d{0,15})$/, 'Expected verified product reference');
 const shopifyVariantGidSchema = z
   .string()
-  .regex(/^gid:\/\/shopify\/ProductVariant\/\d+$/, 'Expected verified Shopify ProductVariant GID');
+  .regex(/^(?:gid:\/\/shopify\/ProductVariant\/\d{1,25}|woo:\/\/variant\/[1-9]\d{0,15})$/, 'Expected verified variant reference');
 
 const productLookupRefSchema = z.union([
   z.object({ shopifyGid: shopifyProductGidSchema }).strict(),
+  z.object({ productRef: shopifyProductGidSchema }).strict(),
   z
     .object({
       handle: z
@@ -177,6 +178,7 @@ export type BrokerCompareProductsInput = z.infer<typeof brokerCompareProductsInp
 
 export const brokerGetCompatibleOptionsInputSchema = z.union([
   z.strictObject({ shopifyGid: shopifyProductGidSchema, variantGid: shopifyVariantGidSchema }),
+  z.strictObject({ productRef: shopifyProductGidSchema, variantGid: shopifyVariantGidSchema }),
   productLookupRefSchema,
 ]);
 export type BrokerGetCompatibleOptionsInput = z.infer<typeof brokerGetCompatibleOptionsInputSchema>;
@@ -429,8 +431,8 @@ export function getToolJsonSchemasForAdvertisedCapabilities(
     search_catalog:
       'Search store catalog in current verified market with lexical, hybrid, or contextual retrieval.',
     get_product:
-      'Retrieve verified Shopify product details, variants, options, and market pricing.',
-    get_variant: 'Retrieve a verified Shopify product variant by ProductVariant GID.',
+      'Retrieve verified product details, variants, options, and market pricing by productRef or handle.',
+    get_variant: 'Retrieve a verified product variant by its provider reference.',
     compare_products: 'Compare 2 to 4 verified catalog products side by side.',
     get_compatible_options:
       'Inspect catalog options. Supply exact shopifyGid and variantGid to discover live verifiedConfiguration rules, definition hashes, service/component prices and engraving constraints for CONFIGURE proposals. VERIFIED applies only to these explicit rules; other compatibility remains UNKNOWN.',

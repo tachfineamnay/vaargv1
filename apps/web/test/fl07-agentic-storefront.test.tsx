@@ -170,13 +170,21 @@ describe('FL07 Web — Constrained BFF SSE Proxy, A2UI 1.0 Renderer & Unified Ex
 
     const html = renderToString(
       <CompareProvider>
-        <A2UiSurfaceRenderer sessionId={SESSION_ID} messages={compiled.messages} />
+        <A2UiSurfaceRenderer sessionId={SESSION_ID} messages={compiled.messages} onAction={() => undefined} />
       </CompareProvider>,
     );
     expect(html).toContain('Atelier Gold Rings');
     expect(html).toContain('Atelier Signet');
     expect(html).toContain('4mm Narrow Band');
     expect(html).toContain('data-testid="a2ui-freshness-badge"');
+
+    const readOnlyHtml = renderToString(
+      <CompareProvider>
+        <A2UiSurfaceRenderer sessionId={SESSION_ID} messages={compiled.messages} />
+      </CompareProvider>,
+    );
+    expect(readOnlyHtml).toContain('Atelier Signet');
+    expect(readOnlyHtml).not.toContain('4mm Narrow Band');
 
     // Cross-session surfaceId fails closed into non-executing status notice
     const foreignHtml = renderToString(

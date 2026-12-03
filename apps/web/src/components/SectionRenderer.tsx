@@ -4,7 +4,7 @@ import type { Section } from '../lib/composition';
 import type { CatalogV1ProductSummary } from '@vaarg/shared';
 import { BentoFeatureCard } from '../design-system/commerce/BentoFeatureCard';
 import { PriceDisplay } from './PriceDisplay';
-import { t } from '../lib/i18n';
+import { t, type Locale } from '../lib/i18n';
 import { CategoryTileGrid } from './CategoryTile';
 import { CollectionGrid } from './CollectionCard';
 import { EmptyState } from './EmptyState';
@@ -38,7 +38,7 @@ function CommerceGrid({
   );
 }
 
-function renderSection(section: Section, featured?: CatalogV1ProductSummary): ReactElement {
+function renderSection(section: Section, featured?: CatalogV1ProductSummary, locale: Locale = 'en'): ReactElement {
   switch (section.type) {
     case 'hero':
       return (
@@ -54,9 +54,9 @@ function renderSection(section: Section, featured?: CatalogV1ProductSummary): Re
       return (
         <>
           <div className="section__head">
-            <h2>{t('home.categoriesTitle')}</h2>
+            <h2>{t('home.categoriesTitle', undefined, locale)}</h2>
             <Link className="section__link" href="/collections">
-              {t('home.viewCollections')} →
+              {t('home.viewCollections', undefined, locale)} →
             </Link>
           </div>
           <CategoryTileGrid collections={section.collections} />
@@ -90,7 +90,7 @@ function renderSection(section: Section, featured?: CatalogV1ProductSummary): Re
       return (
         <>
           <div className="section__head">
-            <h2>{t('home.editorialTitle')}</h2>
+            <h2>{t('home.editorialTitle', undefined, locale)}</h2>
           </div>
           <div className="editorial" data-testid="editorial">
             {section.entries.map((entry) => (
@@ -156,14 +156,14 @@ function renderSection(section: Section, featured?: CatalogV1ProductSummary): Re
 }
 
 /** Component registry: one wrapper with stable data attributes per section. */
-export function SectionRenderer({ section, featured }: { section: Section; featured?: CatalogV1ProductSummary | undefined }): ReactElement {
+export function SectionRenderer({ section, featured, locale = 'en' }: { section: Section; featured?: CatalogV1ProductSummary | undefined; locale?: Locale }): ReactElement {
   return (
     <section
       className={`section section--${section.type}`}
       data-section={section.type}
       data-section-id={section.id}
     >
-      {renderSection(section, featured)}
+      {renderSection(section, featured, locale)}
     </section>
   );
 }

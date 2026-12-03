@@ -41,6 +41,11 @@ export interface SessionContextValue extends SessionState {
 
 const SessionContext = createContext<SessionContextValue | null>(null);
 
+function sessionExpired(envelope: SessionEnvelope): boolean {
+  const expiresAt = Date.parse(envelope.session.expiresAt);
+  return !Number.isFinite(expiresAt) || expiresAt <= Date.now();
+}
+
 export function useSession(): SessionContextValue {
   const value = useContext(SessionContext);
   if (!value) throw new Error('useSession must be used inside SessionProvider');
@@ -63,6 +68,11 @@ export function SessionProvider({ children, fallbackLocale = DEFAULT_LOCALE }: {
   const lifecycleRef = useRef(0);
 
   const applyEnvelope = useCallback((envelope: SessionEnvelope) => {
+    if (sessionExpired(envelope)) {
+      bindExperienceSession(null);
+      setState({ view: 'expired', session: null, tenant: envelope.tenant, error: null });
+      return;
+    }
     bindExperienceSession(envelope.session.sessionId);
     setState({ view: 'active', session: envelope.session, tenant: envelope.tenant, error: null });
   }, []);
@@ -90,6 +100,11 @@ export function SessionProvider({ children, fallbackLocale = DEFAULT_LOCALE }: {
     const result = await getSession();
     if (lifecycle !== lifecycleRef.current) return;
     if (result.ok) {
+      if (sessionExpired(result.data)) {
+        applyEnvelope(result.data);
+        await bootstrap(true);
+        return;
+      }
       applyEnvelope(result.data);
       return;
     }
@@ -107,6 +122,11 @@ export function SessionProvider({ children, fallbackLocale = DEFAULT_LOCALE }: {
     const result = await rotateSession();
     if (lifecycle !== lifecycleRef.current) return;
     if (result.ok) {
+      if (sessionExpired(result.data)) {
+        applyEnvelope(result.data);
+        await bootstrap(true);
+        return;
+      }
       applyEnvelope(result.data);
       return;
     }

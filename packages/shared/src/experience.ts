@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { consentStateSchema } from './application.js';
 import { customerMemorySummarySchema } from './customer.js';
+import { catalogProductReferenceSchema } from './catalog.js';
 
 /**
  * FL05 unified versioned visitor context (PRD EXP-01) and interaction event
@@ -85,7 +86,7 @@ export const emptyExplorationCriteria = (): ExplorationCriteria => ({
 // ---------------------------------------------------------------------------
 
 export const recentlyViewedProductSchema = z.strictObject({
-  productRef: z.string().startsWith('gid://shopify/Product/'),
+  productRef: catalogProductReferenceSchema,
   viewedAt: z.iso.datetime(),
 });
 export type RecentlyViewedProduct = z.infer<typeof recentlyViewedProductSchema>;
@@ -197,7 +198,7 @@ export const interactionEventSchema = z.discriminatedUnion('type', [
   z.strictObject({
     ...eventBase,
     type: z.literal('product_viewed'),
-    productRef: z.string().startsWith('gid://shopify/Product/'),
+    productRef: catalogProductReferenceSchema,
   }),
   z.strictObject({
     ...eventBase,
@@ -212,8 +213,8 @@ export const interactionEventSchema = z.discriminatedUnion('type', [
   z.strictObject({
     ...eventBase,
     type: z.literal('comparison_changed'),
-    added: z.array(z.string().startsWith('gid://shopify/Product/')).max(4).default([]),
-    removed: z.array(z.string().startsWith('gid://shopify/Product/')).max(4).default([]),
+    added: z.array(catalogProductReferenceSchema).max(4).default([]),
+    removed: z.array(catalogProductReferenceSchema).max(4).default([]),
   }),
   z.strictObject({
     ...eventBase,
@@ -235,7 +236,7 @@ export const interactionEventSchema = z.discriminatedUnion('type', [
     type: z.literal('cart_action_confirmed'),
     cartId: z.string().min(1).max(200),
     action: z.enum(['add', 'update', 'remove']),
-    productRef: z.string().startsWith('gid://shopify/Product/').optional(),
+    productRef: catalogProductReferenceSchema.optional(),
   }),
 ]);
 export type InteractionEvent = z.infer<typeof interactionEventSchema>;
@@ -310,7 +311,7 @@ export type ParsedExperienceSearchQuery = z.output<typeof experienceSearchQueryS
 
 export const experienceRecommendationsQuerySchema = z.strictObject({
   limit: z.coerce.number().int().min(1).max(24).default(8),
-  seed: z.string().startsWith('gid://shopify/Product/').max(300).optional(),
+  seed: catalogProductReferenceSchema.optional(),
 });
 export type ExperienceRecommendationsQuery = z.infer<typeof experienceRecommendationsQuerySchema>;
 
@@ -323,7 +324,7 @@ export type ExperienceCompositionQuery = z.infer<typeof experienceCompositionQue
 export const experienceRefreshRequestSchema = z.strictObject({
   /** Client's last known context version — stale refreshes are rejected. */
   expectedContextVersion: z.number().int().min(0).optional(),
-  compare: z.array(z.string().startsWith('gid://shopify/Product/')).max(4).optional(),
+  compare: z.array(catalogProductReferenceSchema).max(4).optional(),
 });
 export type ExperienceRefreshRequest = z.infer<typeof experienceRefreshRequestSchema>;
 

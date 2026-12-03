@@ -115,10 +115,10 @@ it('supports a classical shopper flow without Hermes: add, edit, remove, clear, 
     expect(quantity).toBe(0);
     await click('Add to cart');
     expect(host.querySelector('a[href^="https://authorized.example"]')).toBeNull();
-    await click('Prepare official Shopify checkout');
+    await click('Prepare secure checkout');
     expect(
       host.querySelector('a[href="https://authorized.example/checkouts/synthetic"]')?.textContent,
-    ).toBe('Continue to Shopify checkout');
+    ).toBe('Continue to secure checkout');
     expect(requests.every((r) => r.path.startsWith('/api/cart'))).toBe(true);
     expect(requests.filter((r) => r.path === '/api/cart/checkout')).toHaveLength(1);
   } finally {

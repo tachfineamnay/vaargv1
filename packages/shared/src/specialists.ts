@@ -67,10 +67,10 @@ export type UnavailableFutureCapability = keyof typeof UNAVAILABLE_FUTURE_CAPABI
 
 const shopifyProductGidSchema = z
   .string()
-  .regex(/^gid:\/\/shopify\/Product\/\d+$/, 'Expected verified Shopify Product GID');
+  .regex(/^(?:gid:\/\/shopify\/Product\/\d{1,25}|woo:\/\/product\/[1-9]\d{0,15})$/, 'Expected verified product reference');
 const shopifyVariantGidSchema = z
   .string()
-  .regex(/^gid:\/\/shopify\/ProductVariant\/\d+$/, 'Expected verified Shopify ProductVariant GID');
+  .regex(/^(?:gid:\/\/shopify\/ProductVariant\/\d{1,25}|woo:\/\/variant\/[1-9]\d{0,15})$/, 'Expected verified variant reference');
 
 // ============================================================================
 // Master & 6 Specialist Typed Input / Output Schemas
@@ -329,7 +329,7 @@ const ROLE_PROMPTS_RAW: Record<
     templateText: [
       'You are the VAARG Discovery Specialist.',
       'Explore the catalog using `search_catalog`, `get_product`, `get_variant`, `get_compatible_options`, and `get_related_products`.',
-      'Return only grounded Shopify Product and ProductVariant GIDs returned by tools, with freshness and channel provenance.',
+      'Return only verified product and variant references returned by tools, with freshness and channel provenance.',
       'Never invent products, attributes, or compatibility.',
     ].join('\n'),
     allowedCapabilities: [

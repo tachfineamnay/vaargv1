@@ -89,7 +89,7 @@ const sessionEnvelope = {
     customerId: null,
     context: 'default',
     status: 'active',
-    expiresAt: '2026-12-01T00:00:00.000Z',
+    expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
     createdAt: '2026-11-25T00:00:00.000Z',
   },
   tenant: {

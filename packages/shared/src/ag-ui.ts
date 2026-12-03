@@ -9,6 +9,7 @@ import { EventSchema } from '@ag-ui/core/schemas';
 import { z } from 'zod';
 import { isValidA2UiAgentMessage } from './a2ui-validator.js';
 import { explorationCriteriaSchema, experienceMarketSchema } from './experience.js';
+import { catalogProductReferenceSchema } from './catalog.js';
 
 export { AG_UI_PROTOCOL_VERSION, EventSchema, EventType };
 export type { AGUIEvent, BaseEvent, JsonPatchOperation };
@@ -49,7 +50,7 @@ export const vaargAgUiStateSnapshotSchema = z
     experienceRevision: z.number().int().nonnegative(),
     market: experienceMarketSchema,
     exploration: explorationCriteriaSchema,
-    comparisonProductIds: z.array(z.string().startsWith('gid://shopify/Product/')).max(4),
+    comparisonProductIds: z.array(catalogProductReferenceSchema).max(4),
     personalizationGranted: z.boolean(),
     delegationStatus: z.enum(['ENABLED', 'DISABLED_CAPABILITY_LIMITATION', 'NOT_REQUESTED']),
     activeProposalIds: z.array(z.string().uuid()).max(20),

@@ -17,7 +17,7 @@ import {
   previousPageListSearch,
   type ListParams,
 } from '../../lib/params';
-import { storefrontHost } from '../../lib/storefront';
+import { requestPresentation, storefrontHost } from '../../lib/storefront';
 
 export const dynamic = 'force-dynamic';
 
@@ -48,11 +48,12 @@ export default async function CollectionsPage({
   }
   const nextHref = data.nextCursor ? `/collections${nextPageListSearch(params, data.nextCursor)}` : null;
   const prevHref = hasPreviousPage(params) ? `/collections${previousPageListSearch(params)}` : null;
+  const presentation = await requestPresentation();
   return (
     <>
       <section className="page-head studio-intro">
-        <div><p className="studio-intro__eyebrow">VAARG · <CommerceText messageKey="home.eyebrow" /></p><h1><CommerceText messageKey="nav.collections" /></h1><p className="page-head__text"><CommerceText messageKey="catalog.intro" /></p></div>
-        <div className="studio-intro__actions"><Link className="atelier-secondary" href="/compare"><CommerceText messageKey="compare.title" /></Link><Link className="atelier-primary" href="/salon-prive">Salon Privé</Link></div>
+        <div><p className="studio-intro__eyebrow">{presentation.name} · <CommerceText messageKey="home.eyebrow" /></p><h1><CommerceText messageKey="nav.collections" /></h1><p className="page-head__text"><CommerceText messageKey="catalog.intro" /></p></div>
+        <div className="studio-intro__actions"><Link className="atelier-secondary" href="/compare"><CommerceText messageKey="compare.title" /></Link>{presentation.shopperEnabled !== false ? <Link className="atelier-primary" href="/salon-prive">Salon Privé</Link> : <Link className="atelier-primary" href="/products"><CommerceText messageKey="nav.products" /></Link>}</div>
       </section>
       {data.items.length === 0 ? (
         <EmptyState kind={emptyKind(data)} />

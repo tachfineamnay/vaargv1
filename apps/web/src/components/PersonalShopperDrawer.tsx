@@ -71,7 +71,10 @@ export function PersonalShopperDrawer({ embedded = false }: { embedded?: boolean
     shopper?.a2uiMessages.length,
   ]);
 
-  if (!shopper || (embedded ? isOpen : !isOpen)) {
+  if (!shopper) {
+    return embedded ? <div className="shopper-banner" role="status"><p>{t('shopper.unavailableRuntime')}</p><a href="/products" className="btn btn--ghost">{t('nav.products')}</a></div> : null;
+  }
+  if (embedded ? isOpen : !isOpen) {
     return null;
   }
 

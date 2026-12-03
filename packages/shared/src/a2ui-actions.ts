@@ -64,7 +64,7 @@ const safeHandleSchema = z
 
 const shopifyProductGidSchema = z
   .string()
-  .regex(/^gid:\/\/shopify\/Product\/\d+$/, 'Expected verified Shopify Product GID');
+  .regex(/^(?:gid:\/\/shopify\/Product\/\d{1,25}|woo:\/\/product\/[1-9]\d{0,15})$/, 'Expected verified product reference');
 
 export const partialCriteriaPatchSchema = z
   .object({

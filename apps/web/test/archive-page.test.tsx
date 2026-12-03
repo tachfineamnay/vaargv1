@@ -15,7 +15,7 @@ it('renders only validated catalog search matches for gift and personalization e
     completedAt: '2026-11-20T12:00:00.000Z', generatedAt: '2026-11-27T10:00:00.000Z',
   }) });
   const html = renderToString(<CompareProvider>{await CoffreArchivesPage()}</CompareProvider>);
-  expect(forward).toHaveBeenCalledTimes(2);
+  expect(forward.mock.calls.filter(([request]) => request.path.startsWith('/v1/experience/catalog-search'))).toHaveLength(2);
   expect(forward.mock.calls.map(([request]) => request.path).join(' ')).toContain('coffret+cadeau');
   expect(forward.mock.calls.map(([request]) => request.path).join(' ')).toContain('personnalisation');
   expect(html).toContain('data-testid="product-card"');

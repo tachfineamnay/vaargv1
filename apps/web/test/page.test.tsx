@@ -8,6 +8,8 @@ vi.mock('next/headers', () => ({
 }));
 
 import HomePage from '../src/app/page';
+import ProductsPage from '../src/app/products/page';
+import CollectionsPage from '../src/app/collections/page';
 import { CompareProvider } from '../src/components/CompareProvider';
 import { SITE_CONFIG } from '../src/lib/site';
 import {
@@ -20,6 +22,9 @@ import {
 
 let collectionsMode: 'ok' | 'fail' = 'ok';
 let productsMode: 'ok' | 'empty' | 'fail' = 'ok';
+let publishedName: string | null = null;
+let publishedTagline: string | null = null;
+let publishedShopper = true;
 
 async function renderHome(): Promise<string> {
   return renderToString(<CompareProvider>{await HomePage()}</CompareProvider>);
@@ -34,6 +39,10 @@ describe('home composition (FL04)', () => {
         response.writeHead(status, { 'content-type': 'application/json' });
         response.end(JSON.stringify(payload));
       };
+      if (request.path === '/v1/storefront/presentation') {
+        json(200, { presentation: publishedName ? { name: publishedName, locale: 'fr', shopperEnabled: publishedShopper, ...(publishedTagline ? { tagline: publishedTagline } : {}) } : null });
+        return;
+      }
       if (request.path.startsWith('/v1/catalog/collections')) {
         if (collectionsMode === 'fail') json(500, errorBody('internal', 'collections down'));
         else json(200, collectionsFixture());
@@ -58,6 +67,9 @@ describe('home composition (FL04)', () => {
   beforeEach(() => {
     collectionsMode = 'ok';
     productsMode = 'ok';
+    publishedName = null;
+    publishedTagline = null;
+    publishedShopper = true;
     stub.requests.length = 0;
   });
 
@@ -99,6 +111,27 @@ describe('home composition (FL04)', () => {
     } finally {
       vi.stubEnv('STOREFRONT_PRESENTATION_JSON', undefined);
     }
+  });
+
+  it('renders the published brand in the home page', async () => {
+    publishedName = 'Maison publiée';
+    publishedTagline = 'Une identité singulière';
+    const html = await renderHome();
+    expect(html).toContain('Maison publiée');
+    expect(html).toContain('Une identité singulière');
+  });
+
+  it('uses the published brand on discovery pages and hides disabled shopper links', async () => {
+    publishedName = 'Maison publiée';
+    publishedShopper = false;
+    const home = await renderHome();
+    const products = renderToString(<CompareProvider>{await ProductsPage({ searchParams: Promise.resolve({}) })}</CompareProvider>);
+    const collections = renderToString(<CompareProvider>{await CollectionsPage({ searchParams: Promise.resolve({}) })}</CompareProvider>);
+    expect(products).toContain('Maison publiée');
+    expect(collections).toContain('Maison publiée');
+    expect(home).not.toContain('/salon-prive');
+    expect(home).toContain('Explore the collection at your own pace and discover');
+    expect(collections).not.toContain('/salon-prive');
   });
 
   it('maps an empty catalog to an explicit empty state', async () => {

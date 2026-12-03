@@ -19,6 +19,7 @@ vi.mock('@vaarg/persistence', async (original) => ({
   listCatalogProductsV1: readV1List,
   getCatalogProductV1: readV1Detail,
   listCatalogFiltersV1: readV1Filters,
+  resolveCommerceGateway: vi.fn(async () => process.env.SHOPIFY_SYNTHETIC ? { provider: 'shopify', capabilities: { catalog: true, cart: false, checkout: false }, catalog: {}, cart: null, checkout: null } : null),
 }));
 const binding: StorefrontBinding = { host:'synthetic.example', storeId:'00000000-0000-4000-8000-000000000001', country:'FR', language:'FR', currency:'EUR', shopifyDomain:'synthetic.myshopify.com', tokenEnv:'SHOPIFY_SYNTHETIC' };
 const database = { getPool: () => ({}) } as unknown as DatabaseClient;

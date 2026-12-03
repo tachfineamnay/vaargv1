@@ -11,7 +11,7 @@ import {
   type OptionSelection,
   type ProductOption,
 } from '../lib/variants';
-import { t } from '../lib/i18n';
+import { useCommerceI18n } from './useCommerceI18n';
 import { AddToCart } from './Cart';
 import { AvailabilityIndicator } from './AvailabilityIndicator';
 import { PriceDisplay } from './PriceDisplay';
@@ -45,10 +45,12 @@ export function VariantSelector({
   baseSearch: string;
 }): ReactElement {
   const router = useRouter();
+  const { t } = useCommerceI18n();
   const [selection, setSelection] = useState<OptionSelection | null>(() =>
     initialSelection(variants, options, initialVariantId),
   );
-  const selectedVariant = selection ? findVariant(variants, options, selection) : null;
+  const [optionlessId, setOptionlessId] = useState(() => variants.find(variant => variant.id === initialVariantId)?.id ?? variants.find(variant => variant.availableForSale)?.id ?? '');
+  const selectedVariant = options.length === 0 ? variants.find(variant => variant.id === optionlessId) ?? null : selection ? findVariant(variants, options, selection) : null;
   const complete = selection !== null && isSelectionComplete(options, selection);
 
   const choose = (name: string, value: string): void => {
@@ -88,6 +90,14 @@ export function VariantSelector({
           </div>
         </fieldset>
       ))}
+      {options.length === 0 && variants.length > 1 ? <fieldset className="variant-selector__option"><legend>{t('product.options')}</legend><div className="variant-selector__values">{variants.map(variant => <label key={variant.id} className={`chip${optionlessId === variant.id ? ' chip--active' : ''}`}>
+        <input type="radio" name="option-variant" value={variant.id} checked={optionlessId === variant.id} onChange={() => {
+          setOptionlessId(variant.id);
+          const search = new URLSearchParams(baseSearch.startsWith('?') ? baseSearch.slice(1) : baseSearch);
+          search.set('variant', variant.id);
+          router.replace(`${pathname}?${search.toString()}`, { scroll: false });
+        }} />{variant.title}
+      </label>)}</div></fieldset> : null}
       <div className="variant-selector__summary">
         {selectedVariant ? (
           <>

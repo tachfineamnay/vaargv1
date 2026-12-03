@@ -8,6 +8,12 @@ import {
   experienceRefreshRequestSchema,
   experienceSearchQuerySchema,
   interactionIngestRequestSchema,
+  experienceRecommendationsQuerySchema,
+  searchResultItemSchema,
+  recommendationRequestSchema,
+  masterOutputSchema,
+  compareProductsActionContextSchema,
+  brokerGetVariantInputSchema,
   isStaleResponse,
   reciprocalRankFusion,
   reduceEvents,
@@ -49,6 +55,19 @@ function event<T extends InteractionEvent['type']>(
 }
 
 const at = '2026-11-27T10:00:00.000Z';
+
+it('accepts WooCommerce product references throughout adaptive discovery', () => {
+  const ref = 'woo://product/42';
+  expect(interactionIngestRequestSchema.safeParse({ events: [event('product_viewed', { productRef: ref })] }).success).toBe(true);
+  expect(experienceRefreshRequestSchema.safeParse({ compare: [ref, 'woo://product/43'] }).success).toBe(true);
+  expect(experienceRecommendationsQuerySchema.safeParse({ seed: ref }).success).toBe(true);
+  expect(recommendationRequestSchema.safeParse({ seedProductRef: ref, contextVersion: 1 }).success).toBe(true);
+  expect(searchResultItemSchema.safeParse({ productRef: ref, handle: 'test', title: 'Test', score: 1, provenance: { productRef: ref, ranks: { fts: 1 } } }).success).toBe(true);
+  expect(compareProductsActionContextSchema.safeParse({ productIds: [ref, 'woo://product/43'] }).success).toBe(true);
+  expect(brokerGetVariantInputSchema.safeParse({ variantGid: 'woo://variant/7' }).success).toBe(true);
+  expect(masterOutputSchema.safeParse({ responseMessage: 'Found', groundedProductRefs: [ref], groundedVariantRefs: ['woo://variant/7'] }).success).toBe(true);
+  expect(interactionIngestRequestSchema.safeParse({ events: [event('product_viewed', { productRef: 'woo://product/../../secret' })] }).success).toBe(false);
+});
 
 describe('FL05 deterministic context reducer (EXP-02)', () => {
   it('applies all eight storefront event types with contextVersion bumps', () => {

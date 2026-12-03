@@ -5,6 +5,7 @@ import type { Pool } from 'pg';
 import {
   DEFAULT_CANDIDATE_POOL,
   DEFAULT_RRF_K,
+  catalogProductReferenceSchema,
   recommendationRequestSchema,
   reciprocalRankFusion,
   searchRequestSchema,
@@ -212,7 +213,7 @@ export function createRecommendationService(
               products: signals
                 .filter((s) => s.kind === 'product_viewed' || s.kind === 'comparison_changed')
                 .flatMap((s) => s.subject.split(','))
-                .filter((subject) => subject.startsWith('gid://shopify/Product/'))
+                .filter((subject) => catalogProductReferenceSchema.safeParse(subject).success)
                 .slice(0, 5),
             },
           }),

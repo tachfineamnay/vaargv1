@@ -71,8 +71,8 @@ export interface AuthenticatedToolInvocationContext {
   idempotencyKey?: string | undefined;
 }
 
-function refStringFromLookup(ref: { shopifyGid: string } | { handle: string }): string {
-  return 'shopifyGid' in ref ? ref.shopifyGid : ref.handle;
+function refStringFromLookup(ref: { shopifyGid: string } | { productRef: string } | { handle: string }): string {
+  return 'productRef' in ref ? ref.productRef : 'shopifyGid' in ref ? ref.shopifyGid : ref.handle;
 }
 
 @Injectable()
@@ -415,12 +415,12 @@ export class ToolBrokerService {
         const input = data as BrokerGetCompatibleOptionsInput;
         const detail = await getCompatibleOptions(pool, marketScope, refStringFromLookup(input));
         let verifiedConfiguration;
-        if ('variantGid' in input && this.cart) {
+        if ('variantGid' in input && refStringFromLookup(input).startsWith('gid://shopify/') && this.cart) {
           const tenant = await this.cart.tenantForHost(binding.host, ctx.correlationId);
           verifiedConfiguration = await this.cart.configurationOptions(
             tenant,
             { sessionId: ctx.sessionId },
-            { productId: input.shopifyGid, variantId: input.variantGid },
+            { productId: refStringFromLookup(input), variantId: input.variantGid },
           );
         }
         return {
