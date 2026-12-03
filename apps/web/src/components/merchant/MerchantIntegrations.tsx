@@ -8,12 +8,13 @@ import { MerchantNotice, useMerchantResource } from './MerchantShell';
 type Provider = 'shopify' | 'woocommerce';
 
 export function MerchantIntegrations({ writable }: { writable: boolean }): ReactElement {
-  const { t } = useCommerceI18n();
-  return <section className="prefs__card merchant-integrations" aria-labelledby="merchant-connections-title">
+  const { t, locale } = useCommerceI18n();
+  return <section id="connections" className="prefs__card merchant-integrations" aria-labelledby="merchant-connections-title">
     <div className="merchant-integrations__intro">
       <p className="workspace-nav__eyebrow">VAARG · COMMERCE</p>
       <h2 id="merchant-connections-title">{t('connections.title')}</h2>
       <p className="prefs__note">{t('connections.intro')}</p>
+      <p className="prefs__note">{locale === 'fr' ? 'Pour WordPress, connectez la boutique via WooCommerce.' : locale === 'de' ? 'Verbinden Sie WordPress-Shops über WooCommerce.' : 'For WordPress stores, connect through WooCommerce.'}</p>
     </div>
     <div className="merchant-integrations__grid">
       <Connection provider="shopify" writable={writable} />

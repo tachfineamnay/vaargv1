@@ -7,6 +7,8 @@ import { CustomerCoreModule } from '../customer/customer-core.module.js';
 import { MerchantWorkspaceController } from './merchant-workspace.controller.js';
 import { MerchantInvitationsController } from './merchant-invitations.controller.js';
 import { MerchantStorefrontController, PublicStorefrontController } from './storefront.controller.js';
+import { CatalogModule } from '../catalog/catalog.module.js';
+import { MerchantCatalogController } from './merchant-catalog.controller.js';
 
 /**
  * FL10 merchant workspace boundary: CRM, dashboard, segmentation, support
@@ -14,7 +16,7 @@ import { MerchantStorefrontController, PublicStorefrontController } from './stor
  * customer sessions never authorize these routes.
  */
 @Module({
-  imports: [InfraModule, TenantModule, IdentityModule, IntelligenceModule, CustomerCoreModule],
-  controllers: [MerchantWorkspaceController, MerchantStorefrontController, PublicStorefrontController, MerchantInvitationsController],
+  imports: [InfraModule, TenantModule, IdentityModule, IntelligenceModule, CustomerCoreModule, CatalogModule],
+  controllers: [MerchantWorkspaceController, MerchantStorefrontController, PublicStorefrontController, MerchantInvitationsController, MerchantCatalogController],
 })
 export class MerchantModule {}

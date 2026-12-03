@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { PoolClient, QueryResult } from 'pg';
+import type { Pool, PoolClient, QueryResult } from 'pg';
 import { applyCatalogPage, catalogContentHash, normalizeText, reconcileCatalogGeneration } from '../src/commerce/catalog-projection.js';
-import { decodeCursor, encodeCursor, parseCatalogProductRef, parseCatalogCollectionRef } from '../src/commerce/catalog-read.js';
+import { decodeCursor, encodeCursor, parseCatalogProductRef, parseCatalogCollectionRef, listCatalogProductsV1 } from '../src/commerce/catalog-read.js';
 import type { Collection, Product } from '../src/commerce/shopify.js';
 
 const product: Product = {
@@ -86,8 +86,9 @@ describe('catalog projection normalization', () => {
     expect(tables).toContain('catalog_search_documents');
     const variantInsert = calls.find((call) => call.sql.includes('INSERT INTO catalog_variants'));
     expect(variantInsert?.values).toContain('RING-M');
-    expect(variantInsert?.values).toContain('49.900000');
-    expect(variantInsert?.values).toContain('59.000000');
+    // SQL parameters preserve the exact provider strings; PostgreSQL applies the column scale.
+    expect(variantInsert?.values).toContain('49.90');
+    expect(variantInsert?.values).toContain('59.00');
     const mediaTypes = calls.filter((call) => call.sql.includes('INSERT INTO catalog_product_media')).map((call) => call.values![5]);
     expect(mediaTypes).toEqual(['IMAGE', 'VIDEO', 'EXTERNAL_VIDEO']);
     const attributeValues = calls.filter((call) => call.sql.includes("INSERT INTO catalog_product_attributes")).map((call) => `${call.values![4]}`);
@@ -125,6 +126,22 @@ describe('catalog projection normalization', () => {
 });
 
 describe('catalog read helpers', () => {
+  it('returns WooCommerce products with their real provider provenance', async () => {
+    const now = new Date();
+    const generation = '00000000-0000-4000-8000-00000000000a';
+    const client = { query: async (sql: string) => {
+      if (sql.includes('pg_roles')) return { rows: [{ unsafe: false }] };
+      if (sql.includes('FROM catalog_imports')) return { rows: [{ phase: 'complete', completed_at: now, generation }] };
+      if (sql.includes('FROM catalog_products p')) return { rows: [{ product_gid: 'woo://product/12', handle: 'scarf', title: 'Scarf', product_type: 'simple', vendor: '', tags: [], available_for_sale: true, provider_updated_at: now, generation, observed_at: now, price_min: '10', price_max: '10', currency: 'EUR', image_url: null, image_alt: null }] };
+      return { rows: [], command: sql === 'COMMIT' ? 'COMMIT' : undefined };
+    }, release: () => undefined };
+    const pool = { connect: async () => client } as unknown as Pool;
+    const result = await listCatalogProductsV1(pool, { storeId: '00000000-0000-4000-8000-000000000001', country: 'FR', language: 'FR' }, { limit: 24 });
+    expect(result.items[0]).toMatchObject({ id: 'woo://product/12', provenance: { source: 'woocommerce', shopifyId: 'woo://product/12' } });
+    expect(parseCatalogProductRef('woo://product/12')).toEqual({ gid: 'woo://product/12' });
+    expect(parseCatalogCollectionRef('woo://collection/14')).toEqual({ gid: 'woo://collection/14' });
+  });
+
   it('round-trips bounded cursors', () => {
     const cursor = encodeCursor('Synthetic Ring', 'gid://shopify/Product/1', 1.5);
     expect(decodeCursor(cursor)).toEqual({ key: 'Synthetic Ring', gid: 'gid://shopify/Product/1', score: 1.5 });

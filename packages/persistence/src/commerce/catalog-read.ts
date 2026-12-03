@@ -140,7 +140,7 @@ function summaryOf(row: ProductRow): CatalogV1ProductSummary {
     priceMax: price(row.price_max, row.currency),
     image: row.image_url ? { url: row.image_url, altText: row.image_alt } : null,
     updatedAt: row.provider_updated_at.toISOString(),
-    provenance: { source: 'shopify', shopifyId: row.product_gid, generation: row.generation, observedAt: row.observed_at.toISOString() },
+    provenance: { source: row.product_gid.startsWith('woo://') ? 'woocommerce' : 'shopify', shopifyId: row.product_gid, generation: row.generation, observedAt: row.observed_at.toISOString() },
   });
 }
 
@@ -259,13 +259,13 @@ export async function listCatalogProductsV1(pool: Pool, rawScope: CatalogReadSco
 export type CatalogProductRef = { handle: string } | { gid: string };
 
 export function parseCatalogProductRef(ref: string): CatalogProductRef {
-  if (isCatalogProductGid(ref)) return { gid: ref };
+  if (isCatalogProductGid(ref) || /^woo:\/\/product\/[1-9]\d{0,15}$/.test(ref)) return { gid: ref };
   if (/^[a-z0-9][a-z0-9-]{0,254}$/.test(ref)) return { handle: ref };
   throw new Error('INVALID_PRODUCT_REF');
 }
 
 export function parseCatalogCollectionRef(ref: string): CatalogProductRef {
-  if (isCatalogCollectionGid(ref)) return { gid: ref.replace('gid://shopify/Collection/', 'gid://shopify/Collection/') };
+  if (isCatalogCollectionGid(ref) || /^woo:\/\/collection\/[1-9]\d{0,15}$/.test(ref)) return { gid: ref };
   if (/^[a-z0-9][a-z0-9-]{0,254}$/.test(ref)) return { handle: ref };
   throw new Error('INVALID_COLLECTION_REF');
 }
@@ -355,7 +355,7 @@ export async function getCatalogProductV1(pool: Pool, rawScope: CatalogReadScope
 /** Variant detail with its parent product reference (stable ids only). */
 export async function getCatalogVariantV1(pool: Pool, rawScope: CatalogReadScope, variantGid: string, maxAgeMs = 3600000): Promise<(CatalogV1VariantDetail & CatalogFreshness) | null> {
   const scope = catalogReadScopeSchema.parse(rawScope);
-  if (!/^gid:\/\/shopify\/ProductVariant\/\d{1,25}$/.test(variantGid)) throw new Error('INVALID_VARIANT_REF');
+  if (!/^gid:\/\/shopify\/ProductVariant\/\d{1,25}$/.test(variantGid) && !/^woo:\/\/variant\/[1-9]\d{0,15}$/.test(variantGid)) throw new Error('INVALID_VARIANT_REF');
   return scopedCatalogTransaction(pool, scope, async (client) => {
     const fresh = await freshness(client, scope, maxAgeMs);
     const row = variantRowSchema.extend({ product_gid: z.string(), handle: z.string(), product_title: z.string() }).parse(
@@ -415,7 +415,7 @@ export async function listCatalogCollectionsV1(pool: Pool, rawScope: CatalogRead
       image: row.image_url ? { url: row.image_url, altText: row.image_alt } : null,
       updatedAt: row.provider_updated_at.toISOString(),
       productCount: Number(row.product_count),
-      provenance: { source: 'shopify', shopifyId: row.collection_gid, generation: row.generation, observedAt: row.observed_at.toISOString() },
+      provenance: { source: row.collection_gid.startsWith('woo://') ? 'woocommerce' : 'shopify', shopifyId: row.collection_gid, generation: row.generation, observedAt: row.observed_at.toISOString() },
     }));
     return catalogV1CollectionsResponseSchema.parse({
       status: fresh.status,
@@ -449,7 +449,7 @@ export async function getCatalogCollectionV1(pool: Pool, rawScope: CatalogReadSc
       image: row.image_url ? { url: row.image_url, altText: row.image_alt } : null,
       updatedAt: row.observed_at.toISOString(),
       productCount: Number(row.product_count),
-      provenance: { source: 'shopify', shopifyId: row.collection_gid, generation: row.generation, observedAt: row.observed_at.toISOString() },
+      provenance: { source: row.collection_gid.startsWith('woo://') ? 'woocommerce' : 'shopify', shopifyId: row.collection_gid, generation: row.generation, observedAt: row.observed_at.toISOString() },
     });
     return { ...collection, ...fresh };
   });

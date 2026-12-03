@@ -22,7 +22,7 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function RootLayout({ children }: { children: ReactNode }): Promise<ReactElement> {
-  const { name, locale, accent } = await requestPresentation();
+  const { name, locale, accent, shopperEnabled } = await requestPresentation();
   const brandStyle = accent ? { '--accent': { gold: '#795b28', burgundy: '#7a2940', blue: '#24557a' }[accent] } as CSSProperties : undefined;
   return (
     <html lang={locale} data-scroll-behavior="smooth" style={brandStyle}>
@@ -31,7 +31,7 @@ export default async function RootLayout({ children }: { children: ReactNode }):
         <SessionProvider fallbackLocale={locale}>
           <CartProvider fallbackLocale={locale}>
             <CompareProvider>
-              <PersonalShopperProvider>
+              <PersonalShopperProvider enabled={shopperEnabled !== false}>
                 <AppChrome brandName={name}>{children}</AppChrome>
               </PersonalShopperProvider>
             </CompareProvider>

@@ -12,7 +12,7 @@ import { MerchantStorefront } from './MerchantStorefront';
 
 /** Settings: integration states (no secrets), team roles, verified support policies, retention. */
 export function MerchantSettings(): ReactElement {
-  const { t } = useCommerceI18n();
+  const { t, locale } = useCommerceI18n();
   const { can, workspace } = useMerchant();
   const settings = useMerchantResource(() => getSettings(), []);
   const team = useMerchantResource(() => getTeam(), []);
@@ -20,6 +20,9 @@ export function MerchantSettings(): ReactElement {
   if (!can('settings:read')) return <Restricted />;
   return (
     <div className="merchant-split merchant-workspace-content merchant-settings" data-testid="merchant-settings">
+      <nav className="studio-settings-index" aria-label={t('merchant.nav.settings')}>
+        <a href="#store-identity">{t('settings.storeTitle')}</a><a href="#storefront">{locale === 'fr' ? 'Vitrine' : locale === 'de' ? 'Shop' : 'Storefront'}</a><a href="#connections">{t('connections.title')}</a><a href="#team">{t('settings.team')}</a><a href="#policies">{t('settings.policies')}</a>
+      </nav>
       <StoreSettings writable={can('settings:write')} />
       <MerchantStorefront writable={can('settings:write')} />
       <MerchantIntegrations writable={can('settings:write')} />
@@ -35,7 +38,7 @@ export function MerchantSettings(): ReactElement {
           </>
         ) : null}
         </section>
-      <section className="prefs__card merchant-team-panel"><h2>{t('settings.team')}</h2>
+      <section id="team" className="prefs__card merchant-team-panel"><h2>{t('settings.team')}</h2>
         {workspace.role === 'owner' ? <><ManageTeam /><MerchantInvitations /></> : <>
         {team.state.status === 'error' ? <MerchantNotice condition={team.state.condition} /> : null}
         {team.state.status === 'ready' ? (
@@ -45,7 +48,7 @@ export function MerchantSettings(): ReactElement {
         ) : null}
         </>}
       </section>
-      <section className="prefs__card">
+      <section id="policies" className="prefs__card">
         <h2>{t('settings.policies')}</h2>
         <p className="prefs__note">{t('settings.policyNote')}</p>
         {policies.state.status === 'error' ? <MerchantNotice condition={policies.state.condition} onRetry={() => void policies.reload()} /> : null}
@@ -97,7 +100,7 @@ function StoreSettings({ writable }: { writable: boolean }): ReactElement {
     if (result.ok) { store.setState({ status: 'ready', data: result.data }); setSaved(true); }
     else setError(result.condition);
   }
-  return <section className="prefs__card" aria-labelledby="store-settings-title">
+  return <section id="store-identity" className="prefs__card" aria-labelledby="store-settings-title">
     <h2 id="store-settings-title">{t('settings.storeTitle')}</h2>
     {store.state.status === 'loading' ? <p role="status">{t('merchant.loading')}</p> : null}
     {store.state.status === 'error' ? <MerchantNotice condition={store.state.condition} onRetry={() => void store.reload()} /> : null}

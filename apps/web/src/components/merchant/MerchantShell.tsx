@@ -9,7 +9,9 @@ import { getWorkspace, merchantLogin, merchantLogout, type MerchantCondition, ty
 import type { MessageKey } from '../../lib/i18n';
 import { MaisonMark } from '../../design-system/primitives/Navigation';
 import { AtelierIcon, type AtelierIconName } from '../../design-system/primitives/AtelierIcon';
-const merchantIcons: Record<string, AtelierIconName> = { '/merchant': 'chart', '/merchant/customers': 'account', '/merchant/segments': 'segment', '/merchant/campaigns': 'campaign', '/merchant/support': 'support', '/merchant/settings': 'settings' };
+import { MerchantLocaleProvider, useMerchantLocale } from './MerchantLocale';
+import type { Locale } from '../../lib/i18n';
+const merchantIcons: Record<string, AtelierIconName> = { '/merchant': 'chart', '/merchant/catalog': 'collection', '/merchant/customers': 'account', '/merchant/segments': 'segment', '/merchant/campaigns': 'campaign', '/merchant/support': 'support', '/merchant/settings': 'settings' };
 
 /**
  * FL10 merchant workspace shell: resolves the server-verified merchant
@@ -31,6 +33,7 @@ export function useMerchant(): MerchantContextValue {
 
 const NAV: { href: string; key: MessageKey; permission: Permission }[] = [
   { href: '/merchant', key: 'merchant.nav.dashboard', permission: 'metrics:read' },
+  { href: '/merchant/catalog', key: 'merchant.nav.catalog', permission: 'catalog:read' },
   { href: '/merchant/customers', key: 'merchant.nav.customers', permission: 'customers:read' },
   { href: '/merchant/segments', key: 'merchant.nav.segments', permission: 'segments:read' },
   { href: '/merchant/campaigns', key: 'campaign.nav', permission: 'campaigns:read' },
@@ -41,6 +44,10 @@ const NAV: { href: string; key: MessageKey; permission: Permission }[] = [
 type ShellState = { status: 'loading' } | { status: 'unauthenticated' } | { status: 'error'; condition: MerchantCondition } | { status: 'ready'; workspace: MerchantWorkspace };
 
 export function MerchantShell({ children }: { children: ReactNode }): ReactElement {
+  return <MerchantLocaleProvider><MerchantShellContent>{children}</MerchantShellContent></MerchantLocaleProvider>;
+}
+
+function MerchantShellContent({ children }: { children: ReactNode }): ReactElement {
   const { t } = useCommerceI18n();
   const pathname = usePathname();
   const [state, setState] = useState<ShellState>({ status: 'loading' });
@@ -86,10 +93,17 @@ export function MerchantShell({ children }: { children: ReactNode }): ReactEleme
           </button>
           </nav>
         </aside>
-        <div className="merchant__body col-span-12 lg:col-span-9"><div className="merchant-workspace-top"><span>VAARG · {t("merchant.title")}</span><span><AtelierIcon name="shield" />{t("merchant.role", { role: t(`merchant.role${workspace.role}` as MessageKey) })}</span></div>{children}</div>
+        <div className="merchant__body col-span-12 lg:col-span-9"><div className="merchant-workspace-top"><span>VAARG · {t("merchant.title")}</span><div className="studio-top-actions"><LanguageSelector /><span><AtelierIcon name="shield" />{t("merchant.role", { role: t(`merchant.role${workspace.role}` as MessageKey) })}</span></div></div>{children}</div>
       </div>
     </MerchantContext.Provider>
   );
+}
+
+function LanguageSelector(): ReactElement {
+  const { locale } = useCommerceI18n();
+  const choice = useMerchantLocale();
+  const label = locale === 'fr' ? 'Langue du studio' : locale === 'de' ? 'Studio-Sprache' : 'Studio language';
+  return <label className="studio-language"><span className="sr-only">{label}</span><select aria-label={label} value={locale} onChange={event => choice?.choose(event.target.value as Locale)}><option value="en">EN</option><option value="fr">FR</option><option value="de">DE</option></select></label>;
 }
 
 function MerchantLogin({ onSignedIn }: { onSignedIn: () => void }): ReactElement {
@@ -112,6 +126,7 @@ function MerchantLogin({ onSignedIn }: { onSignedIn: () => void }): ReactElement
     <form className="prefs__card account-form merchant-login" onSubmit={(e) => void submit(e)} data-testid="merchant-login">
       <Link href="/" className="merchant-nav__brand"><MaisonMark /><span>VAARG</span></Link>
       <p className="workspace-nav__eyebrow">{t('merchant.title')}</p>
+      <LanguageSelector />
       <h2>{t('merchant.login.title')}</h2>
       <label>
         {t('merchant.login.email')}
