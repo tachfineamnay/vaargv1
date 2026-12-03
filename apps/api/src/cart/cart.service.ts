@@ -22,8 +22,7 @@ import {
   recordActionProposalRecord,
   createCartApplication,
   createCartReferenceCipher,
-  createShopifyCart,
-  createShopifyRateLimiter,
+  resolveCommerceGateway,
 } from '@vaarg/persistence';
 import type { AuthenticatedToolInvocationContext } from '../intelligence/tool-broker.service.js';
 import { DatabaseClient } from '../infra/database-client.js';
@@ -40,7 +39,7 @@ export class CartService {
   async tenantForHost(host: string, correlationId: string) {
     return this.tenants.resolve(host, correlationId);
   }
-  private application(tenant: TenantContext) {
+  private async application(tenant: TenantContext) {
     const binding = this.tenants.identify(tenant.host);
     const encodedKey = process.env.CART_REFERENCE_KEY;
     const version = process.env.CART_REFERENCE_KEY_VERSION;
@@ -51,8 +50,7 @@ export class CartService {
       binding.language !== tenant.language ||
       binding.currency !== tenant.currency ||
       !encodedKey ||
-      !version ||
-      !process.env[binding.tokenEnv]
+      !version
     )
       return null;
     const key = Buffer.from(encodedKey, 'base64');
@@ -62,21 +60,12 @@ export class CartService {
       !/^[A-Za-z0-9_-]{1,64}$/.test(version)
     )
       return null;
-    const shop = createShopifyCart(
-      {
-        domain: binding.shopifyDomain,
-        token: process.env[binding.tokenEnv],
-        apiVersion: '2026-10',
-      },
-      {
-        expectedCurrency: binding.currency,
-        rateLimiter: createShopifyRateLimiter(this.valkey.getRateClient(), binding.storeId),
-      },
-    );
-    if (shop.status !== 'READY') return null;
+    const gateway = await resolveCommerceGateway(this.database.getPool(), this.valkey.getRateClient(), binding);
+    if (!gateway?.cart) return null;
     return createCartApplication({
       pool: this.database.getPool(),
-      port: shop.port,
+      port: gateway.cart,
+      provider: gateway.provider,
       cipher: createCartReferenceCipher(version, key),
       lineKey: key,
       checkoutHosts: binding.checkoutHosts ?? [],
@@ -87,7 +76,7 @@ export class CartService {
     });
   }
   async get(tenant: TenantContext, session: Pick<VisitorSession, 'sessionId'>) {
-    const application = this.application(tenant);
+    const application = await this.application(tenant);
     if (!application) return cartViewSchema.parse({ status: 'NOT_CONFIGURED' });
     return cartViewSchema.parse(
       await application.getCart({
@@ -104,7 +93,7 @@ export class CartService {
     session: Pick<VisitorSession, 'sessionId'>,
     idempotencyKey: string,
   ) {
-    const application = this.application(tenant);
+    const application = await this.application(tenant);
     if (!application) return cartViewSchema.parse({ status: 'NOT_CONFIGURED' });
     return cartViewSchema.parse(
       await application.ensureCart(
@@ -125,7 +114,7 @@ export class CartService {
     idempotencyKey: string,
     input: CartAddRequest,
   ) {
-    const application = this.application(tenant);
+    const application = await this.application(tenant);
     if (!application) return cartViewSchema.parse({ status: 'NOT_CONFIGURED' });
     return cartViewSchema.parse(
       await application.add(
@@ -147,7 +136,7 @@ export class CartService {
     idempotencyKey: string,
     input: CartChangeRequest,
   ) {
-    const application = this.application(tenant);
+    const application = await this.application(tenant);
     if (!application) return cartViewSchema.parse({ status: 'NOT_CONFIGURED' });
     return cartViewSchema.parse(
       await application.change(
@@ -164,7 +153,7 @@ export class CartService {
     );
   }
   async refresh(tenant: TenantContext, session: Pick<VisitorSession, 'sessionId'>) {
-    const application = this.application(tenant);
+    const application = await this.application(tenant);
     if (!application) return cartViewSchema.parse({ status: 'NOT_CONFIGURED' });
     return cartViewSchema.parse(
       await application.refresh({
@@ -177,7 +166,7 @@ export class CartService {
     );
   }
   async recoverCreation(tenant: TenantContext, session: Pick<VisitorSession, 'sessionId'>) {
-    const application = this.application(tenant);
+    const application = await this.application(tenant);
     if (!application) return cartViewSchema.parse({ status: 'NOT_CONFIGURED' });
     return cartViewSchema.parse(
       await application.recoverCreation({
@@ -194,7 +183,7 @@ export class CartService {
     session: Pick<VisitorSession, 'sessionId'>,
     input: CheckoutRequest,
   ) {
-    const application = this.application(tenant);
+    const application = await this.application(tenant);
     if (!application) return checkoutResultSchema.parse({ status: 'NOT_CONFIGURED' });
     return checkoutResultSchema.parse(
       await application.prepareCheckout(
@@ -215,7 +204,7 @@ export class CartService {
     session: Pick<VisitorSession, 'sessionId'>,
     input: unknown,
   ) {
-    const app = this.application(tenant);
+    const app = await this.application(tenant);
     if (!app) return configurationOptionsSchema.parse({ rules: [] });
     return app.configurationOptions(
       {
@@ -234,7 +223,7 @@ export class CartService {
     key: string,
     input: unknown,
   ) {
-    const app = this.application(tenant);
+    const app = await this.application(tenant);
     if (!app) return cartViewSchema.parse({ status: 'NOT_CONFIGURED' });
     return cartViewSchema.parse(
       await app.configure(

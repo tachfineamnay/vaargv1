@@ -15,3 +15,8 @@ export function verifyShopifyWebhook(body: Uint8Array, signature: string, secret
   const expected = createHmac('sha256', secret).update(body).digest();
   return received.length === expected.length && timingSafeEqual(received, expected);
 }
+
+/** WooCommerce uses the same base64 HMAC-SHA256 over the unmodified body. */
+export function verifyWooCommerceWebhook(body: Uint8Array, signature: string, secret: string): boolean {
+  return verifyShopifyWebhook(body, signature, secret);
+}

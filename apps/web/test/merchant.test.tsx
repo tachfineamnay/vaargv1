@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readMerchantCookie, resolveMerchantRoute } from '../src/lib/merchant-bff';
 import { MerchantShell } from '../src/components/merchant/MerchantShell';
 import { MerchantDashboard } from '../src/components/merchant/MerchantDashboard';
+import { MerchantSettings } from '../src/components/merchant/MerchantSettings';
 import { SupportCaseDetail } from '../src/components/merchant/MerchantSupport';
 import { Customer360View } from '../src/components/merchant/MerchantCustomers';
 import { SegmentWorkspace } from '../src/components/merchant/SegmentWorkspace';
@@ -79,6 +80,7 @@ afterEach(() => {
 describe('FL10 merchant BFF', () => {
   it('forwards only allowlisted routes with validated ids and only the merchant cookie', () => {
     expect(resolveMerchantRoute('GET', ['customers', CUSTOMER])?.apiPath).toBe(`/v1/merchant/customers/${CUSTOMER}`);
+    expect(resolveMerchantRoute('POST', ['settings', 'store'])?.apiPath).toBe('/v1/merchant/settings/store');
     expect(resolveMerchantRoute('POST', ['support', 'cases', CASE, 'notes'])?.apiPath).toBe(`/v1/merchant/support/cases/${CASE}/notes`);
     expect(resolveMerchantRoute('GET', ['customers', '../../internal'])).toBeNull();
     expect(resolveMerchantRoute('GET', ['customers', 'not-a-uuid'])).toBeNull();
@@ -100,6 +102,43 @@ describe('FL10 merchant BFF', () => {
 });
 
 describe('FL10 merchant workspace UI', () => {
+  it('loads and updates store identity through the merchant API', async () => {
+    stub((path, init) => {
+      if (path === '/api/merchant/workspace') return Response.json(workspace('owner', ['settings:read', 'settings:write']));
+      if (path === '/api/merchant/settings/store') return Response.json({ storeId: STORE, name: init?.method === 'POST' ? 'Maison' : 'Original', slug: 'maison', status: 'active' });
+      return undefined;
+    });
+    await render(<MerchantShell><MerchantSettings /></MerchantShell>);
+    const input = container.querySelector<HTMLInputElement>('input[name="name"]');
+    expect(input?.value).toBe('Original');
+    await type(input, 'Maison');
+    await act(async () => { input!.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    await flush();
+    expect(calls.find(c => c.path === '/api/merchant/settings/store' && c.method === 'POST')?.body).toEqual({ name: 'Maison' });
+    expect(container.textContent).toContain('Store details saved.');
+  });
+
+  it('lets the owner revoke and restore a team member without exposing owner controls', async () => {
+    let status = 'active';
+    stub((path, init) => {
+      if (path === '/api/merchant/workspace') return Response.json(workspace('owner', ['settings:read', 'settings:write']));
+      if (path === '/api/merchant/settings/team/manage') return Response.json({ members: [
+        { merchantUserId: USER, displayName: 'Owner', role: 'owner', status: 'active' },
+        { merchantUserId: CUSTOMER, displayName: 'Support', role: 'support', status },
+      ] });
+      if (path === `/api/merchant/settings/team/${CUSTOMER}/status` && init?.method === 'POST') {
+        status = JSON.parse(String(init.body)).status;
+        return Response.json({ merchantUserId: CUSTOMER, status });
+      }
+      return undefined;
+    });
+    await render(<MerchantShell><MerchantSettings /></MerchantShell>);
+    const team = q('settings-team')!;
+    expect(team.querySelectorAll('button')).toHaveLength(1);
+    await click(team.querySelector('button'));
+    expect(calls.find(c => c.path.endsWith(`/${CUSTOMER}/status`))?.body).toEqual({ status: 'revoked' });
+    expect(q('settings-team')?.textContent).toContain('Restore access');
+  });
   it('shows sign-in when unauthenticated, then a permission-filtered navigation per role', async () => {
     let signedIn = false;
     stub((path) => {

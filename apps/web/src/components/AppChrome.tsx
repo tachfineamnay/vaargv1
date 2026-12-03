@@ -14,7 +14,7 @@ import { SITE_CONFIG } from '../lib/site';
 /** Keep the shopper and its conversation mounted across storefront navigation. */
 export function AppChrome({ children, brandName = SITE_CONFIG.name }: { children: ReactNode; brandName?: string }): ReactElement {
   const pathname = usePathname() ?? '';
-  const merchant = pathname === '/merchant' || pathname.startsWith('/merchant/');
+  const merchant = pathname === '/join' || pathname === '/merchant' || pathname.startsWith('/merchant/');
   const shopper = useOptionalPersonalShopper();
   const { t } = useCommerceI18n();
 

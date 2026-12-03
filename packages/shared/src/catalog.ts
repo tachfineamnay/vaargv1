@@ -4,7 +4,7 @@ const image = z.object({ id: z.string().nullable(), url: z.url(), altText: z.str
 const pageInfo = z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() });
 const money = z.object({ amount: z.string().regex(/^\d+(\.\d+)?$/), currencyCode: z.string().regex(/^[A-Z]{3}$/) });
 const variant = z.object({
-  id: z.string().startsWith('gid://shopify/ProductVariant/'),
+  id: z.string().min(1).max(2048),
   title: z.string(),
   availableForSale: z.boolean(),
   price: money,
@@ -21,7 +21,7 @@ const variant = z.object({
 const metafield = z.object({ namespace:z.string(), key:z.string(), type:z.string(), value:z.string() }).nullable();
 export const catalogProductSchema = z.object({
   metafields:z.array(metafield).optional(),
-  id: z.string().startsWith('gid://shopify/Product/'),
+  id: z.string().min(1).max(2048),
   handle: z.string().min(1),
   title: z.string(),
   description: z.string(),
@@ -36,7 +36,7 @@ export const catalogProductSchema = z.object({
   images: z.object({ nodes: z.array(image), pageInfo }),
   media: z.object({ nodes: z.array(z.object({ id: z.string(), mediaContentType: z.enum(['IMAGE','VIDEO','EXTERNAL_VIDEO','MODEL_3D']) }).passthrough()), pageInfo }),
 });
-export const catalogCollectionSchema = z.object({ metafields:z.array(metafield).optional(), id: z.string().startsWith('gid://shopify/Collection/'), handle: z.string().min(1), title: z.string(), description: z.string(), updatedAt: z.iso.datetime(), image: image.nullable(), products: z.object({ nodes: z.array(z.object({ id: z.string().startsWith('gid://shopify/Product/') })), pageInfo }) });
+export const catalogCollectionSchema = z.object({ metafields:z.array(metafield).optional(), id: z.string().min(1).max(2048), handle: z.string().min(1), title: z.string(), description: z.string(), updatedAt: z.iso.datetime(), image: image.nullable(), products: z.object({ nodes: z.array(z.object({ id: z.string().min(1).max(2048) })), pageInfo }) });
 export const catalogItemSchema = z.discriminatedUnion('kind', [z.object({ kind: z.literal('product'), data: catalogProductSchema }), z.object({ kind: z.literal('collection'), data: catalogCollectionSchema })]);
 export const catalogResponseSchema = z.object({ status: z.enum(['NOT_CONFIGURED','NOT_SYNCED','IN_PROGRESS','STALE','FRESH']), completedAt: z.iso.datetime().nullable(), items: z.array(catalogItemSchema), nextCursor: z.string().nullable() });
 export type CatalogResponse = z.infer<typeof catalogResponseSchema>;

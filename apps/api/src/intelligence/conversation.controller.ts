@@ -303,8 +303,6 @@ export class ConversationController {
       country: tenant.country,
       language: tenant.language,
       currency: tenant.currency,
-      shopifyDomain: binding.shopifyDomain,
-      tokenEnv: binding.tokenEnv,
       delegationTicket: ticket,
       idempotencyKey: parsed.data.idempotencyKey,
       correlationId: tenant.correlationId,

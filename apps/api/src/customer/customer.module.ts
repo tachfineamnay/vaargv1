@@ -7,6 +7,7 @@ import { CustomerCoreModule } from './customer-core.module.js';
 import { CustomerAccountController } from './customer-account.controller.js';
 import { CustomerAccountService } from './customer-account.service.js';
 import { ShopifyWebhookController } from './shopify-webhook.controller.js';
+import { WooCommerceWebhookController } from './woocommerce-webhook.controller.js';
 import { CustomerSupportController } from './customer-support.controller.js';
 
 /**
@@ -17,7 +18,7 @@ import { CustomerSupportController } from './customer-support.controller.js';
  */
 @Module({
   imports: [InfraModule, TenantModule, SessionsModule, IntelligenceModule, CustomerCoreModule],
-  controllers: [CustomerAccountController, CustomerSupportController, ShopifyWebhookController],
+  controllers: [CustomerAccountController, CustomerSupportController, ShopifyWebhookController, WooCommerceWebhookController],
   providers: [CustomerAccountService],
 })
 export class CustomerModule {}

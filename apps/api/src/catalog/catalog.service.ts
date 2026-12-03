@@ -37,6 +37,7 @@ import {
   readCatalogStatusV1,
   relatedCatalogProductsV1,
   searchCatalogV1,
+  resolveCommerceGateway,
   type StorefrontBinding,
 } from '@vaarg/persistence';
 import { DatabaseClient } from '../infra/database-client.js';
@@ -87,7 +88,7 @@ export class CatalogService {
     if (!this.bindings.length) return catalogResponseSchema.parse({ status:'NOT_CONFIGURED', completedAt:null, items:[], nextCursor:null });
     const binding = this.tenants.identify(host);
     if (!binding) throw new NotFoundException('Unknown storefront');
-    if (!process.env[binding.tokenEnv]) return catalogResponseSchema.parse({ status:'NOT_CONFIGURED', completedAt:null, items:[], nextCursor:null });
+    if (!await resolveCommerceGateway(this.database.getPool(), this.valkey.getRateClient(), binding)) return catalogResponseSchema.parse({ status:'NOT_CONFIGURED', completedAt:null, items:[], nextCursor:null });
     const response = await import('@vaarg/persistence').then((persistence) => persistence.readCatalogProjection(this.database.getPool(), { storeId: binding.storeId, country: binding.country, language: binding.language }, { ...parsed.data, kind, maxAgeMs: FRESHNESS_MAX_AGE_MS, ...(handle ? { handle } : {}) }));
     if (response.items.some(item => item.kind === 'product' && item.data.variants.nodes.some(variant => variant.price.currencyCode !== binding.currency))) throw new ServiceUnavailableException('Catalog market mismatch');
     return catalogResponseSchema.parse(response);
@@ -142,7 +143,7 @@ export class CatalogService {
   private async v1Context(host: unknown, correlationId: string): Promise<{ tenant: TenantContext; binding: StorefrontBinding | null; configured: boolean }> {
     const tenant = await this.tenants.resolve(host, correlationId);
     const binding = this.tenants.identify(host) ?? null;
-    const configured = !!binding && !!process.env[binding.tokenEnv];
+    const configured = !!binding && !!await resolveCommerceGateway(this.database.getPool(), this.valkey.getRateClient(), binding);
     return { tenant, binding, configured };
   }
 

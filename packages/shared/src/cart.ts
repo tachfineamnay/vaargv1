@@ -10,9 +10,11 @@ const money = z.strictObject({
     .max(64),
   currencyCode: z.string().regex(/^[A-Z]{3}$/),
 });
+const productId = z.string().regex(/^(?:gid:\/\/shopify\/Product\/\d+|woo:\/\/product\/[1-9]\d*)$/);
+const variantId = z.string().regex(/^(?:gid:\/\/shopify\/ProductVariant\/\d+|woo:\/\/variant\/[1-9]\d*)$/);
 export const cartAddRequestSchema = z.strictObject({
-  productId: z.string().regex(/^gid:\/\/shopify\/Product\/\d+$/),
-  variantId: z.string().regex(/^gid:\/\/shopify\/ProductVariant\/\d+$/),
+  productId,
+  variantId,
   quantity: z.number().int().min(1).max(999),
   expectedPrice: money,
   expectedVersion: z.number().int().nonnegative().safe().optional(),
@@ -20,8 +22,8 @@ export const cartAddRequestSchema = z.strictObject({
 export type CartAddRequest = z.infer<typeof cartAddRequestSchema>;
 const line = z.strictObject({
   lineRef: z.string().regex(/^[a-f0-9]{64}$/),
-  productId: z.string().regex(/^gid:\/\/shopify\/Product\/\d+$/),
-  variantId: z.string().regex(/^gid:\/\/shopify\/ProductVariant\/\d+$/),
+  productId,
+  variantId,
   title: z.string().max(512),
   variantTitle: z.string().max(512),
   handle: z.string().regex(/^[a-z0-9][a-z0-9-]{0,254}$/),

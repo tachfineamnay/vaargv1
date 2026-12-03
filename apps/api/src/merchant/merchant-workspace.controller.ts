@@ -1,5 +1,7 @@
-import { Body, Controller, Get, Header, Inject, Logger, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { randomBytes } from 'node:crypto';
+import { BadRequestException, Body, ConflictException, Controller, Get, Header, Inject, Logger, Param, Post, Query, Req, ServiceUnavailableException, UseGuards } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
+import { z } from 'zod';
 import {
   buildCrmConcurrencyKey,
   merchantPolicyListResponseSchema,
@@ -20,6 +22,8 @@ import {
   listCustomers,
   listMerchantPolicies,
   listMerchantTeam,
+  manageMerchantTeam,
+  setMerchantTeamStatus,
   listSegments,
   listSupportInbox,
   merchantCreateSupportCase,
@@ -27,6 +31,8 @@ import {
   previewSegment,
   readCustomer360,
   readMerchantDashboard,
+  readMerchantStore,
+  updateMerchantStore,
   readMerchantSupportCase,
   readSegment,
   resolveWebhookSecret,
@@ -36,6 +42,17 @@ import {
   transitionSupportCase,
   updateSupportCase,
   verifyMerchantPolicy,
+  loadCommerceCredentialVault,
+  saveShopifyStorefront,
+  readShopifyStorefront,
+  disconnectShopifyStorefront,
+  saveWooCommerceCredentials,
+  readWooCommerceCredentials,
+  readWooCommercePage,
+  normalizeWooCommerceWebsite,
+  disconnectWooCommerce,
+  getCommerceIntegration,
+  putCommerceCredential,
 } from '@vaarg/persistence';
 import { MerchantAuthGuard } from '../identity/merchant-auth.guard.js';
 import { PermissionsGuard, RequirePermissions } from '../identity/permissions.guard.js';
@@ -43,6 +60,7 @@ import { DatabaseClient } from '../infra/database-client.js';
 import { CustomerContextService } from '../customer/customer-context.service.js';
 import { WORKFLOW_ORCHESTRATION_PORT } from '../intelligence/intelligence.tokens.js';
 import { assertMerchantMutation, handle, principalOf, uuidParam } from './merchant-http.js';
+import { TenantContextResolver } from '../tenant/tenant-context.resolver.js';
 
 /**
  * FL10 merchant workspace API (`/v1/merchant/*`). Separate auth plane from
@@ -61,10 +79,150 @@ export class MerchantWorkspaceController {
     @Inject(DatabaseClient) private readonly database: DatabaseClient,
     @Inject(CustomerContextService) private readonly customers: CustomerContextService,
     @Inject(WORKFLOW_ORCHESTRATION_PORT) private readonly workflows: WorkflowOrchestrationPort,
+    @Inject(TenantContextResolver) private readonly tenants: TenantContextResolver,
   ) {}
 
   private pool() {
     return this.database.getPool();
+  }
+
+  @Get('settings/woocommerce')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('settings:read')
+  async wooSettings(@Req() request: FastifyRequest) {
+    const { principal } = principalOf(request);
+    const vault = loadCommerceCredentialVault();
+    if (!vault) return { status: 'VAULT_NOT_CONFIGURED' };
+    const record = await readWooCommerceCredentials(this.pool(), vault, principal.storeId);
+    return record ? { status: 'CONFIGURED', website: record.website } : { status: 'NOT_CONFIGURED' };
+  }
+
+  @Post('settings/woocommerce')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('settings:write')
+  async saveWooSettings(@Req() request: FastifyRequest, @Body() body: unknown) {
+    assertMerchantMutation(request);
+    const { principal } = principalOf(request);
+    const input = z.strictObject({ website: z.string().max(2048), consumerKey: z.string().regex(/^ck_[A-Za-z0-9]+$/).max(256), consumerSecret: z.string().regex(/^cs_[A-Za-z0-9]+$/).max(256) }).safeParse(body);
+    if (!input.success) throw new BadRequestException('Invalid WooCommerce configuration');
+    try { normalizeWooCommerceWebsite(input.data.website); } catch { throw new BadRequestException('Invalid WooCommerce website'); }
+    const vault = loadCommerceCredentialVault();
+    if (!vault) throw new ServiceUnavailableException('Commerce vault is not configured');
+    try {
+      await saveWooCommerceCredentials(this.pool(), vault, principal.storeId, input.data.website, input.data.consumerKey, input.data.consumerSecret);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'COMMERCE_PROVIDER_ALREADY_ACTIVE') throw new ConflictException('Disconnect the active commerce provider first');
+      throw error;
+    }
+    return { status: 'CONFIGURED' };
+  }
+
+  @Post('settings/woocommerce/verify')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('settings:write')
+  async verifyWooSettings(@Req() request: FastifyRequest) {
+    assertMerchantMutation(request);
+    const { principal } = principalOf(request);
+    const vault = loadCommerceCredentialVault();
+    if (!vault) throw new ServiceUnavailableException('Commerce vault is not configured');
+    const record = await readWooCommerceCredentials(this.pool(), vault, principal.storeId);
+    if (!record) return { status: 'NOT_CONFIGURED' };
+    try {
+      await readWooCommercePage(record, 'products', 1, 1);
+      return { status: 'CONNECTED', productsRead: true };
+    } catch { return { status: 'CONNECTION_FAILED' }; }
+  }
+
+  @Post('settings/woocommerce/webhook-secret')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('settings:write')
+  async rotateWooWebhookSecret(@Req() request: FastifyRequest) {
+    assertMerchantMutation(request);
+    const { principal } = principalOf(request);
+    const vault = loadCommerceCredentialVault();
+    if (!vault) throw new ServiceUnavailableException('Commerce vault is not configured');
+    const integration = await getCommerceIntegration(this.pool(), principal.storeId, 'woocommerce');
+    if (!integration?.enabled) throw new ConflictException('WooCommerce is not configured');
+    const secret = randomBytes(32).toString('base64url');
+    await putCommerceCredential(this.pool(), vault, principal.storeId, 'woocommerce', 'webhook_secret', secret);
+    return { secret, path: `/v1/webhooks/woocommerce/${principal.storeId}` };
+  }
+
+  @Post('settings/woocommerce/disconnect')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('settings:write')
+  async disconnectWooSettings(@Req() request: FastifyRequest) {
+    assertMerchantMutation(request);
+    const { principal } = principalOf(request);
+    const disconnected = await disconnectWooCommerce(this.pool(), principal.storeId);
+    return { status: disconnected ? 'DISCONNECTED' : 'NOT_CONFIGURED' };
+  }
+
+  @Get('settings/shopify')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('settings:read')
+  async shopifySettings(@Req() request: FastifyRequest) {
+    const { principal } = principalOf(request);
+    const vault = loadCommerceCredentialVault();
+    if (!vault) return { status: 'VAULT_NOT_CONFIGURED' };
+    const record = await readShopifyStorefront(this.pool(), vault, principal.storeId);
+    return record ? { status: record.enabled ? 'CONFIGURED' : 'DISCONNECTED', domain: record.domain, storefrontTokenType: record.storefrontTokenType } : { status: 'NOT_CONFIGURED' };
+  }
+
+  @Post('settings/shopify')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('settings:write')
+  async saveShopifySettings(@Req() request: FastifyRequest, @Body() body: unknown) {
+    assertMerchantMutation(request);
+    const { principal, tenant } = principalOf(request);
+    const input = z.strictObject({ domain: z.string().regex(/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/), storefrontTokenType: z.enum(['public', 'private']), storefrontToken: z.string().min(1).max(4096).regex(/^[^\s]+$/) }).safeParse(body);
+    if (!input.success) throw new BadRequestException('Invalid Shopify configuration');
+    const binding = this.tenants.identify(tenant.host);
+    if (!binding || binding.storeId !== principal.storeId || binding.shopifyDomain !== input.data.domain) throw new BadRequestException('Shop domain does not match this storefront');
+    const vault = loadCommerceCredentialVault();
+    if (!vault) throw new ServiceUnavailableException('Commerce vault is not configured');
+    try {
+      await saveShopifyStorefront(this.pool(), vault, principal.storeId, input.data.domain, input.data.storefrontTokenType, input.data.storefrontToken);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'COMMERCE_PROVIDER_ALREADY_ACTIVE') throw new ConflictException('Disconnect the active commerce provider first');
+      throw error;
+    }
+    return { status: 'CONFIGURED' };
+  }
+
+  @Post('settings/shopify/verify')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('settings:write')
+  async verifyShopifySettings(@Req() request: FastifyRequest) {
+    assertMerchantMutation(request);
+    const { principal } = principalOf(request);
+    const vault = loadCommerceCredentialVault();
+    if (!vault) throw new ServiceUnavailableException('Commerce vault is not configured');
+    const record = await readShopifyStorefront(this.pool(), vault, principal.storeId);
+    if (!record?.enabled) return { status: 'NOT_CONFIGURED' };
+    try {
+      const response = await fetch(`https://${record.domain}/api/2026-10/graphql.json`, {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
+        headers: { 'content-type': 'application/json', [record.storefrontTokenType === 'private' ? 'Shopify-Storefront-Private-Token' : 'X-Shopify-Storefront-Access-Token']: record.token },
+        body: JSON.stringify({ query: '{ shop { name } }' }),
+      });
+      if (!response.ok || response.headers.get('x-shopify-api-version') !== '2026-10') return { status: 'CONNECTION_FAILED' };
+      const result = z.object({ data: z.object({ shop: z.object({ name: z.string().min(1) }) }), errors: z.array(z.unknown()).max(0).optional() }).safeParse(await response.json());
+      return { status: result.success ? 'CONNECTED' : 'CONNECTION_FAILED' };
+    } catch { return { status: 'CONNECTION_FAILED' }; }
+  }
+
+  @Post('settings/shopify/disconnect')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('settings:write')
+  async disconnectShopify(@Req() request: FastifyRequest) {
+    assertMerchantMutation(request);
+    const { principal } = principalOf(request);
+    const vault = loadCommerceCredentialVault();
+    if (!vault) throw new ServiceUnavailableException('Commerce vault is not configured');
+    if (!await readShopifyStorefront(this.pool(), vault, principal.storeId)) throw new BadRequestException('Shopify integration is not merchant configured');
+    await disconnectShopifyStorefront(this.pool(), principal.storeId);
+    return { status: 'DISCONNECTED' };
   }
 
   @Get('workspace')
@@ -293,6 +451,23 @@ export class MerchantWorkspaceController {
 
   // -------------------------------------------------------------- settings
 
+  @Get('settings/store')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('settings:read')
+  store(@Req() request: FastifyRequest) {
+    const { principal } = principalOf(request);
+    return handle(() => readMerchantStore(this.pool(), principal));
+  }
+
+  @Post('settings/store')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('settings:write')
+  updateStore(@Req() request: FastifyRequest, @Body() body: unknown) {
+    assertMerchantMutation(request);
+    const { principal } = principalOf(request);
+    return handle(() => updateMerchantStore(this.pool(), principal, body));
+  }
+
   @Get('settings')
   @Header('Cache-Control', 'private, no-store')
   @RequirePermissions('settings:read')
@@ -323,6 +498,23 @@ export class MerchantWorkspaceController {
   team(@Req() request: FastifyRequest) {
     const { principal } = principalOf(request);
     return handle(() => listMerchantTeam(this.pool(), principal, principal.storeId));
+  }
+
+  @Get('settings/team/manage')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('settings:write')
+  manageTeam(@Req() request: FastifyRequest) {
+    const { principal } = principalOf(request);
+    return handle(() => manageMerchantTeam(this.pool(), principal));
+  }
+
+  @Post('settings/team/:merchantUserId/status')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('settings:write')
+  setTeamStatus(@Param('merchantUserId') memberId: string, @Body() body: unknown, @Req() request: FastifyRequest) {
+    assertMerchantMutation(request);
+    const { principal } = principalOf(request);
+    return handle(() => setMerchantTeamStatus(this.pool(), principal, uuidParam(memberId), body));
   }
 
   @Get('settings/policies')

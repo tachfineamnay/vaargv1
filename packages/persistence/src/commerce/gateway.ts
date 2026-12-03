@@ -1,0 +1,50 @@
+import type { Pool } from 'pg';
+import { createShopifyCommerce } from './shopify.js';
+import { createShopifyCart } from './shopify-cart.js';
+import { createShopifyRateLimiter, type RateLimitClient } from './rate-limit.js';
+import { listCommerceIntegrations, loadCommerceCredentialVault, readWooCommerceCredentials, resolveShopifyStorefront, type CommerceProvider } from './integration-config.js';
+import { createWooCommerceCatalog } from './woo-catalog.js';
+import type { StorefrontBinding } from './store-config.js';
+import type { CatalogPort, CartPort, CheckoutPort } from './contracts.js';
+
+/** Provider factories own credential resolution and adapter construction. */
+export type CommerceGatewayFactory = (binding: StorefrontBinding) => Promise<CommerceGatewayConnection | null>;
+export type CommerceGatewayConnection = {
+  provider: CommerceProvider;
+  capabilities: { catalog: boolean; cart: boolean; checkout: boolean };
+  catalog: CatalogPort | null;
+  cart: CartPort | null;
+  checkout: CheckoutPort | null;
+};
+
+export async function resolveCommerceGateway(pool: Pool, rateClient: RateLimitClient, binding: StorefrontBinding, env: NodeJS.ProcessEnv = process.env, factories: Partial<Record<CommerceProvider, CommerceGatewayFactory>> = {}): Promise<CommerceGatewayConnection | null> {
+  const integrations = await listCommerceIntegrations(pool, binding.storeId);
+  const enabled = integrations.filter(item => item.enabled);
+  if (enabled.length > 1) throw new Error('MULTIPLE_ACTIVE_COMMERCE_INTEGRATIONS');
+  const provider = enabled[0]?.provider ?? (integrations.some(item => item.provider === 'shopify') ? null : 'shopify');
+  if (!provider) return null;
+  const factory = factories[provider];
+  if (factory) {
+    const connection = await factory(binding);
+    if (connection && connection.provider !== provider) throw new Error('COMMERCE_PROVIDER_MISMATCH');
+    return connection;
+  }
+  if (provider === 'woocommerce') {
+    const vault = loadCommerceCredentialVault(env);
+    if (!vault) throw new Error('COMMERCE_VAULT_NOT_CONFIGURED');
+    const credentials = await readWooCommerceCredentials(pool, vault, binding.storeId);
+    if (!credentials) return null;
+    const catalog = createWooCommerceCatalog(credentials, binding);
+    return { provider, capabilities: { catalog: true, cart: false, checkout: false }, catalog, cart: null, checkout: null };
+  }
+  if (integrations.some(item => item.provider === 'shopify') && !loadCommerceCredentialVault(env)) throw new Error('COMMERCE_VAULT_NOT_CONFIGURED');
+  const storefront = await resolveShopifyStorefront(pool, binding, env);
+  if (!storefront) return null;
+  const limiter = createShopifyRateLimiter(rateClient, binding.storeId);
+  const catalog = createShopifyCommerce({ domain: storefront.domain, token: storefront.token, tokenType: storefront.storefrontTokenType, apiVersion: '2026-10' }, { expectedCurrency: binding.currency, rateLimiter: limiter, ...(binding.metafields ? { metafields: binding.metafields } : {}) });
+  // Private Storefront cart calls require a trusted buyer IP.
+  const cart = storefront.storefrontTokenType === 'public' ? createShopifyCart({ domain: storefront.domain, token: storefront.token, apiVersion: '2026-10' }, { expectedCurrency: binding.currency, rateLimiter: limiter }) : null;
+  const catalogPort = catalog.status === 'READY' ? catalog.port : null;
+  const cartPort = cart?.status === 'READY' ? cart.port : null;
+  return { provider, capabilities: { catalog: !!catalogPort, cart: !!cartPort, checkout: !!cartPort }, catalog: catalogPort, cart: cartPort, checkout: cartPort };
+}

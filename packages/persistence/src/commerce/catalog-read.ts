@@ -68,11 +68,11 @@ async function freshness(client: PoolClient, scope: CatalogReadScope, maxAgeMs: 
 
 /** Exact decimal formatting: trim to the smallest exact representation, min 2dp. */
 function formatAmount(value: string): string {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric) || numeric < 0) throw new Error('INVALID_AMOUNT');
-  const trimmed = numeric.toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
-  const [whole = '0', decimals = ''] = trimmed.split('.');
-  return `${whole}.${(decimals + '00').slice(0, Math.max(2, decimals.length))}`;
+  if (!/^\d{1,14}(?:\.\d{1,6})?$/.test(value)) throw new Error('INVALID_AMOUNT');
+  const [integer = '0', fractional = ''] = value.split('.');
+  const whole = integer.replace(/^0+(?=\d)/, '');
+  const decimals = fractional.replace(/0+$/, '').padEnd(2, '0');
+  return `${whole}.${decimals}`;
 }
 
 /** Bounded, deterministic cursor: base64url JSON, schema-validated on decode. */

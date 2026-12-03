@@ -64,8 +64,9 @@ export const catalogSyncWorkflowInputSchema = z
     country: z.string().length(2),
     language: z.string().min(2).max(10),
     currency: z.string().length(3),
-    shopifyDomain: z.string().min(3).max(255),
-    tokenEnv: z.string().min(1).max(120),
+    // Accepted for already queued workflows; provider configuration is resolved at execution.
+    shopifyDomain: z.string().min(3).max(255).optional(),
+    tokenEnv: z.string().min(1).max(120).optional(),
     delegationTicket: z.string().min(16).max(4_096),
     initiateNewSweep: z.boolean().default(false),
     /** Original catalog generation this run/continuation is bound to. */

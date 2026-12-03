@@ -1,5 +1,6 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  agentRules: false,
   reactStrictMode: true,
   output: 'standalone',
   poweredByHeader: false,
@@ -18,6 +19,7 @@ const nextConfig = {
       { source: '/account/:path*', headers: privateHeaders },
       { source: '/merchant', headers: privateHeaders },
       { source: '/merchant/:path*', headers: privateHeaders },
+      { source: '/join', headers: privateHeaders },
     ];
   },
 };

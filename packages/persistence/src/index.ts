@@ -3,6 +3,7 @@ export * from './schema/index.js';
 export * from './db/client.js';
 export * from './db/migrate.js';
 export * from './auth/passwords.js';
+export * from './merchant/invitations.js';
 export * from './auth/merchant-auth.js';
 export * from './sessions/visitor-sessions.js';
 export * from './sessions/valkey/session-store.js';
@@ -71,6 +72,7 @@ export * from './merchant/segments.js';
 export * from './merchant/support.js';
 export * from './merchant/policies.js';
 export * from './merchant/team.js';
+export * from './merchant/store.js';
 
 // FL11 — marketing campaigns, durable dispatch, unsubscribe and delivery events.
 export * from './marketing/config.js';
@@ -83,3 +85,15 @@ export * from './marketing/prepare.js';
 export * from './marketing/unsubscribe.js';
 export * from './marketing/events.js';
 export * from './marketing/email-render.js';
+
+export * from './commerce/integration-config.js';
+export * from './commerce/woocommerce.js';
+export * from './commerce/woo-store-cart.js';
+
+export * from './commerce/gateway.js';
+export type { CatalogPort, CartPort, CheckoutPort, CommerceCart, CommerceCartLine, CommerceVariant, CommerceMoney, CommerceMutation } from './commerce/contracts.js';
+export * from './commerce/identifiers.js';
+export { productSchema as canonicalProductSchema, variantSchema as canonicalVariantSchema, collectionSchema as canonicalCollectionSchema } from './commerce/contracts.js';
+export type { Product as CanonicalProduct, Variant as CanonicalVariant, Collection as CanonicalCollection } from './commerce/contracts.js';
+export * from './merchant/storefront.js';
+export * from './commerce/woo-webhook.js';

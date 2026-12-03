@@ -5,6 +5,8 @@ import { IdentityModule } from '../identity/identity.module.js';
 import { IntelligenceModule } from '../intelligence/intelligence.module.js';
 import { CustomerCoreModule } from '../customer/customer-core.module.js';
 import { MerchantWorkspaceController } from './merchant-workspace.controller.js';
+import { MerchantInvitationsController } from './merchant-invitations.controller.js';
+import { MerchantStorefrontController, PublicStorefrontController } from './storefront.controller.js';
 
 /**
  * FL10 merchant workspace boundary: CRM, dashboard, segmentation, support
@@ -13,6 +15,6 @@ import { MerchantWorkspaceController } from './merchant-workspace.controller.js'
  */
 @Module({
   imports: [InfraModule, TenantModule, IdentityModule, IntelligenceModule, CustomerCoreModule],
-  controllers: [MerchantWorkspaceController],
+  controllers: [MerchantWorkspaceController, MerchantStorefrontController, PublicStorefrontController, MerchantInvitationsController],
 })
 export class MerchantModule {}

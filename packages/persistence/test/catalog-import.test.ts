@@ -21,6 +21,7 @@ run('catalog projection on isolated PostgreSQL', () => {
     admin = new Pool({ connectionString: url });
     await admin.query("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='vaarg_app') THEN CREATE ROLE vaarg_app NOLOGIN NOSUPERUSER NOBYPASSRLS; END IF; END $$");
     await admin.query('CREATE TABLE IF NOT EXISTS stores(store_id uuid PRIMARY KEY)');
+    await admin.query('GRANT SELECT, UPDATE ON stores TO vaarg_app');
     await admin.query('INSERT INTO stores(store_id) VALUES ($1),($2)', [a, b]);
     const existing = await admin.query("SELECT to_regclass('public.catalog_imports') AS name");
     if (!existing.rows[0].name) await admin.query(await readFile('migrations/0002_catalog.sql', 'utf8'));
@@ -31,12 +32,57 @@ run('catalog projection on isolated PostgreSQL', () => {
     await admin.query('CREATE EXTENSION IF NOT EXISTS pg_trgm');
     const normalized = await admin.query("SELECT to_regclass('public.catalog_products') AS name");
     if (!normalized.rows[0].name) await admin.query(await readFile('migrations/0010_catalog_normalized.sql', 'utf8'));
+    const integrations = await admin.query("SELECT to_regclass('public.commerce_integrations') AS name");
+    if (!integrations.rows[0].name) await admin.query(await readFile('migrations/0031_commerce_integrations.sql', 'utf8'));
+    const identifiers = await admin.query("SELECT to_regclass('public.commerce_external_identifiers') AS name");
+    if (!identifiers.rows[0].name) await admin.query(await readFile('migrations/0032_commerce_identifiers.sql', 'utf8'));
+    const provider = await admin.query("SELECT 1 FROM information_schema.columns WHERE table_name='catalog_imports' AND column_name='provider'");
+    if (!provider.rowCount) await admin.query(await readFile('migrations/0033_commerce_catalog_provider.sql', 'utf8'));
     await admin.query(`CREATE ROLE ${role} LOGIN INHERIT PASSWORD 'synthetic_test_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`);
     await admin.query(`GRANT vaarg_app TO ${role}`);
     const appUrl = new URL(url); appUrl.username = role; appUrl.password = 'synthetic_test_password';
     app = new Pool({ connectionString: appUrl.toString() });
   });
   afterAll(async () => { await app?.end(); if (admin) { await admin.query(`DROP ROLE IF EXISTS ${role}`); await admin.end(); } });
+  it('does not resume a catalog cursor or replay a receipt with another provider', async () => {
+    const storeId = randomUUID();
+    await admin.query('INSERT INTO stores(store_id) VALUES ($1)', [storeId]);
+    const scope = { ...input, storeId };
+    const jobId = randomUUID();
+    const port: CommercePort = {
+      products: async () => ({ items: [], nextCursor: 'page-2' }),
+      collections: async () => ({ items: [], nextCursor: null }),
+    };
+    const shopifyGeneration = await startCatalogSweep(app, scope, jobId, 'shopify');
+    await importCatalogPage(app, port, scope, undefined, undefined, shopifyGeneration, 'shopify');
+    await expect(importCatalogPage(app, port, scope, undefined, undefined, shopifyGeneration, 'woocommerce')).rejects.toThrow('CATALOG_PROVIDER_MISMATCH');
+    await expect(startCatalogSweep(app, scope, jobId, 'woocommerce')).rejects.toThrow('CATALOG_JOB_CONFLICT');
+    await admin.query("INSERT INTO commerce_integrations (store_id,provider,enabled) VALUES ($1,'woocommerce',true)", [storeId]);
+    const wooGeneration = await startCatalogSweep(app, scope, undefined, 'woocommerce');
+    expect(wooGeneration).not.toBe(shopifyGeneration);
+    await expect(importCatalogPage(app, port, scope, undefined, undefined, shopifyGeneration, 'shopify')).rejects.toThrow('CATALOG_GENERATION_MISMATCH');
+    expect((await importCatalogPage(app, port, scope, undefined, undefined, wooGeneration, 'woocommerce')).cursor).toBe('page-2');
+  });
+  it('refuses to publish an old provider page after the integration changes during fetch', async () => {
+    const storeId = randomUUID();
+    await admin.query('INSERT INTO stores(store_id) VALUES ($1)', [storeId]);
+    const scope = { ...input, storeId };
+    let release!: () => void;
+    let started!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const fetching = new Promise<void>(resolve => { started = resolve; });
+    const port: CommercePort = {
+      products: async () => { started(); await pending; return { items: [product], nextCursor: null }; },
+      collections: async () => ({ items: [], nextCursor: null }),
+    };
+    const generation = await startCatalogSweep(app, scope);
+    const result = importCatalogPage(app, port, scope, undefined, undefined, generation);
+    await fetching;
+    await admin.query("INSERT INTO commerce_integrations (store_id,provider,enabled) VALUES ($1,'woocommerce',true)", [storeId]);
+    release();
+    await expect(result).rejects.toThrow('CATALOG_PROVIDER_MISMATCH');
+    expect((await admin.query('SELECT 1 FROM catalog_projection WHERE store_id=$1', [storeId])).rowCount).toBe(0);
+  });
   it('commits cursors, resumes failed pages, reconciles absence and enforces RLS', async () => {
     let fail = true;
     const products = vi.fn<CommercePort['products']>(async (_ctx, cursor) => {

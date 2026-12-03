@@ -22,6 +22,7 @@ import {
   type SegmentGroup,
 } from '@vaarg/shared';
 import { StorefrontError, storefrontErrorFromResponse } from './errors';
+import { z } from 'zod';
 
 /**
  * Browser client for the FL10 merchant BFF (`/api/merchant/*`). Same-origin
@@ -117,7 +118,20 @@ export const assignSupportCase = (id: string, assigneeMerchantUserId: string | n
 export const updateSupportCase = (id: string, patch: { priority?: string; category?: string }, expectedVersion: number) => caseAction(id, 'update', { ...patch, expectedVersion });
 
 export const getSettings = () => get('settings', (raw) => merchantSettingsResponseSchema.parse(raw));
+const merchantStoreSchema = z.object({ storeId: z.string().uuid(), name: z.string(), slug: z.string(), status: z.enum(['active', 'suspended', 'archived']) });
+export const getMerchantStore = () => get('settings/store', raw => merchantStoreSchema.parse(raw));
+export const updateMerchantStore = (name: string) => post('settings/store', { name }, raw => merchantStoreSchema.parse(raw));
+const integrationStatusSchema = z.object({ status: z.enum(['CONFIGURED', 'NOT_CONFIGURED', 'VAULT_NOT_CONFIGURED', 'DISCONNECTED']), domain: z.string().optional(), website: z.string().optional(), storefrontTokenType: z.enum(['public', 'private']).optional() });
+const integrationActionSchema = z.object({ status: z.enum(['CONFIGURED', 'CONNECTED', 'CONNECTION_FAILED', 'NOT_CONFIGURED', 'DISCONNECTED']) });
+export const getIntegration = (provider: 'shopify' | 'woocommerce') => get(`settings/${provider}`, raw => integrationStatusSchema.parse(raw));
+export const saveIntegration = (provider: 'shopify' | 'woocommerce', body: unknown) => post(`settings/${provider}`, body, raw => integrationActionSchema.parse(raw));
+export const verifyIntegration = (provider: 'shopify' | 'woocommerce') => post(`settings/${provider}/verify`, {}, raw => integrationActionSchema.parse(raw));
+export const disconnectShopify = () => post('settings/shopify/disconnect', {}, raw => integrationActionSchema.parse(raw));
+export const disconnectWooCommerce = () => post('settings/woocommerce/disconnect', {}, raw => integrationActionSchema.parse(raw));
 export const getTeam = () => get('settings/team', (raw) => merchantTeamResponseSchema.parse(raw));
+const manageableTeamSchema = z.object({ members: z.array(z.object({ merchantUserId: z.string().uuid(), displayName: z.string().nullable(), role: z.enum(['owner', 'marketing', 'support']), status: z.enum(['active', 'revoked']) })) });
+export const getManageableTeam = () => get('settings/team/manage', raw => manageableTeamSchema.parse(raw));
+export const setTeamMemberStatus = (id: string, status: 'active' | 'revoked') => post(`settings/team/${encodeURIComponent(id)}/status`, { status }, raw => z.object({ merchantUserId: z.string().uuid(), status: z.enum(['active', 'revoked']) }).parse(raw));
 export const listPolicies = () => get('settings/policies', (raw) => merchantPolicyListResponseSchema.parse(raw));
 export const draftPolicy = (input: { kind: string; locale: string; title: string; body: string }) => post('settings/policies', input, (raw) => merchantPolicySchema.parse(raw));
 export const verifyPolicy = (id: string, expectedVersion: number) => post(`settings/policies/${encodeURIComponent(id)}/verify`, { expectedVersion }, (raw) => merchantPolicySchema.parse(raw));

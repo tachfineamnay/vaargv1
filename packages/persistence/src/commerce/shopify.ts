@@ -2,24 +2,20 @@ import { z } from 'zod';
 import type { ShopifyRateLimiter } from './rate-limit.js';
 
 const contextSchema = z.object({ country: z.string().regex(/^[A-Z]{2}$/), language: z.string().regex(/^[A-Z]{2,3}$/) });
-const configSchema = z.object({ domain: z.string().regex(/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/), token: z.string().min(1), apiVersion: z.enum(['2026-10']) });
-const pageInfoSchema = z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }).refine((p) => !p.hasNextPage || !!p.endCursor);
-const imageSchema = z.object({ id: z.string().nullable(), url: z.url().refine((value) => new URL(value).protocol === 'https:'), altText: z.string().nullable() });
-const moneySchema = z.object({ amount: z.string().regex(/^\d+(\.\d+)?$/), currencyCode: z.string().regex(/^[A-Z]{3}$/) });
-export const variantSchema = z.object({ id: z.string().startsWith('gid://shopify/ProductVariant/'), title: z.string(), availableForSale: z.boolean(), price: moneySchema, selectedOptions: z.array(z.object({ name: z.string(), value: z.string() })), sku: z.string().max(255).nullable().optional(), position: z.number().int().min(0).optional(), compareAtPrice: moneySchema.nullable().optional(), image: imageSchema.nullable().optional(), quantityAvailable: z.number().int().min(0).nullable().optional(), currentlyNotInStock: z.boolean().optional() });
-const mediaSourceSchema = z.object({ url: z.url().refine((value) => new URL(value).protocol === 'https:'), mimeType: z.string(), format: z.string() });
-const mediaBase = { id: z.string(), mediaContentType: z.enum(['IMAGE', 'VIDEO', 'EXTERNAL_VIDEO', 'MODEL_3D']), alt: z.string().nullable(), previewImage: imageSchema.nullable() };
-const mediaSchema = z.discriminatedUnion('__typename', [
-  z.object({ ...mediaBase, __typename: z.literal('MediaImage'), image: imageSchema.nullable() }),
-  z.object({ ...mediaBase, __typename: z.literal('ExternalVideo'), originUrl: z.url().refine((value) => new URL(value).protocol === 'https:') }),
-  z.object({ ...mediaBase, __typename: z.literal('Video'), sources: z.array(mediaSourceSchema) }),
-  z.object({ ...mediaBase, __typename: z.literal('Model3d'), sources: z.array(mediaSourceSchema) }),
-]);
-const metafieldSchema = z.object({ namespace: z.string(), key: z.string(), type: z.string(), value: z.string() }).nullable();
+const configSchema = z.object({ domain: z.string().regex(/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/), token: z.string().min(1), tokenType: z.enum(['public', 'private']).default('public'), apiVersion: z.enum(['2026-10']) });
+import { pageInfoSchema, imageSchema, mediaSchema, variantSchema as canonicalVariantSchema, productSchema as canonicalProductSchema, collectionSchema as canonicalCollectionSchema } from './contracts.js';
+
+export const variantSchema = canonicalVariantSchema.extend({ id: z.string().startsWith('gid://shopify/ProductVariant/') });
 const metafieldIdentifiersSchema = z.array(z.strictObject({ namespace: z.string().min(1).max(255), key: z.string().min(1).max(255) })).max(50);
-export const productSchema = z.object({ metafields: z.array(metafieldSchema).optional(), id: z.string().startsWith('gid://shopify/Product/'), handle: z.string(), title: z.string(), description: z.string(), productType: z.string(), vendor: z.string(), tags: z.array(z.string()), options: z.array(z.object({ id: z.string(), name: z.string(), optionValues: z.array(z.object({ id: z.string(), name: z.string() })) })).optional(), updatedAt: z.iso.datetime(), publishedAt: z.iso.datetime().optional(), availableForSale: z.boolean(), variants: z.object({ nodes: z.array(variantSchema), pageInfo: pageInfoSchema }), images: z.object({ nodes: z.array(imageSchema), pageInfo: pageInfoSchema }), media: z.object({ nodes: z.array(mediaSchema), pageInfo: pageInfoSchema }) });
+export const productSchema = canonicalProductSchema.extend({
+  id: z.string().startsWith('gid://shopify/Product/'),
+  variants: z.object({ nodes: z.array(variantSchema), pageInfo: pageInfoSchema }),
+});
 const productRefSchema = z.object({ id: z.string().startsWith('gid://shopify/Product/') });
-export const collectionSchema = z.object({ metafields: z.array(metafieldSchema).optional(), id: z.string().startsWith('gid://shopify/Collection/'), handle: z.string(), title: z.string(), description: z.string(), updatedAt: z.iso.datetime(), image: imageSchema.nullable(), products: z.object({ nodes: z.array(productRefSchema), pageInfo: pageInfoSchema }) });
+export const collectionSchema = canonicalCollectionSchema.extend({
+  id: z.string().startsWith('gid://shopify/Collection/'),
+  products: z.object({ nodes: z.array(productRefSchema), pageInfo: pageInfoSchema }),
+});
 const envelopeSchema = z.object({ data: z.unknown().optional(), errors: z.array(z.object({ message: z.string(), extensions: z.object({ code: z.string().optional() }).optional() })).optional(), extensions: z.object({ context: contextSchema }).optional() });
 const pageSchema = <T extends z.ZodType>(item: T) => z.object({ nodes: z.array(item), pageInfo: pageInfoSchema });
 export type CommerceContext = z.infer<typeof contextSchema>;
@@ -101,7 +97,7 @@ export function createShopifyCommerce(configuration: unknown, options: Options =
       const timer = setTimeout(() => controller.abort(), timeout);
       let retryAfterMs = 0;
       try {
-        const response = await pacedFetch(`https://${config.domain}/api/${config.apiVersion}/graphql.json`, { method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json', 'X-Shopify-Storefront-Access-Token': config.token }, body: JSON.stringify({ query, variables: { ...context, after, metafields, ...(id ? { id } : {}) } }), signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal });
+        const response = await pacedFetch(`https://${config.domain}/api/${config.apiVersion}/graphql.json`, { method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json', [config.tokenType === 'private' ? 'Shopify-Storefront-Private-Token' : 'X-Shopify-Storefront-Access-Token']: config.token }, body: JSON.stringify({ query, variables: { ...context, after, metafields, ...(id ? { id } : {}) } }), signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal });
         if (response.status === 429) {
           const header = response.headers.get('retry-after');
           if (header) {

@@ -317,8 +317,6 @@ export async function runCatalogSyncWorkflowHandler(
       country: input.country,
       language: input.language,
       currency: input.currency,
-      shopifyDomain: input.shopifyDomain,
-      tokenEnv: input.tokenEnv,
       delegationTicket: input.delegationTicket,
       idempotencyKey: nextIdempotencyKey,
       correlationId: input.correlationId,
@@ -686,7 +684,7 @@ export function buildRegisteredHatchetWorkflows(
   const catalogSyncWorkflow = CreateTaskWorkflow(
     {
       name: 'vaarg.catalog.sync',
-      description: 'Bounded multi-page Shopify catalog synchronization resuming from persisted checkpoints',
+      description: 'Bounded multi-page catalog synchronization resuming from persisted checkpoints',
       defaultPriority: Priority.MEDIUM,
       executionTimeout: catalogMeta.executionTimeout,
       scheduleTimeout: catalogMeta.scheduleTimeout,

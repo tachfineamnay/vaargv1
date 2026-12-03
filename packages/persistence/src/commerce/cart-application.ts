@@ -19,7 +19,7 @@ import {
 import {
   claimCartOperation,
   finishCartOperation,
-  readCartReference,
+  readCartReference as loadCartReference,
   startCartOperation,
   recordCartEffect,
   reconcileCartOperation,
@@ -30,7 +30,7 @@ import type { createCartReferenceCipher } from './cart-reference.js';
 import { scopedStoreTransaction } from './scope.js';
 import { cartEffectDigest, normalizeCartAmount, validateCheckoutUrl } from './cart-effect.js';
 import { configurationEngine, ruleDefinition } from './merchant-configuration.js';
-import type { createShopifyCart } from './shopify-cart.js';
+import type { CartPort } from './contracts.js';
 
 const scopeSchema = z.strictObject({
   storeId: z.uuid(),
@@ -41,13 +41,14 @@ const scopeSchema = z.strictObject({
 });
 const keySchema = z.string().regex(/^[A-Za-z0-9:._-]{1,200}$/);
 type Scope = z.infer<typeof scopeSchema>;
-type Port = Extract<ReturnType<typeof createShopifyCart>, { status: 'READY' }>['port'];
+type Port = CartPort;
 type Cipher = ReturnType<typeof createCartReferenceCipher>;
 
 /** Server-side orchestration; provider references and checkout URLs never enter its shopper DTO. */
 export function createCartApplication(dependencies: {
   pool: Pool;
   port: Port;
+  provider?: 'shopify' | 'woocommerce';
   cipher: Cipher;
   lineKey: Buffer;
   checkoutHosts?: readonly string[];
@@ -62,6 +63,16 @@ export function createCartApplication(dependencies: {
     dependencies.merchantConfiguration,
     dependencies.lineKey,
   );
+  function belongsToProvider(reference: string) {
+    return dependencies.provider === 'woocommerce' ? reference.startsWith('woo://cart/') : reference.startsWith('gid://shopify/Cart/');
+  }
+  async function readCartReference(pool: Pool, scope: Scope, cipher: Cipher) {
+    const current = await loadCartReference(pool, scope, cipher);
+    // Preserve an existing provider's cart and block operations after a switch.
+    return current?.reference && !belongsToProvider(current.reference)
+      ? { ...current, reference: null, pending: true }
+      : current;
+  }
   async function getCart(rawScope: Scope, signal?: AbortSignal) {
     const scope = scopeSchema.parse(rawScope);
     const current = await readCartReference(dependencies.pool, scope, dependencies.cipher);
@@ -140,7 +151,7 @@ export function createCartApplication(dependencies: {
         { country: scope.country, language: scope.language },
         signal,
       );
-      if (result.cart && result.userErrors.length === 0) providerReference = result.cart.id;
+      if (result.cart && result.userErrors.length === 0 && belongsToProvider(result.cart.id)) providerReference = result.cart.id;
     } catch {
       /* Once dispatch may have begun, failure is ambiguous. */
     }
@@ -543,7 +554,7 @@ export function createCartApplication(dependencies: {
           input.action === 'CLEAR'
             ? before.lines.nodes.map((item) => item.id)
             : configuration.group(configBinding, before.lines.nodes, line!).map((l) => l.id);
-        if (ids.length > 250) return reject('UNAVAILABLE'); // no false multi-request atomicity
+        if (ids.length > 250 || (dependencies.provider === 'woocommerce' && ids.length > 1)) return reject('UNAVAILABLE'); // no false multi-request atomicity
         for (let i = target.length - 1; i >= 0; i--)
           if (ids.includes(target[i]!.id)) target.splice(i, 1);
         dispatch = () => dependencies.port.remove(context, reference, ids, operationSignal);

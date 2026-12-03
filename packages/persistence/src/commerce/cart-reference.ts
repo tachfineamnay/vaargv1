@@ -2,7 +2,10 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 
 const scopeSchema = z.strictObject({ storeId: z.uuid(), cartLinkId: z.uuid() });
-const cartIdSchema = z.string().regex(/^gid:\/\/shopify\/Cart\/[^\s?#]+\?key=[^\s&#]+$/).max(2048);
+const cartIdSchema = z.union([
+  z.string().regex(/^gid:\/\/shopify\/Cart\/[^\s?#]+\?key=[^\s&#]+$/).max(2048),
+  z.string().regex(/^woo:\/\/cart\/[a-f0-9]{64}\/[A-Za-z0-9._~-]{1,4096}$/).max(4200),
+]);
 export interface EncryptedCartReference { keyVersion: string; nonce: Buffer; tag: Buffer; ciphertext: Buffer }
 
 /** Operator-owned AES-256-GCM key; binds ciphertext to its store and opaque link. */
@@ -24,7 +27,7 @@ export function createCartReferenceCipher(rawVersion: string, key: Buffer) {
       return { keyVersion, nonce, tag: cipher.getAuthTag(), ciphertext };
     },
     decrypt(scope: z.infer<typeof scopeSchema>, value: EncryptedCartReference): string {
-      if (value.keyVersion !== keyVersion || !Buffer.isBuffer(value.nonce) || value.nonce.length !== 12 || !Buffer.isBuffer(value.tag) || value.tag.length !== 16 || !Buffer.isBuffer(value.ciphertext) || value.ciphertext.length > 2048) throw new Error('INVALID_CART_REFERENCE');
+      if (value.keyVersion !== keyVersion || !Buffer.isBuffer(value.nonce) || value.nonce.length !== 12 || !Buffer.isBuffer(value.tag) || value.tag.length !== 16 || !Buffer.isBuffer(value.ciphertext) || value.ciphertext.length > 4200) throw new Error('INVALID_CART_REFERENCE');
       try {
         const decipher = createDecipheriv('aes-256-gcm', secretKey, value.nonce);
         decipher.setAAD(aad(scope));

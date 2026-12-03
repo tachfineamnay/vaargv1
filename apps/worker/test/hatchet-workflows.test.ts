@@ -128,8 +128,6 @@ describe('FL06 Worker: Hatchet SDK workflow declarations, auth revalidation, bou
         country: 'FR',
         language: 'FR',
         currency: 'EUR',
-        shopifyDomain: binding.shopifyDomain,
-        tokenEnv: binding.tokenEnv,
         delegationTicket: ticket,
         idempotencyKey: 'sync-2',
         correlationId: 'corr-2',

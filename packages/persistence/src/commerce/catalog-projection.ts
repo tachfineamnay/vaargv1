@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
-import { collectionSchema, productSchema, type Collection, type Product } from './shopify.js';
+import { collectionSchema, productSchema, type Collection, type Product } from './contracts.js';
 
 /**
  * FL03 normalized catalog projection write side. Every function receives the
@@ -66,8 +66,8 @@ function mediaRows(product: Product): { mediaId: string; mediaType: string; ordi
 }
 
 function numericAmount(value: string): string {
-  // Exact decimal: normalize the provider string into the column scale.
-  return (Math.round(Number(value) * 1_000_000) / 1_000_000).toFixed(6);
+  // PostgreSQL numeric applies the column scale without binary floating-point loss.
+  return z.string().regex(/^\d{1,14}(?:\.\d{1,64})?$/).parse(value);
 }
 
 /** Apply one committed import page to the normalized tables, in-transaction. */
