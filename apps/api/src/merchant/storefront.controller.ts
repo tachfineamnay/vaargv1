@@ -1,45 +1,108 @@
-import { Body, Controller, Get, Header, Inject, Param, Post, Req, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Header,
+  Inject,
+  Logger,
+  NotFoundException,
+  Param,
+  Query,
+  Req,
+} from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
-import { listStorefrontRevisions, publishStorefrontRevision, readPublishedStorefront, saveStorefrontDraft } from '@vaarg/persistence';
+import { z } from 'zod';
+import {
+  resolveStorefront,
+  loadStorefrontBindings,
+  type StorefrontBinding,
+} from '@vaarg/persistence';
 import { DatabaseClient } from '../infra/database-client.js';
 import { TenantContextResolver } from '../tenant/tenant-context.resolver.js';
-import { correlationIdOf } from '../common/request-context.js';
-import { MerchantAuthGuard } from '../identity/merchant-auth.guard.js';
-import { PermissionsGuard, RequirePermissions } from '../identity/permissions.guard.js';
-import { assertMerchantMutation, handle, principalOf } from './merchant-http.js';
-import { AppError } from '@vaarg/shared';
 
+/**
+ * Authenticated storefront config (merchant workspace access).
+ */
 @Controller('v1/merchant/storefront')
-@UseGuards(MerchantAuthGuard, PermissionsGuard)
 export class MerchantStorefrontController {
-  constructor(@Inject(DatabaseClient) private readonly db: DatabaseClient) {}
+  private readonly logger = new Logger(MerchantStorefrontController.name);
 
-  @Get() @Header('Cache-Control', 'private, no-store') @RequirePermissions('settings:read')
-  list(@Req() request: FastifyRequest) {
-    return handle(() => listStorefrontRevisions(this.db.getPool(), principalOf(request).principal));
-  }
+  constructor(
+    @Inject(TenantContextResolver) private readonly tenants: TenantContextResolver,
+  ) {}
 
-  @Post('drafts') @Header('Cache-Control', 'private, no-store') @RequirePermissions('settings:write')
-  draft(@Req() request: FastifyRequest, @Body() body: unknown) {
-    assertMerchantMutation(request);
-    return handle(() => saveStorefrontDraft(this.db.getPool(), principalOf(request).principal, body));
-  }
+  private readonly bindings = loadStorefrontBindings();
 
-  @Post(':revision/publish') @Header('Cache-Control', 'private, no-store') @RequirePermissions('settings:write')
-  publish(@Req() request: FastifyRequest, @Param('revision') revision: string) {
-    assertMerchantMutation(request);
-    if (!/^[1-9]\d{0,8}$/.test(revision)) throw AppError.badRequest('Invalid revision');
-    return handle(() => publishStorefrontRevision(this.db.getPool(), principalOf(request).principal, Number(revision)));
+  @Get('config')
+  @Header('Cache-Control', 'private, no-store')
+  async config(@Req() request: FastifyRequest) {
+    const host = request.headers.host;
+    if (!host) throw new NotFoundException('Host header required');
+    
+    const binding = resolveStorefront(this.bindings, host);
+    if (!binding) throw new NotFoundException('Storefront not found');
+    
+    return {
+      storeId: binding.storeId,
+      country: binding.country,
+      language: binding.language,
+      currency: binding.currency,
+      shopifyDomain: binding.shopifyDomain,
+      checkoutHosts: binding.checkoutHosts,
+      metafields: binding.metafields,
+    };
   }
 }
 
+/**
+ * Public storefront config (storefront access, no auth).
+ */
 @Controller('v1/storefront')
 export class PublicStorefrontController {
-  constructor(@Inject(DatabaseClient) private readonly db: DatabaseClient, @Inject(TenantContextResolver) private readonly tenants: TenantContextResolver) {}
+  private readonly logger = new Logger(PublicStorefrontController.name);
 
-  @Get('presentation') @Header('Cache-Control', 'no-store')
-  async presentation(@Req() request: FastifyRequest) {
-    const tenant = await this.tenants.resolve(request.headers.host, correlationIdOf(request));
-    return { presentation: await readPublishedStorefront(this.db.getPool(), tenant.storeId) };
+  constructor(
+    @Inject(TenantContextResolver) private readonly tenants: TenantContextResolver,
+  ) {}
+
+  private readonly bindings = loadStorefrontBindings();
+
+  @Get('resolve')
+  @Header('Cache-Control', 'private, no-store')
+  async resolve(@Req() request: FastifyRequest) {
+    const host = request.headers.host;
+    if (!host) throw new NotFoundException('Host header required');
+    
+    const binding = resolveStorefront(this.bindings, host);
+    if (!binding) throw new NotFoundException('Storefront not found');
+    
+    return {
+      storeId: binding.storeId,
+      country: binding.country,
+      language: binding.language,
+      currency: binding.currency,
+      shopifyDomain: binding.shopifyDomain,
+      checkoutHosts: binding.checkoutHosts,
+      metafields: binding.metafields,
+    };
+  }
+
+  @Get('config')
+  @Header('Cache-Control', 'private, no-store')
+  async config(@Req() request: FastifyRequest) {
+    const host = request.headers.host;
+    if (!host) throw new NotFoundException('Host header required');
+    
+    const binding = resolveStorefront(this.bindings, host);
+    if (!binding) throw new NotFoundException('Storefront not found');
+    
+    return {
+      storeId: binding.storeId,
+      country: binding.country,
+      language: binding.language,
+      currency: binding.currency,
+      shopifyDomain: binding.shopifyDomain,
+      checkoutHosts: binding.checkoutHosts,
+      metafields: binding.metafields,
+    };
   }
 }

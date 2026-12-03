@@ -3,7 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { assertRestrictedRole } from '../db/client.js';
 
-const providerSchema = z.enum(['shopify', 'woocommerce']);
+const providerSchema = z.enum(['shopify', 'woocommerce', 'wordpress']);
 const nameSchema = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/);
 const versionSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const configurationSchema = z.strictObject({
@@ -233,6 +233,48 @@ export async function rotateCommerceCredentials(pool: Pool, vault: CommerceCrede
 }
 
 /** Return configured integrations without exposing credentials. */
+
+
+/** WordPress connection with application password. */
+export async function saveWordPressCredentials(pool: Pool, vault: CommerceCredentialVault, storeId: string, website: string, username: string, password: string): Promise<void> {
+  const { normalizeWooCommerceWebsite } = await import('./woocommerce.js');
+  const url = normalizeWooCommerceWebsite(website);
+  z.string().min(1).max(256).parse(username);
+  z.string().min(1).max(256).parse(password);
+  const values = [vault.encrypt(storeId, 'wordpress', 'username', username), vault.encrypt(storeId, 'wordpress', 'password', password)];
+  await scoped(pool, storeId, async client => {
+    await assertNoOtherActiveProvider(client, storeId, 'wordpress');
+    await client.query(`INSERT INTO commerce_integrations (store_id,provider,configuration,enabled) VALUES ($1,'wordpress',$2::jsonb,true)
+      ON CONFLICT (store_id,provider) DO UPDATE SET configuration=EXCLUDED.configuration,enabled=true,updated_at=now()`, [storeId, JSON.stringify({ website: url })]);
+    for (const value of values) await client.query(`INSERT INTO commerce_credentials (store_id,provider,name,key_version,nonce,tag,ciphertext) VALUES ($1,'wordpress',$2,$3,$4,$5,$6)
+      ON CONFLICT (store_id,provider,name) DO UPDATE SET key_version=EXCLUDED.key_version,nonce=EXCLUDED.nonce,tag=EXCLUDED.tag,ciphertext=EXCLUDED.ciphertext,updated_at=now()`, [storeId, value.name, value.key_version, value.nonce, value.tag, value.ciphertext]);
+  });
+}
+
+export async function readWordPressCredentials(pool: Pool, vault: CommerceCredentialVault, storeId: string) {
+  return scoped(pool, storeId, async client => {
+    const row = (await client.query<{ configuration: unknown; user_version: string; user_nonce: Buffer; user_tag: Buffer; user_ciphertext: Buffer; pass_version: string; pass_nonce: Buffer; pass_tag: Buffer; pass_ciphertext: Buffer }>(`SELECT i.configuration,u.key_version AS user_version,u.nonce AS user_nonce,u.tag AS user_tag,u.ciphertext AS user_ciphertext,
+      p.key_version AS pass_version,p.nonce AS pass_nonce,p.tag AS pass_tag,p.ciphertext AS pass_ciphertext
+      FROM commerce_integrations i JOIN commerce_credentials u ON u.store_id=i.store_id AND u.provider=i.provider AND u.name='username'
+      JOIN commerce_credentials p ON p.store_id=i.store_id AND p.provider=i.provider AND p.name='password'
+      WHERE i.store_id=$1 AND i.provider='wordpress' AND i.enabled`, [storeId])).rows[0];
+    if (!row) return null;
+    const { website } = z.strictObject({ website: z.string().max(2048) }).parse(row.configuration);
+    const user: SecretRow = { name: 'username', key_version: row.user_version, nonce: row.user_nonce, tag: row.user_tag, ciphertext: row.user_ciphertext };
+    const pass: SecretRow = { name: 'password', key_version: row.pass_version, nonce: row.pass_nonce, tag: row.pass_tag, ciphertext: row.pass_ciphertext };
+    return { website, username: vault.decrypt(storeId, 'wordpress', user), password: vault.decrypt(storeId, 'wordpress', pass) };
+  });
+}
+
+export async function disconnectWordPress(pool: Pool, storeId: string): Promise<boolean> {
+  return scoped(pool, storeId, async client => {
+    const result = await client.query("UPDATE commerce_integrations SET enabled=false,updated_at=now() WHERE store_id=$1 AND provider='wordpress' AND enabled RETURNING store_id", [storeId]);
+    if (!result.rowCount) return false;
+    await client.query("DELETE FROM commerce_credentials WHERE store_id=$1 AND provider='wordpress'", [storeId]);
+    return true;
+  });
+}
+
 export async function listCommerceIntegrations(pool: Pool, storeId: string) {
   return scoped(pool, storeId, async client => (await client.query<{ provider: CommerceProvider; enabled: boolean }>(
     'SELECT provider, enabled FROM commerce_integrations WHERE store_id=$1 ORDER BY provider', [storeId],

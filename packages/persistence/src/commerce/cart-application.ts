@@ -48,7 +48,7 @@ type Cipher = ReturnType<typeof createCartReferenceCipher>;
 export function createCartApplication(dependencies: {
   pool: Pool;
   port: Port;
-  provider?: 'shopify' | 'woocommerce';
+  provider?: 'shopify' | 'woocommerce' | 'wordpress';
   cipher: Cipher;
   lineKey: Buffer;
   checkoutHosts?: readonly string[];

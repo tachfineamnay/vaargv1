@@ -5,6 +5,8 @@ import { IdentityModule } from '../identity/identity.module.js';
 import { IntelligenceModule } from '../intelligence/intelligence.module.js';
 import { CustomerCoreModule } from '../customer/customer-core.module.js';
 import { MerchantWorkspaceController } from './merchant-workspace.controller.js';
+import { MerchantController } from './merchant.controller.js';
+import { StoreController } from './store.controller.js';
 import { MerchantInvitationsController } from './merchant-invitations.controller.js';
 import { MerchantStorefrontController, PublicStorefrontController } from './storefront.controller.js';
 
@@ -15,6 +17,6 @@ import { MerchantStorefrontController, PublicStorefrontController } from './stor
  */
 @Module({
   imports: [InfraModule, TenantModule, IdentityModule, IntelligenceModule, CustomerCoreModule],
-  controllers: [MerchantWorkspaceController, MerchantStorefrontController, PublicStorefrontController, MerchantInvitationsController],
+  controllers: [MerchantWorkspaceController, MerchantStorefrontController, PublicStorefrontController, MerchantInvitationsController, MerchantController, StoreController],
 })
 export class MerchantModule {}

@@ -6,6 +6,12 @@ const hostSchema = z
   .max(253)
   .regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/);
 
+const wordpressBindingSchema = z.strictObject({
+  website: z.string().url().regex(/^https:\/\//).max(2048),
+  usernameEnv: z.string().regex(/^WORDPRESS_[A-Z0-9_]+$/).max(128),
+  passwordEnv: z.string().regex(/^WORDPRESS_[A-Z0-9_]+$/).max(128),
+}).optional();
+
 const wooCommerceBindingSchema = z.strictObject({
   website: z.string().url().regex(/^https:\/\//).max(2048),
   consumerKeyEnv: z.string().regex(/^WOOCOMMERCE_[A-Z0-9_]+$/).max(128),
@@ -29,6 +35,7 @@ const bindingSchema = z.strictObject({
     .max(50)
     .optional(),
   wooCommerce: wooCommerceBindingSchema,
+  wordpress: wordpressBindingSchema,
   customerAccount: z
     .strictObject({
       shopId: z.string().regex(/^\d{1,20}$/),

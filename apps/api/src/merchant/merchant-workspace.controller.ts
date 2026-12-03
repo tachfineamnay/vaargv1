@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
+import { z } from 'zod';
 import { BadRequestException, Body, ConflictException, Controller, Get, Header, Inject, Logger, Param, Post, Query, Req, ServiceUnavailableException, UseGuards } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
-import { z } from 'zod';
 import {
   buildCrmConcurrencyKey,
   merchantPolicyListResponseSchema,
@@ -53,7 +53,11 @@ import {
   disconnectWooCommerce,
   getCommerceIntegration,
   putCommerceCredential,
+  saveWordPressCredentials,
+  readWordPressCredentials,
+  disconnectWordPress,
 } from '@vaarg/persistence';
+
 import { MerchantAuthGuard } from '../identity/merchant-auth.guard.js';
 import { PermissionsGuard, RequirePermissions } from '../identity/permissions.guard.js';
 import { DatabaseClient } from '../infra/database-client.js';
@@ -157,6 +161,105 @@ export class MerchantWorkspaceController {
     const disconnected = await disconnectWooCommerce(this.pool(), principal.storeId);
     return { status: disconnected ? 'DISCONNECTED' : 'NOT_CONFIGURED' };
   }
+
+  @Get('settings/wordpress')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('settings:read')
+  async wordpressSettings(@Req() request: FastifyRequest) {
+    const { principal } = principalOf(request);
+    const vault = loadCommerceCredentialVault();
+    if (!vault) return { status: 'VAULT_NOT_CONFIGURED' };
+    const record = await readWordPressCredentials(this.pool(), vault, principal.storeId);
+    return record ? { status: 'CONFIGURED', website: record.website } : { status: 'NOT_CONFIGURED' };
+  }
+
+  @Post('settings/wordpress')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('settings:write')
+  async saveWordPressSettings(@Req() request: FastifyRequest, @Body() body: unknown) {
+    assertMerchantMutation(request);
+    const { principal } = principalOf(request);
+    const input = z.strictObject({ website: z.string().url().regex(/^https:\/\//).max(2048), username: z.string().min(1).max(256), password: z.string().min(1).max(256) }).safeParse(body);
+    if (!input.success) throw new BadRequestException('Invalid WordPress configuration');
+    try { normalizeWooCommerceWebsite(input.data.website); } catch { throw new BadRequestException('Invalid WordPress website'); }
+    const vault = loadCommerceCredentialVault();
+    if (!vault) throw new ServiceUnavailableException('Commerce vault is not configured');
+    try {
+      await saveWordPressCredentials(this.pool(), vault, principal.storeId, input.data.website, input.data.username, input.data.password);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'COMMERCE_PROVIDER_ALREADY_ACTIVE') throw new ConflictException('Disconnect the active commerce provider first');
+      throw error;
+    }
+    return { status: 'CONFIGURED' };
+  }
+
+  @Post('settings/wordpress/verify')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('settings:write')
+  async verifyWordPressSettings(@Req() request: FastifyRequest) {
+    assertMerchantMutation(request);
+    const { principal } = principalOf(request);
+    const vault = loadCommerceCredentialVault();
+    if (!vault) throw new ServiceUnavailableException('Commerce vault is not configured');
+    const record = await readWordPressCredentials(this.pool(), vault, principal.storeId);
+    if (!record) return { status: 'NOT_CONFIGURED' };
+    try {
+      const response = await fetch(record.website + '/wp-json/wp/v2/', {
+        method: 'GET', redirect: 'error', signal: AbortSignal.timeout(10000),
+        headers: { accept: 'application/json', authorization: 'Basic ' + Buffer.from(record.username + ':' + record.password).toString('base64') },
+      });
+      if (!response.ok) return { status: 'CONNECTION_FAILED' };
+      return { status: 'CONNECTED', siteRead: true };
+    } catch { return { status: 'CONNECTION_FAILED' }; }
+  }
+
+  @Post('settings/wordpress/disconnect')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('settings:write')
+  async disconnectWordPress(@Req() request: FastifyRequest) {
+    assertMerchantMutation(request);
+    const { principal } = principalOf(request);
+    const disconnected = await disconnectWordPress(this.pool(), principal.storeId);
+    return { status: disconnected ? 'DISCONNECTED' : 'NOT_CONFIGURED' };
+  }
+
+  @Post('settings/shopify/oauth/url')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('settings:write')
+  async shopifyOAuthUrl(@Req() request: FastifyRequest, @Body() body: unknown) {
+    assertMerchantMutation(request);
+    const { principal, tenant } = principalOf(request);
+    const input = z.strictObject({ shopDomain: z.string().regex(/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/), state: z.string().optional() }).safeParse(body);
+    if (!input.success) throw new BadRequestException('Invalid shop domain');
+    const binding = this.tenants.identify(tenant.host);
+    if (!binding || binding.storeId !== principal.storeId || binding.shopifyDomain !== input.data.shopDomain) throw new BadRequestException('Shop domain does not match this storefront');
+    const { buildInstallUrl, generateState, createShopifyOAuthConfigFromEnv } = await import('@vaarg/persistence');
+    const config = createShopifyOAuthConfigFromEnv();
+    const state = input.data.state ?? generateState();
+    const url = await buildInstallUrl(config, state, input.data.shopDomain);
+    return { url, state };
+  }
+
+  @Post('settings/shopify/oauth/callback')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('settings:write')
+  async shopifyOAuthCallback(@Req() request: FastifyRequest, @Body() body: unknown) {
+    assertMerchantMutation(request);
+    const { principal, tenant } = principalOf(request);
+    const input = z.strictObject({ shopDomain: z.string().regex(/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/), code: z.string().min(1), state: z.string().min(1) }).safeParse(body);
+    if (!input.success) throw new BadRequestException('Invalid OAuth callback');
+    const binding = this.tenants.identify(tenant.host);
+    if (!binding || binding.storeId !== principal.storeId || binding.shopifyDomain !== input.data.shopDomain) throw new BadRequestException('Shop domain does not match this storefront');
+    const { completeShopifyInstallation, createShopifyOAuthConfigFromEnv, verifyOAuthCallback } = await import('@vaarg/persistence');
+    const config = createShopifyOAuthConfigFromEnv();
+    const webhookBaseUrl = process.env.SHOPIFY_WEBHOOK_BASE_URL ?? `https://${tenant.host}`;
+    const requiredTopics = ['orders/create', 'orders/updated', 'orders/deleted', 'customers/create', 'customers/update', 'customers/delete', 'app/uninstalled'];
+    const { shop, code } = verifyOAuthCallback({ shop: input.data.shopDomain, code: input.data.code, state: input.data.state }, config.apiSecret);
+    const result = await completeShopifyInstallation(this.pool(), config, code, shop, webhookBaseUrl, requiredTopics, principal.storeId, { fetcher: fetch });
+    return { status: 'CONNECTED', shopDomain: result.shopDomain, scopes: result.scopes };
+  }
+
+
 
   @Get('settings/shopify')
   @Header('Cache-Control', 'private, no-store')

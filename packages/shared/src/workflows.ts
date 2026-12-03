@@ -11,6 +11,9 @@ export const IMPLEMENTED_WORKFLOW_NAMES = [
   'vaarg.shopify.order_history_sync',
   'vaarg.memory.consolidation',
   'vaarg.privacy.deletion_propagation',
+  // FL09 — WooCommerce
+  'vaarg.woocommerce.webhook_reconciliation',
+  'vaarg.woocommerce.order_history_sync',
   // FL10 — merchant segmentation and support lifecycle.
   'vaarg.cdp.customer_segmentation',
   'vaarg.support.case_processing',
@@ -285,6 +288,43 @@ export const privacyDeletionPropagationInputSchema = z
   })
   .strict();
 
+
+
+// ============================================================================
+// WooCommerce Workflow Contracts (FL09 equivalent)
+// ============================================================================
+
+export const wooCommerceWebhookReconciliationInputSchema = z
+  .object({
+    ...workflowEnvelopeFields,
+    webhookInboxId: z.string().uuid(),
+  })
+  .strict();
+
+export const wooCommerceWebhookReconciliationOutputSchema = z.object({
+  status: z.enum(['PROCESSED', 'DUPLICATE', 'SKIPPED', 'RETRY_SCHEDULED', 'FAILED']),
+  inboxStatus: z.string(),
+  outcome: z.string().max(120),
+});
+export type WooCommerceWebhookReconciliationOutput = z.infer<typeof wooCommerceWebhookReconciliationOutputSchema>;
+
+export const wooCommerceOrderHistorySyncInputSchema = z
+  .object({
+    ...workflowEnvelopeFields,
+    maxPages: z.number().int().min(1).max(50).default(10),
+    restart: z.boolean().default(false),
+    mode: z.enum(['FULL', 'RECOVERY']).default('FULL'),
+  })
+  .strict();
+export const wooCommerceOrderHistorySyncOutputSchema = z.object({
+  status: z.enum(['COMPLETED', 'PARTIAL', 'NOT_CONFIGURED', 'LIMITED_SCOPE', 'FAILED', 'RECOVERY_ONLY']),
+  pagesProcessed: z.number().int().nonnegative(),
+  ordersProjected: z.number().int().nonnegative(),
+  cursor: z.string().nullable(),
+  recovery: customerRecoverySummarySchema.optional(),
+});
+export type WooCommerceOrderHistorySyncOutput = z.infer<typeof wooCommerceOrderHistorySyncOutputSchema>;
+
 export const privacyDeletionPropagationOutputSchema = z.object({
   status: z.enum(['COMPLETED', 'ALREADY_COMPLETED', 'DENIED']),
   steps: z.record(z.string(), z.number().int().nonnegative()),
@@ -432,6 +472,32 @@ export const WORKFLOW_CONTRACT_REGISTRY: Readonly<Record<WorkflowName, WorkflowD
     backoffMaxSeconds: 30,
     nonIdempotentExternalEffects: true,
   },
+
+  'vaarg.woocommerce.webhook_reconciliation': {
+    name: 'vaarg.woocommerce.webhook_reconciliation',
+    implemented: true,
+    implementedIn: 'FL09',
+    inputSchema: wooCommerceWebhookReconciliationInputSchema,
+    executionTimeout: '2m',
+    scheduleTimeout: '10m',
+    retries: 3,
+    backoffFactor: 2,
+    backoffMaxSeconds: 60,
+    nonIdempotentExternalEffects: false,
+  },
+  'vaarg.woocommerce.order_history_sync': {
+    name: 'vaarg.woocommerce.order_history_sync',
+    implemented: true,
+    implementedIn: 'FL09',
+    inputSchema: wooCommerceOrderHistorySyncInputSchema,
+    executionTimeout: '10m',
+    scheduleTimeout: '15m',
+    retries: 2,
+    backoffFactor: 2,
+    backoffMaxSeconds: 60,
+    nonIdempotentExternalEffects: false,
+  },
+
   'vaarg.privacy.deletion_propagation': {
     name: 'vaarg.privacy.deletion_propagation',
     implemented: true,

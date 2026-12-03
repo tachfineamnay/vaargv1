@@ -4,6 +4,8 @@ import { createShopifyCart } from './shopify-cart.js';
 import { createShopifyRateLimiter, type RateLimitClient } from './rate-limit.js';
 import { listCommerceIntegrations, loadCommerceCredentialVault, readWooCommerceCredentials, resolveShopifyStorefront, type CommerceProvider } from './integration-config.js';
 import { createWooCommerceCatalog } from './woo-catalog.js';
+import { createWordPressCatalog } from './wordpress.js';
+import { readWordPressCredentials } from './integration-config.js';
 import { createWooCartPort } from './woo-cart-port.js';
 import type { StorefrontBinding } from './store-config.js';
 import type { CatalogPort, CartPort, CheckoutPort } from './contracts.js';
@@ -38,6 +40,14 @@ export async function resolveCommerceGateway(pool: Pool, rateClient: RateLimitCl
     const catalog = createWooCommerceCatalog(credentials, { country: binding.country, language: binding.language, currency: binding.currency });
     const cart = createWooCartPort(credentials, { country: binding.country, language: binding.language, currency: binding.currency });
     return { provider, capabilities: { catalog: true, cart: true, checkout: true }, catalog, cart, checkout: cart };
+  }
+  if (provider === 'wordpress') {
+    const vault = loadCommerceCredentialVault(env);
+    if (!vault) throw new Error('COMMERCE_VAULT_NOT_CONFIGURED');
+    const credentials = await readWordPressCredentials(pool, vault, binding.storeId);
+    if (!credentials) return null;
+    const catalog = createWordPressCatalog(credentials, { country: binding.country, language: binding.language, currency: binding.currency });
+    return { provider, capabilities: { catalog: true, cart: false, checkout: false }, catalog, cart: null, checkout: null };
   }
   if (integrations.some(item => item.provider === 'shopify') && !loadCommerceCredentialVault(env)) throw new Error('COMMERCE_VAULT_NOT_CONFIGURED');
   const storefront = await resolveShopifyStorefront(pool, { storeId: binding.storeId, shopifyDomain: binding.shopifyDomain!, tokenEnv: binding.tokenEnv! }, env);
