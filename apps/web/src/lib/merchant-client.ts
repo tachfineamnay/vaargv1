@@ -1,4 +1,9 @@
 import {
+  catalogV1ListSchema,
+  catalogV1CollectionsResponseSchema,
+  catalogV1ProductDetailResponseSchema,
+  catalogV1StatusSchema,
+  catalogSyncResponseSchema,
   customer360Schema,
   customerDirectoryResponseSchema,
   dashboardResponseSchema,
@@ -89,6 +94,11 @@ export const merchantLogin = (email: string, password: string) => post('auth/log
 export const merchantLogout = () => call('auth/logout', { method: 'POST', headers: { accept: 'application/json' } }, () => true);
 export const getWorkspace = () => get('workspace', (raw) => merchantWorkspaceSchema.parse(raw));
 export const getDashboard = (params: { from?: string; to?: string; currency?: string }) => get(`dashboard${qs(params)}`, (raw) => dashboardResponseSchema.parse(raw));
+export const listMerchantProducts = (params: { q?: string; cursor?: string; available?: string; collection?: string }) => get(`catalog/products${qs({ ...params, limit: 24 })}`, raw => catalogV1ListSchema.parse(raw));
+export const listMerchantCollections = (params: { q?: string; cursor?: string }) => get(`catalog/collections${qs({ ...params, limit: 24 })}`, raw => catalogV1CollectionsResponseSchema.parse(raw));
+export const getMerchantProduct = (handle: string) => get(`catalog/products/${encodeURIComponent(handle)}`, raw => catalogV1ProductDetailResponseSchema.parse(raw));
+export const getMerchantCatalogStatus = () => get('catalog/status', raw => catalogV1StatusSchema.parse(raw));
+export const syncMerchantCatalog = (action: 'start' | 'step') => post(action === 'start' ? 'catalog/sync' : 'catalog/sync/step', {}, raw => catalogSyncResponseSchema.parse(raw));
 
 export const listCustomers = (params: Record<string, string | number | undefined>) => get(`customers${qs(params)}`, (raw) => customerDirectoryResponseSchema.parse(raw));
 export const getCustomer = (id: string) => get(`customers/${encodeURIComponent(id)}`, (raw) => customer360Schema.parse(raw));

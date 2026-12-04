@@ -32,17 +32,17 @@ export function storefrontPresentation(host?: string): { name: string; locale: L
   }
 }
 
-export async function requestPresentation(): Promise<{ name: string; locale: Locale; accent?: 'gold' | 'burgundy' | 'blue' }> {
+export async function requestPresentation(): Promise<{ name: string; locale: Locale; accent?: 'gold' | 'burgundy' | 'blue'; shopperEnabled?: boolean }> {
   const host = await storefrontHost().catch(() => undefined);
   if (host) {
     try {
       const response = await forwardRequest({ method: 'GET', path: '/v1/storefront/presentation', host, timeoutMs: 1500 });
       if (response.status === 200) {
         const data: unknown = JSON.parse(response.body);
-        const presentation = (data as { presentation?: { name?: unknown; locale?: unknown; accent?: unknown } })?.presentation;
+        const presentation = (data as { presentation?: { name?: unknown; locale?: unknown; accent?: unknown; shopperEnabled?: unknown } })?.presentation;
         if (typeof presentation?.name === 'string' && presentation.name.length > 0 && presentation.name.length <= 60 && (presentation.locale === 'en' || presentation.locale === 'fr' || presentation.locale === 'de')) {
           const accent = presentation.accent === 'gold' || presentation.accent === 'burgundy' || presentation.accent === 'blue' ? presentation.accent : undefined;
-          return { name: presentation.name, locale: presentation.locale, ...(accent ? { accent } : {}) };
+          return { name: presentation.name, locale: presentation.locale, ...(accent ? { accent } : {}), ...(typeof presentation.shopperEnabled === 'boolean' ? { shopperEnabled: presentation.shopperEnabled } : {}) };
         }
       }
     } catch { /* Fall back to the configured presentation if the API is unavailable. */ }

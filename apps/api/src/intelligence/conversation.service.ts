@@ -74,6 +74,7 @@ import {
   listAgentRunStreamEvents,
   scopedStoreTransaction,
   resolveProductSummaries,
+  readPublishedStorefront,
   supersedeActiveConversationRuns,
   syncRoleDefinitionsAndProviderPolicies,
 } from '@vaarg/persistence';
@@ -336,6 +337,9 @@ export class ConversationService {
     const input = parsed.data;
     const idempotencyKey = input.idempotencyKey ?? headerIdempotencyKey;
 
+    const presentation = await readPublishedStorefront(this.database.getPool(), tenant.storeId);
+    if (presentation?.shopperEnabled === false) throw AppError.unavailable('PERSONAL_SHOPPER_DISABLED');
+
     // FL07-FIX: distributed abuse enforcement before an agent run is created.
     await this.abuseLimit.enforce(tenant.storeId, 'run_create', session.sessionId);
 
@@ -464,6 +468,7 @@ export class ConversationService {
       personalizationGranted,
       delegationEnabled,
       summary: historyBundle.summary,
+      ...(presentation?.voice ? { voice: presentation.voice } : {}),
     });
 
     const handle = await this.agentPort.startRun({
@@ -1803,6 +1808,7 @@ export class ConversationService {
     personalizationGranted: boolean;
     delegationEnabled: boolean;
     summary: ConversationSummary | null;
+    voice?: 'warm' | 'concise' | 'editorial';
   }): string {
     const lines = [
       ROLE_DEFINITIONS.master.templateText,
@@ -1812,6 +1818,14 @@ export class ConversationService {
       `PERSONALIZATION_CONSENT: ${params.personalizationGranted ? 'GRANTED' : 'NOT_GRANTED (use current-session explicit criteria only)'}`,
       `DELEGATION_POLICY: ${params.delegationEnabled ? 'ENABLED (max 3 concurrent specialists, max depth 1)' : 'DISABLED (answer directly using your own tools)'}`,
     ];
+    if (params.voice) {
+      const voice = {
+        warm: 'Use a warm, thoughtful and welcoming tone.',
+        concise: 'Use a direct and concise tone.',
+        editorial: 'Use a refined, descriptive editorial tone.',
+      }[params.voice];
+      lines.push(`BRAND_VOICE: ${voice}`);
+    }
     if (params.summary) {
       lines.push('', `PRIOR_CONVERSATION_SUMMARY: ${params.summary.summaryText}`);
     }

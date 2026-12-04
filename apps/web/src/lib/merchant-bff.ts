@@ -33,6 +33,13 @@ export const MERCHANT_ROUTES: readonly MerchantRoute[] = [
   r('POST', 'auth/logout', () => '/v1/merchant/auth/logout', { body: false }),
   r('GET', 'workspace', () => '/v1/merchant/workspace'),
   r('GET', 'dashboard', () => '/v1/merchant/dashboard', { query: ['from', 'to', 'currency'] }),
+  r('GET', 'catalog/products', () => '/v1/merchant/catalog/products', { query: ['q', 'cursor', 'limit', 'available', 'collection', 'sort'] }),
+  r('GET', 'catalog/products/([a-zA-Z0-9][a-zA-Z0-9-]{0,254})', (m) => `/v1/merchant/catalog/products/${m[1]}`),
+  r('GET', 'catalog/collections', () => '/v1/merchant/catalog/collections', { query: ['q', 'cursor', 'limit'] }),
+  r('GET', 'catalog/status', () => '/v1/merchant/catalog/status'),
+  r('GET', 'catalog/sync', () => '/v1/merchant/catalog/sync'),
+  r('POST', 'catalog/sync', () => '/v1/merchant/catalog/sync', { body: false }),
+  r('POST', 'catalog/sync/step', () => '/v1/merchant/catalog/sync/step', { body: false }),
   r('GET', 'customers', () => '/v1/merchant/customers', {
     query: ['q', 'lifecycle', 'language', 'currency', 'minNet', 'personalization', 'marketingEmail', 'segmentId', 'sort', 'limit', 'cursor'],
   }),
@@ -120,7 +127,7 @@ function buildQuery(url: URL, allowed: readonly string[] | undefined): string | 
   const params = new URLSearchParams();
   for (const [key, value] of url.searchParams) {
     if (!allowed?.includes(key)) return null;
-    if (value.length > 400 || !/^[A-Za-z0-9#:._+\-=]*$/.test(value)) return null;
+    if (value.length > (key === 'cursor' ? 500 : 400) || (key === 'q' ? /[\u0000-\u001f\u007f]/.test(value) : !/^[A-Za-z0-9#:._+\-=]*$/.test(value))) return null;
     params.append(key, value);
   }
   const s = params.toString();

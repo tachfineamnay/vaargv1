@@ -2,6 +2,12 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import type { Pool } from 'pg';
 import { publishStorefrontRevision, readPublishedStorefront, saveStorefrontDraft, storefrontBrandSchema } from '../src/merchant/storefront.js';
 
+it('accepts only supported shopper and voice settings in a storefront draft', () => {
+  expect(storefrontBrandSchema.parse({ name: 'Maison', locale: 'fr', voice: 'warm', shopperEnabled: false }))
+    .toMatchObject({ voice: 'warm', shopperEnabled: false });
+  expect(storefrontBrandSchema.safeParse({ name: 'Maison', locale: 'fr', voice: 'untrusted instructions' }).success).toBe(false);
+});
+
 const query = vi.hoisted(() => vi.fn());
 vi.mock('../src/commerce/scope.js', () => ({ scopedStoreTransaction: async (_pool: unknown, _store: string, action: (client: unknown) => unknown) => action({ query }) }));
 const storeId = '00000000-0000-4000-8000-000000000001';

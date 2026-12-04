@@ -1,8 +1,11 @@
 'use client';
 import { useOptionalCart } from './CartProvider';
 import { t, formatMoney, DEFAULT_LOCALE, type MessageKey } from '../lib/i18n';
+import { useMerchantLocale } from './merchant/MerchantLocale';
 export function useCommerceI18n() {
-  const locale = useOptionalCart()?.locale ?? DEFAULT_LOCALE;
+  const cart = useOptionalCart();
+  const merchant = useMerchantLocale();
+  const locale = merchant?.locale ?? cart?.locale ?? DEFAULT_LOCALE;
   return {
     locale,
     statusText: (status: string) => {

@@ -7,6 +7,8 @@ export const storefrontBrandSchema = z.strictObject({
   name: z.string().trim().min(1).max(60).regex(/^[^\u0000-\u001f\u007f]+$/),
   locale: z.enum(['en', 'fr', 'de']),
   accent: z.enum(['gold', 'burgundy', 'blue']).optional(),
+  voice: z.enum(['warm', 'concise', 'editorial']).optional(),
+  shopperEnabled: z.boolean().optional(),
 });
 
 type Row = { config_id: string; revision: number; status: string; config: unknown; created_at: Date };

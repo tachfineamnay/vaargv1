@@ -5,11 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readMerchantCookie, resolveMerchantRoute } from '../src/lib/merchant-bff';
 import { MerchantShell } from '../src/components/merchant/MerchantShell';
 import { MerchantDashboard } from '../src/components/merchant/MerchantDashboard';
+import { MerchantCatalog } from '../src/components/merchant/MerchantCatalog';
+import { MerchantStorefront } from '../src/components/merchant/MerchantStorefront';
 import { MerchantSettings } from '../src/components/merchant/MerchantSettings';
 import { SupportCaseDetail } from '../src/components/merchant/MerchantSupport';
 import { Customer360View } from '../src/components/merchant/MerchantCustomers';
 import { SegmentWorkspace } from '../src/components/merchant/SegmentWorkspace';
 import { merchantDe, merchantEn, merchantFr } from '../src/lib/merchant-i18n';
+import { productDetailFixture, productListFixture } from './support/stub-api';
 
 /**
  * FL10 merchant workspace UI against a synthetic same-origin BFF (fetch
@@ -74,10 +77,20 @@ afterEach(() => {
   act(() => root?.unmount());
   root = null;
   container.remove();
+  localStorage.removeItem('vaarg-merchant-locale');
   vi.unstubAllGlobals();
 });
 
 describe('FL10 merchant BFF', () => {
+  it('routes catalog reads and sync actions through the merchant boundary', () => {
+    expect(resolveMerchantRoute('GET', ['catalog', 'products'])?.apiPath).toBe('/v1/merchant/catalog/products');
+    expect(resolveMerchantRoute('GET', ['catalog', 'products', 'silk-scarf'])?.apiPath).toBe('/v1/merchant/catalog/products/silk-scarf');
+    expect(resolveMerchantRoute('GET', ['catalog', 'collections'])?.apiPath).toBe('/v1/merchant/catalog/collections');
+    expect(resolveMerchantRoute('POST', ['catalog', 'sync', 'step'])?.apiPath).toBe('/v1/merchant/catalog/sync/step');
+    expect(resolveMerchantRoute('POST', ['catalog', 'products', 'silk-scarf'])).toBeNull();
+    expect(resolveMerchantRoute('GET', ['catalog', 'products', '..'])).toBeNull();
+  });
+
   it('forwards only allowlisted routes with validated ids and only the merchant cookie', () => {
     expect(resolveMerchantRoute('GET', ['customers', CUSTOMER])?.apiPath).toBe(`/v1/merchant/customers/${CUSTOMER}`);
     expect(resolveMerchantRoute('POST', ['settings', 'store'])?.apiPath).toBe('/v1/merchant/settings/store');
@@ -102,6 +115,80 @@ describe('FL10 merchant BFF', () => {
 });
 
 describe('FL10 merchant workspace UI', () => {
+  it('switches the merchant interface language independently of the storefront', async () => {
+    stub((path) => path === '/api/merchant/workspace' ? Response.json(workspace('owner', ['catalog:read'])) : undefined);
+    await render(<MerchantShell><p>content</p></MerchantShell>);
+    const language = container.querySelector<HTMLSelectElement>('select[aria-label="Studio language"]')!;
+    await act(async () => { language.value = 'fr'; language.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(container.querySelector('.merchant-nav')?.textContent).toContain('Catalogue');
+    await act(async () => { language.value = 'de'; language.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(container.querySelector('.merchant-nav')?.textContent).toContain('Katalog');
+    expect(localStorage.getItem('vaarg-merchant-locale')).toBe('de');
+  });
+
+  it('shows provider inventory and runs catalog sync through the merchant API', async () => {
+    let steps = 0;
+    stub((path, init) => {
+      if (path === '/api/merchant/workspace') return Response.json(workspace('owner', ['catalog:read', 'catalog:sync', 'settings:read']));
+      if (path === '/api/merchant/catalog/status') return Response.json({ status: 'FRESH', completedAt: ISO, generation: STORE });
+      if (path.startsWith('/api/merchant/catalog/products?')) return Response.json(productListFixture());
+      if (path === '/api/merchant/catalog/products/linen-shirt') return Response.json(productDetailFixture());
+      if (path === '/api/merchant/settings/shopify') return Response.json({ status: 'CONFIGURED', domain: 'maison.myshopify.com' });
+      if (path === '/api/merchant/catalog/sync' && init?.method === 'POST') return Response.json({ status: 'STARTED_OR_RESUMED', completedAt: null });
+      if (path === '/api/merchant/catalog/sync/step' && init?.method === 'POST') {
+        steps += 1;
+        return Response.json({ status: steps === 1 ? 'products' : 'complete', completedAt: steps === 1 ? null : ISO });
+      }
+      return undefined;
+    });
+    await render(<MerchantShell><MerchantCatalog /></MerchantShell>);
+    expect(q('merchant-catalog')?.textContent).toContain('Linen Shirt');
+    await click([...container.querySelectorAll('button')].find(button => button.textContent === 'View details') ?? null);
+    expect(q('merchant-catalog')?.textContent).toContain('Available quantity: 5');
+    expect(container.querySelector('a[href="https://maison.myshopify.com/admin/products/123"]')).not.toBeNull();
+    await click([...container.querySelectorAll('button')].find(button => button.textContent === 'Synchronize catalog') ?? null);
+    expect(steps).toBe(2);
+    expect(calls.some(call => call.path === '/api/merchant/catalog/sync' && call.method === 'POST')).toBe(true);
+  });
+
+  it('saves shopper and voice changes as a draft without publishing them', async () => {
+    const config = { name: 'Maison', locale: 'fr', accent: 'blue', voice: 'warm', shopperEnabled: true };
+    stub((path, init) => {
+      if (path === '/api/merchant/workspace') return Response.json(workspace('owner', ['settings:read', 'settings:write']));
+      if (path === '/api/merchant/storefront') return Response.json({ revisions: [{ id: STORE, revision: 1, status: 'active', config, createdAt: ISO }] });
+      if (path === '/api/merchant/storefront/drafts' && init?.method === 'POST') return Response.json({ id: USER, revision: 2, status: 'draft', config: JSON.parse(String(init.body)), createdAt: ISO });
+      return undefined;
+    });
+    await render(<MerchantShell><MerchantStorefront writable /></MerchantShell>);
+    const checkbox = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    await click(checkbox);
+    await act(async () => { checkbox.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    await flush();
+    expect(calls.find(call => call.path === '/api/merchant/storefront/drafts')?.body).toMatchObject({ name: 'Maison', locale: 'fr', accent: 'blue', voice: 'warm', shopperEnabled: false });
+    expect(calls.some(call => call.path.endsWith('/publish'))).toBe(false);
+  });
+
+  it('previews an archived storefront revision and restores that revision', async () => {
+    const current = { name: 'Current', locale: 'en', accent: 'blue' };
+    const previous = { name: 'Previous', locale: 'fr', accent: 'gold' };
+    stub((path, init) => {
+      if (path === '/api/merchant/workspace') return Response.json(workspace('owner', ['settings:read', 'settings:write']));
+      if (path === '/api/merchant/storefront') return Response.json({ revisions: [
+        { id: STORE, revision: 2, status: 'active', config: current, createdAt: ISO },
+        { id: USER, revision: 1, status: 'archived', config: previous, createdAt: ISO },
+      ] });
+      if (path === '/api/merchant/storefront/1/publish' && init?.method === 'POST') return Response.json({ id: CUSTOMER, revision: 3, status: 'active', config: previous, createdAt: ISO });
+      return undefined;
+    });
+    await render(<MerchantShell><MerchantStorefront writable /></MerchantShell>);
+    const previews = [...container.querySelectorAll('button')].filter(button => button.textContent === 'Preview revision');
+    await click(previews[1] ?? null);
+    expect(container.querySelector<HTMLInputElement>('input[maxlength="60"]')?.value).toBe('Previous');
+    expect(container.querySelector('.studio-preview-brand')?.textContent).toBe('Previous');
+    await click([...container.querySelectorAll('button')].find(button => button.textContent === 'Restore') ?? null);
+    expect(calls.some(call => call.path === '/api/merchant/storefront/1/publish' && call.method === 'POST')).toBe(true);
+  });
+
   it('loads and updates store identity through the merchant API', async () => {
     stub((path, init) => {
       if (path === '/api/merchant/workspace') return Response.json(workspace('owner', ['settings:read', 'settings:write']));

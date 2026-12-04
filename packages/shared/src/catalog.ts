@@ -65,11 +65,14 @@ const decimal = z.string().regex(/^\d+(\.\d+)?$/);
 const v1Price = z.strictObject({ amount: decimal, currencyCode: z.string().regex(/^[A-Z]{3}$/) });
 export type CatalogV1Price = z.infer<typeof v1Price>;
 const v1Image = z.strictObject({ url: z.url(), altText: z.string().nullable() });
+const productRef = z.union([z.string().startsWith('gid://shopify/Product/'), z.string().regex(/^woo:\/\/product\/[1-9]\d{0,15}$/)]);
+const variantRef = z.union([z.string().startsWith('gid://shopify/ProductVariant/'), z.string().regex(/^woo:\/\/variant\/[1-9]\d{0,15}$/)]);
+const collectionRef = z.union([z.string().startsWith('gid://shopify/Collection/'), z.string().regex(/^woo:\/\/collection\/[1-9]\d{0,15}$/)]);
 const freshnessSchema = z.enum(['NOT_SYNCED','IN_PROGRESS','STALE','FRESH']);
 /** List-level states include provider configuration absence. */
 const availabilitySchema = z.enum(['NOT_CONFIGURED','NOT_SYNCED','IN_PROGRESS','STALE','FRESH']);
 const provenanceSchema = z.strictObject({
-  source: z.literal('shopify'),
+  source: z.enum(['shopify', 'woocommerce']),
   shopifyId: z.string().min(1).max(300),
   generation: z.uuid(),
   observedAt: z.iso.datetime(),
@@ -132,7 +135,7 @@ export const catalogV1CompareQuerySchema = z.strictObject({
 
 /** Curated product summary (list/search/related payloads). */
 export const catalogV1ProductSummarySchema = z.strictObject({
-  id: z.string().startsWith('gid://shopify/Product/'),
+  id: productRef,
   handle: z.string().min(1),
   title: z.string(),
   productType: z.string(),
@@ -148,7 +151,7 @@ export const catalogV1ProductSummarySchema = z.strictObject({
 export type CatalogV1ProductSummary = z.infer<typeof catalogV1ProductSummarySchema>;
 
 export const catalogV1VariantSchema = z.strictObject({
-  id: z.string().startsWith('gid://shopify/ProductVariant/'),
+  id: variantRef,
   title: z.string(),
   sku: z.string().nullable(),
   selectedOptions: z.array(z.strictObject({ name: z.string(), value: z.string() })),
@@ -185,12 +188,12 @@ export type CatalogV1ProductDetail = z.infer<typeof catalogV1ProductDetailSchema
 
 export const catalogV1VariantDetailSchema = z.strictObject({
   variant: catalogV1VariantSchema,
-  product: z.strictObject({ id: z.string().startsWith('gid://shopify/Product/'), handle: z.string(), title: z.string() }),
+  product: z.strictObject({ id: productRef, handle: z.string(), title: z.string() }),
 });
 export type CatalogV1VariantDetail = z.infer<typeof catalogV1VariantDetailSchema>;
 
 export const catalogV1CollectionSchema = z.strictObject({
-  id: z.string().startsWith('gid://shopify/Collection/'),
+  id: collectionRef,
   handle: z.string().min(1),
   title: z.string(),
   description: z.string(),
@@ -289,7 +292,7 @@ export type CatalogV1Status = z.infer<typeof catalogV1StatusSchema>;
 export const catalogV1CompatibleOptionsSchema = z.strictObject({
   status: freshnessSchema,
   completedAt: z.iso.datetime().nullable(),
-  product: z.strictObject({ id: z.string().startsWith('gid://shopify/Product/'), handle: z.string(), title: z.string() }),
+  product: z.strictObject({ id: productRef, handle: z.string(), title: z.string() }),
   options: z.array(z.strictObject({ name: z.string(), values: z.array(z.string()) })),
   personalization: z.array(z.strictObject({ namespace: z.string(), key: z.string(), type: z.string(), value: z.string(), source: provenanceSchema })),
   compatibility: z.literal('UNKNOWN'),

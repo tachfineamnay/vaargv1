@@ -94,8 +94,10 @@ function makeClientKey(prefix: string): string {
 
 export function PersonalShopperProvider({
   children,
+  enabled = true,
 }: {
   children: ReactNode;
+  enabled?: boolean;
 }): ReactElement {
   const router = useRouter();
   const sessionState = useOptionalSession();
@@ -588,7 +590,7 @@ export function PersonalShopperProvider({
   );
 
   return (
-    <PersonalShopperContext.Provider value={value}>
+    <PersonalShopperContext.Provider value={enabled ? value : null}>
       {children}
     </PersonalShopperContext.Provider>
   );

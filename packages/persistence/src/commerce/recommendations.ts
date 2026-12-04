@@ -109,7 +109,7 @@ function summaryDto(row: SummaryRow) {
     image: row.image_url ? { url: row.image_url, altText: row.image_alt } : null,
     updatedAt: row.provider_updated_at.toISOString(),
     provenance: {
-      source: 'shopify' as const,
+      source: row.product_gid.startsWith('woo://') ? 'woocommerce' as const : 'shopify' as const,
       shopifyId: row.product_gid,
       generation: row.generation,
       observedAt: row.observed_at.toISOString(),

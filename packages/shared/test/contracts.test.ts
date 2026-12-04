@@ -4,6 +4,9 @@ import {
   AppError,
   catalogQuerySchema,
   catalogV1ProductsQuerySchema,
+  catalogV1ProductSummarySchema,
+  catalogV1VariantSchema,
+  catalogV1CollectionSchema,
   createJsonLogger,
   echoRequestSchema,
   LIVENESS_SCHEMA_NAME,
@@ -16,6 +19,15 @@ import {
 } from '../src/index.js';
 
 const now = new Date().toISOString();
+
+it('accepts WooCommerce catalog records with truthful provider provenance', () => {
+  const provenance = { source: 'woocommerce', shopifyId: 'woo://product/12', generation: '00000000-0000-4000-8000-000000000001', observedAt: now };
+  const summary = { id: 'woo://product/12', handle: 'scarf', title: 'Scarf', productType: '', vendor: '', tags: [], availableForSale: true, priceMin: null, priceMax: null, image: null, updatedAt: now, provenance };
+  expect(catalogV1ProductSummarySchema.safeParse(summary).success).toBe(true);
+  expect(catalogV1VariantSchema.safeParse({ id: 'woo://variant/13', title: 'Blue', sku: null, selectedOptions: [], availableForSale: true, quantityAvailable: 2, currentlyNotInStock: false, price: { amount: '10', currencyCode: 'EUR' }, compareAtPrice: null, image: null, position: 0 }).success).toBe(true);
+  expect(catalogV1CollectionSchema.safeParse({ id: 'woo://collection/14', handle: 'gifts', title: 'Gifts', description: '', image: null, updatedAt: now, productCount: 1, provenance: { ...provenance, shopifyId: 'woo://collection/14' } }).success).toBe(true);
+  expect(catalogV1ProductSummarySchema.safeParse({ ...summary, id: 'woo://product/not-a-number' }).success).toBe(false);
+});
 
 describe('shared contracts — runtime configuration', () => {
   it('validates safe app environment and applies defaults', () => {
