@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       VAARG WooCommerce Checkout Bridge
  * Description:       Hands a WooCommerce Store API cart to the native WooCommerce checkout without exposing the Store API cart token to the shopper.
- * Version:           1.0.0
+ * Version:           1.1.0
  * Requires PHP:      8.0
  * Requires at least: 6.0
  * WC requires at least: 11.3
@@ -22,7 +22,11 @@ defined( 'ABSPATH' ) || exit;
 final class VAARG_WooCommerce_Checkout_Bridge {
 	private const REST_NAMESPACE = 'vaarg/v1';
 	private const REST_ROUTE     = '/checkout-session';
+	private const BRIDGE_ROUTE   = '/bridge';
 	private const TOKEN_CLASS    = '\\Automattic\\WooCommerce\\StoreApi\\Utilities\\CartTokenUtils';
+	private const VERSION        = '1.1.0';
+	/** The cart-link token helpers (and therefore the bridge) need WooCommerce 11.3. */
+	public const MIN_WC_VERSION  = '11.3';
 
 	public static function init(): void {
 		add_action( 'rest_api_init', array( self::class, 'register_routes' ) );
@@ -30,6 +34,15 @@ final class VAARG_WooCommerce_Checkout_Bridge {
 	}
 
 	public static function register_routes(): void {
+		register_rest_route(
+			self::REST_NAMESPACE,
+			self::BRIDGE_ROUTE,
+			array(
+				'methods'             => 'GET',
+				'callback'            => array( self::class, 'bridge_info' ),
+				'permission_callback' => array( self::class, 'authenticate' ),
+			)
+		);
 		register_rest_route(
 			self::REST_NAMESPACE,
 			self::REST_ROUTE,
@@ -44,6 +57,29 @@ final class VAARG_WooCommerce_Checkout_Bridge {
 					),
 				),
 			)
+		);
+	}
+
+	/**
+	 * Bridge health and compatibility report. VAARG reads this endpoint to know
+	 * whether the checkout handoff is usable before advertising it.
+	 */
+	public static function bridge_info(): WP_REST_Response {
+		$wc_version     = defined( 'WC_VERSION' ) ? (string) WC_VERSION : '';
+		$cart_supported = class_exists( self::TOKEN_CLASS )
+			&& method_exists( self::TOKEN_CLASS, 'get_cart_link_token' )
+			&& method_exists( self::TOKEN_CLASS, 'get_cart_link_customer_id' );
+		$wc_supported   = '' !== $wc_version && version_compare( $wc_version, self::MIN_WC_VERSION, '>=' );
+		return new WP_REST_Response(
+			array(
+				'bridge_version'      => self::VERSION,
+				'wc_version'          => $wc_version,
+				'php_version'         => PHP_VERSION,
+				'min_wc_version'      => self::MIN_WC_VERSION,
+				'cart_link_supported' => $cart_supported,
+				'compatible'          => $cart_supported && $wc_supported,
+			),
+			200
 		);
 	}
 

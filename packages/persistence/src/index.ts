@@ -49,6 +49,7 @@ export * from './commerce/woo-catalog.js';
 export * from './commerce/woo-store-cart.js';
 export * from './commerce/woo-cart-port.js';
 export * from './commerce/woo-webhook.js';
+export * from './commerce/woo-bridge.js';
 export { listDueWooCommerceWebhookEvents, syncWooCommerceOrders, projectWooCommerceOrder, projectWooCommerceCustomer, processWooCommerceWebhookEvent, type WooCommerceSyncDeps, type WooCommerceAdminReadPort, type WooCommerceOrder, type WooCommerceCustomer } from './customer/woo-cdp.js';
 export * from './customer/admin-api.js';
 export * from './embeddings/gemini.js';

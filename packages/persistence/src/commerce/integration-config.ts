@@ -665,6 +665,75 @@ export async function saveWooCommerceCredentials(pool: Pool, vault: CommerceCred
   });
 }
 
+/** Public WooCommerce installation metadata (never a secret). */
+export const wooCommerceConfigurationSchema = z.object({
+  website: z.string().max(2048),
+  bridge: z
+    .object({
+      readiness: z.enum(['READY', 'OUTDATED', 'INCOMPATIBLE', 'ABSENT', 'UNAUTHORIZED', 'UNREACHABLE']),
+      bridgeVersion: z.string().nullable(),
+      wooCommerceVersion: z.string().nullable(),
+      minWooCommerceVersion: z.string(),
+      cartLinkSupported: z.boolean(),
+      checkedAt: z.string(),
+      detail: z.string().nullable(),
+    })
+    .nullish(),
+  permissions: z
+    .object({
+      resources: z.record(z.string(), z.enum(['READ', 'FORBIDDEN', 'UNAUTHORIZED', 'NOT_FOUND', 'UNKNOWN'])),
+      writable: z.enum(['UNKNOWN', 'LIKELY', 'NO']),
+      checkedAt: z.string(),
+    })
+    .nullish(),
+});
+
+/** Store the latest verified diagnostics (bridge readiness and permissions). */
+export async function saveWooCommerceDiagnostics(
+  pool: Pool,
+  storeId: string,
+  diagnostics: {
+    bridge?: z.infer<typeof wooCommerceConfigurationSchema>['bridge'];
+    permissions?: z.infer<typeof wooCommerceConfigurationSchema>['permissions'];
+  },
+): Promise<void> {
+  await scoped(pool, storeId, async client => {
+    const row = (
+      await client.query<{ configuration: unknown }>(
+        `SELECT configuration FROM commerce_integrations WHERE store_id=$1 AND provider='woocommerce' FOR UPDATE`,
+        [storeId],
+      )
+    ).rows[0];
+    if (!row) throw new Error('WOOCOMMERCE_NOT_CONFIGURED');
+    const configuration = wooCommerceConfigurationSchema.parse(row.configuration);
+    await client.query(
+      `UPDATE commerce_integrations SET configuration=$2::jsonb, updated_at=now() WHERE store_id=$1 AND provider='woocommerce'`,
+      [
+        storeId,
+        JSON.stringify({
+          ...configuration,
+          ...(diagnostics.bridge !== undefined ? { bridge: diagnostics.bridge } : {}),
+          ...(diagnostics.permissions !== undefined ? { permissions: diagnostics.permissions } : {}),
+        }),
+      ],
+    );
+  });
+}
+
+/** The last verified diagnostics of a WooCommerce installation. */
+export async function readWooCommerceDiagnostics(pool: Pool, storeId: string) {
+  return scoped(pool, storeId, async client => {
+    const row = (
+      await client.query<{ configuration: unknown }>(
+        `SELECT configuration FROM commerce_integrations WHERE store_id=$1 AND provider='woocommerce'`,
+        [storeId],
+      )
+    ).rows[0];
+    if (!row) return null;
+    return wooCommerceConfigurationSchema.parse(row.configuration);
+  });
+}
+
 export async function readWooCommerceCredentials(pool: Pool, vault: CommerceCredentialVault, storeId: string) {
   return scoped(pool, storeId, async client => {
     const row = (await client.query<{ configuration: unknown; key_version: string; key_nonce: Buffer; key_tag: Buffer; key_ciphertext: Buffer; secret_version: string; secret_nonce: Buffer; secret_tag: Buffer; secret_ciphertext: Buffer }>(`SELECT i.configuration,k.key_version,k.nonce AS key_nonce,k.tag AS key_tag,k.ciphertext AS key_ciphertext,
@@ -673,7 +742,7 @@ export async function readWooCommerceCredentials(pool: Pool, vault: CommerceCred
       JOIN commerce_credentials s ON s.store_id=i.store_id AND s.provider=i.provider AND s.name='consumer_secret'
       WHERE i.store_id=$1 AND i.provider='woocommerce' AND i.enabled`, [storeId])).rows[0];
     if (!row) return null;
-    const { website } = z.strictObject({ website: z.string().max(2048) }).parse(row.configuration);
+    const { website } = wooCommerceConfigurationSchema.parse(row.configuration);
     const key: SecretRow = { name: 'consumer_key', key_version: row.key_version, nonce: row.key_nonce, tag: row.key_tag, ciphertext: row.key_ciphertext };
     const secret: SecretRow = { name: 'consumer_secret', key_version: row.secret_version, nonce: row.secret_nonce, tag: row.secret_tag, ciphertext: row.secret_ciphertext };
     return { website, consumerKey: vault.decrypt(storeId, 'woocommerce', key), consumerSecret: vault.decrypt(storeId, 'woocommerce', secret) };

@@ -1,6 +1,9 @@
 import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { z } from 'zod';
-import { BadRequestException, Body, ConflictException, Controller, Get, Header, Inject, Logger, Param, Post, Query, Req, ServiceUnavailableException, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Get, Header, Inject, Logger, Param, Post, Query, Req, Res, ServiceUnavailableException, UseGuards } from '@nestjs/common';
+import type { FastifyReply } from 'fastify';
 import type { FastifyRequest } from 'fastify';
 import {
   buildCrmConcurrencyKey,
@@ -63,6 +66,12 @@ import {
   readShopifyStorefront,
   saveWooCommerceCredentials,
   readWooCommerceCredentials,
+  readWooCommerceBridgeStatus,
+  checkWooCommercePermissions,
+  readWooCommerceDiagnostics,
+  saveWooCommerceDiagnostics,
+  WOO_BRIDGE_MIN_VERSION,
+  WOO_BRIDGE_MIN_WC_VERSION,
   readWooCommercePage,
   normalizeWooCommerceWebsite,
   disconnectWooCommerce,
@@ -116,7 +125,53 @@ export class MerchantWorkspaceController {
     const vault = loadCommerceCredentialVault();
     if (!vault) return { status: 'VAULT_NOT_CONFIGURED' };
     const record = await readWooCommerceCredentials(this.pool(), vault, principal.storeId);
-    return record ? { status: 'CONFIGURED', website: record.website } : { status: 'NOT_CONFIGURED' };
+    if (!record) return { status: 'NOT_CONFIGURED' };
+    const diagnostics = await readWooCommerceDiagnostics(this.pool(), principal.storeId);
+    return {
+      status: 'CONFIGURED',
+      website: record.website,
+      bridge: diagnostics?.bridge ?? null,
+      permissions: diagnostics?.permissions ?? null,
+      bridgeRequirements: { minBridgeVersion: WOO_BRIDGE_MIN_VERSION, minWooCommerceVersion: WOO_BRIDGE_MIN_WC_VERSION },
+    };
+  }
+
+  /** Downloadable bridge package (when the deployment ships the artifact). */
+  @Get('settings/woocommerce/bridge/plugin')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('settings:read')
+  async wooBridgePlugin(@Req() request: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+    principalOf(request);
+    const directory = process.env.WOO_BRIDGE_PACKAGE_DIR ?? join(process.cwd(), 'integrations', 'wordpress', 'vaarg-woo-commerce-bridge');
+    try {
+      const archive = await readFile(join(directory, 'vaarg-woo-commerce-bridge.zip'));
+      reply.header('content-type', 'application/zip');
+      reply.header('content-disposition', 'attachment; filename="vaarg-woo-commerce-bridge.zip"');
+      return archive;
+    } catch {
+      throw new ServiceUnavailableException('The WooCommerce bridge package is not available in this deployment');
+    }
+  }
+
+  /** Bridge package manifest: version, compatibility and install guidance. */
+  @Get('settings/woocommerce/bridge/manifest')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('settings:read')
+  async wooBridgeManifest(@Req() request: FastifyRequest) {
+    principalOf(request);
+    const directory = process.env.WOO_BRIDGE_PACKAGE_DIR ?? join(process.cwd(), 'integrations', 'wordpress', 'vaarg-woo-commerce-bridge');
+    try {
+      const manifest = JSON.parse(await readFile(join(directory, 'bridge-manifest.json'), 'utf8')) as Record<string, unknown>;
+      return { ...manifest, available: true };
+    } catch {
+      return {
+        available: false,
+        slug: 'vaarg-woo-commerce-bridge',
+        version: WOO_BRIDGE_MIN_VERSION,
+        requiresWoo: WOO_BRIDGE_MIN_WC_VERSION,
+        install: 'Download the plugin ZIP, then upload it from WordPress → Plugins → Add New → Upload Plugin.',
+      };
+    }
   }
 
   @Post('settings/woocommerce')
@@ -139,6 +194,11 @@ export class MerchantWorkspaceController {
     return { status: 'CONFIGURED' };
   }
 
+  /**
+   * Verify the WooCommerce installation: provider reachability, the observed
+   * permission set and the checkout bridge readiness. Checkout continuity is
+   * only advertised when the bridge is present and compatible.
+   */
   @Post('settings/woocommerce/verify')
   @Header('Cache-Control', 'private, no-store')
   @RequirePermissions('settings:write')
@@ -149,10 +209,25 @@ export class MerchantWorkspaceController {
     if (!vault) throw new ServiceUnavailableException('Commerce vault is not configured');
     const record = await readWooCommerceCredentials(this.pool(), vault, principal.storeId);
     if (!record) return { status: 'NOT_CONFIGURED' };
+    const [bridge, permissions] = await Promise.all([
+      readWooCommerceBridgeStatus(record),
+      checkWooCommercePermissions(record),
+    ]);
+    await saveWooCommerceDiagnostics(this.pool(), principal.storeId, { bridge, permissions });
+    let productsRead = false;
     try {
       await readWooCommercePage(record, 'products', 1, 1);
-      return { status: 'CONNECTED', productsRead: true };
-    } catch { return { status: 'CONNECTION_FAILED' }; }
+      productsRead = true;
+    } catch {
+      productsRead = false;
+    }
+    return {
+      status: productsRead ? 'CONNECTED' : 'CONNECTION_FAILED',
+      productsRead,
+      bridge,
+      permissions,
+      checkoutReady: bridge.readiness === 'READY',
+    };
   }
 
   @Post('settings/woocommerce/webhook-secret')

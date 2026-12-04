@@ -13,14 +13,34 @@ import {
   saveIntegration,
   saveShopifyCustomerAccount,
   saveShopifyStorefront,
-  verifyIntegration,
   verifyShopify,
+  verifyWooCommerce,
+  wooBridgeDownloadUrl,
   type MerchantCondition,
 } from '../../lib/merchant-client';
 import { MerchantNotice, useMerchantResource } from './MerchantShell';
 import type { MessageKey } from '../../lib/i18n';
 
 type Provider = 'woocommerce';
+type BridgeReadiness = 'READY' | 'OUTDATED' | 'INCOMPATIBLE' | 'ABSENT' | 'UNAUTHORIZED' | 'UNREACHABLE';
+type PermissionState = 'READ' | 'FORBIDDEN' | 'UNAUTHORIZED' | 'NOT_FOUND' | 'UNKNOWN';
+
+const bridgeLabel: Record<BridgeReadiness, MessageKey> = {
+  READY: 'connections.bridge.ready',
+  ABSENT: 'connections.bridge.absent',
+  INCOMPATIBLE: 'connections.bridge.incompatible',
+  OUTDATED: 'connections.bridge.outdated',
+  UNAUTHORIZED: 'connections.bridge.unauthorized',
+  UNREACHABLE: 'connections.bridge.unreachable',
+};
+
+const permissionLabel: Record<PermissionState, MessageKey> = {
+  READ: 'connections.permission.read',
+  FORBIDDEN: 'connections.permission.forbidden',
+  UNAUTHORIZED: 'connections.permission.unauthorized',
+  NOT_FOUND: 'connections.permission.not_found',
+  UNKNOWN: 'connections.permission.unknown',
+};
 type ShopifyMessage = 'saved' | 'connected' | 'failed' | 'disconnected' | 'installed' | 'refreshed' | 'reconciled' | null;
 
 export function MerchantIntegrations({ writable }: { writable: boolean }): ReactElement {
@@ -230,9 +250,15 @@ function Connection({ provider, writable }: { provider: Provider; writable: bool
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<'saved' | 'connected' | 'failed' | 'disconnected' | null>(null);
   const [error, setError] = useState<MerchantCondition | null>(null);
+  const [diagnostics, setDiagnostics] = useState<{
+    bridge: { readiness: BridgeReadiness; bridgeVersion: string | null; wooCommerceVersion: string | null; detail: string | null } | null;
+    permissions: { resources: Record<string, PermissionState>; writable: 'UNKNOWN' | 'LIKELY' | 'NO' } | null;
+  } | null>(null);
   const data = resource.state.status === 'ready' ? resource.state.data : null;
   const configured = data?.status === 'CONFIGURED';
   const label = 'WooCommerce';
+  const bridge = diagnostics?.bridge ?? (data?.bridge ? { readiness: data.bridge.readiness, bridgeVersion: data.bridge.bridgeVersion, wooCommerceVersion: data.bridge.wooCommerceVersion, detail: data.bridge.detail } : null);
+  const permissions = diagnostics?.permissions ?? (data?.permissions ? { resources: data.permissions.resources, writable: data.permissions.writable } : null);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -247,10 +273,12 @@ function Connection({ provider, writable }: { provider: Provider; writable: bool
   }
   async function verify() {
     setBusy(true); setError(null); setMessage(null);
-    const result = await verifyIntegration(provider);
+    const result = await verifyWooCommerce();
     setBusy(false);
-    if (!result.ok) setError(result.condition);
-    else setMessage(result.data.status === 'CONNECTED' ? 'connected' : 'failed');
+    if (!result.ok) { setError(result.condition); return; }
+    setDiagnostics({ bridge: result.data.bridge, permissions: result.data.permissions });
+    setMessage(result.data.status === 'CONNECTED' ? 'connected' : 'failed');
+    void resource.reload();
   }
   async function disconnect() {
     setBusy(true); setError(null); setMessage(null);
@@ -269,12 +297,22 @@ function Connection({ provider, writable }: { provider: Provider; writable: bool
     {resource.state.status === 'loading' ? <p className="prefs__note" role="status">{t('merchant.loading')}</p> : null}
     {resource.state.status === 'error' ? <MerchantNotice condition={resource.state.condition} onRetry={() => void resource.reload()} /> : null}
     {data?.domain || data?.website ? <p className="merchant-connection__address">{data.domain ?? data.website}</p> : null}
+    {bridge ? <p className="prefs__note">{t('connections.bridge')}: {t(bridgeLabel[bridge.readiness])}{bridge.wooCommerceVersion ? ` · WooCommerce ${bridge.wooCommerceVersion}` : ''}</p> : null}
+    {bridge && bridge.readiness !== 'READY' ? <p className="prefs__note">{t('connections.bridgeHint')}</p> : null}
+    {permissions ? <ul className="merchant-connection__capabilities">
+      {Object.entries(permissions.resources).map(([resource, state]) =>
+        <li key={resource} data-state={state === 'READ' ? 'ready' : 'unavailable'}>
+          {resource} · {t(permissionLabel[state])}
+        </li>,
+      )}
+    </ul> : null}
     {message ? <p className="merchant-connection__message" role={message === 'failed' ? 'alert' : 'status'}>{t(`connections.${message}`)}</p> : null}
     {error ? <MerchantNotice condition={error} /> : null}
     {writable && data && data.status !== 'VAULT_NOT_CONFIGURED' ? <>
       <div className="prefs__actions merchant-connection__actions">
         {configured ? <button className="btn btn--small" type="button" disabled={busy} onClick={() => void verify()}>{busy ? t('merchant.loading') : t('connections.verify')}</button> : null}
         {configured ? <button className="btn btn--ghost btn--small" type="button" disabled={busy} onClick={() => void disconnect()}>{t('connections.disconnect')}</button> : null}
+        {configured && bridge && bridge.readiness !== 'READY' ? <a className="btn btn--ghost btn--small" href={wooBridgeDownloadUrl} download>{t('connections.downloadPlugin')}</a> : null}
       </div>
       <details className="merchant-connection__details">
         <summary>{configured ? t('connections.replace') : t('connections.configure')}</summary>

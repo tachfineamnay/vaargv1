@@ -131,12 +131,54 @@ export const getSettings = () => get('settings', (raw) => merchantSettingsRespon
 const merchantStoreSchema = z.object({ storeId: z.string().uuid(), name: z.string(), slug: z.string(), status: z.enum(['active', 'suspended', 'archived']) });
 export const getMerchantStore = () => get('settings/store', raw => merchantStoreSchema.parse(raw));
 export const updateMerchantStore = (name: string) => post('settings/store', { name }, raw => merchantStoreSchema.parse(raw));
-const integrationStatusSchema = z.object({ status: z.enum(['CONFIGURED', 'NOT_CONFIGURED', 'VAULT_NOT_CONFIGURED', 'DISCONNECTED']), domain: z.string().optional(), website: z.string().optional(), storefrontTokenType: z.enum(['public', 'private']).optional() });
+const wooBridgeSchema = z.object({
+  readiness: z.enum(['READY', 'OUTDATED', 'INCOMPATIBLE', 'ABSENT', 'UNAUTHORIZED', 'UNREACHABLE']),
+  bridgeVersion: z.string().nullable(),
+  wooCommerceVersion: z.string().nullable(),
+  minWooCommerceVersion: z.string(),
+  cartLinkSupported: z.boolean(),
+  checkedAt: z.string(),
+  detail: z.string().nullable(),
+});
+const wooPermissionsSchema = z.object({
+  resources: z.record(z.string(), z.enum(['READ', 'FORBIDDEN', 'UNAUTHORIZED', 'NOT_FOUND', 'UNKNOWN'])),
+  writable: z.enum(['UNKNOWN', 'LIKELY', 'NO']),
+  checkedAt: z.string(),
+});
+const integrationStatusSchema = z.object({
+  status: z.enum(['CONFIGURED', 'NOT_CONFIGURED', 'VAULT_NOT_CONFIGURED', 'DISCONNECTED']),
+  domain: z.string().optional(),
+  website: z.string().optional(),
+  storefrontTokenType: z.enum(['public', 'private']).optional(),
+  bridge: wooBridgeSchema.nullable().optional(),
+  permissions: wooPermissionsSchema.nullable().optional(),
+});
 const integrationActionSchema = z.object({ status: z.enum(['CONFIGURED', 'CONNECTED', 'CONNECTION_FAILED', 'NOT_CONFIGURED', 'DISCONNECTED']) });
+const wooVerificationSchema = z.object({
+  status: z.enum(['CONNECTED', 'NOT_CONFIGURED', 'CONNECTION_FAILED']),
+  productsRead: z.boolean(),
+  bridge: wooBridgeSchema,
+  permissions: wooPermissionsSchema,
+  checkoutReady: z.boolean(),
+});
 export const getIntegration = (provider: 'woocommerce') => get(`settings/${provider}`, raw => integrationStatusSchema.parse(raw));
 export const saveIntegration = (provider: 'woocommerce', body: unknown) => post(`settings/${provider}`, body, raw => integrationActionSchema.parse(raw));
 export const verifyIntegration = (provider: 'woocommerce') => post(`settings/${provider}/verify`, {}, raw => integrationActionSchema.parse(raw));
 export const disconnectWooCommerce = () => post('settings/woocommerce/disconnect', {}, raw => integrationActionSchema.parse(raw));
+export const verifyWooCommerce = () => post('settings/woocommerce/verify', {}, raw => wooVerificationSchema.parse(raw));
+export const getWooBridgeManifest = () =>
+  get('settings/woocommerce/bridge/manifest', raw =>
+    z.object({
+      available: z.boolean(),
+      name: z.string().optional(),
+      version: z.string().optional(),
+      requiresWoo: z.string().optional(),
+      testedWoo: z.string().optional(),
+      file: z.string().optional(),
+      install: z.string().optional(),
+    }).parse(raw),
+  );
+export const wooBridgeDownloadUrl = '/api/merchant/settings/woocommerce/bridge/plugin';
 
 const shopifyCapabilitySchema = z.object({
   catalog: z.boolean(),

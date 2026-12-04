@@ -1,0 +1,16 @@
+{
+  "name": "VAARG WooCommerce Checkout Bridge",
+  "slug": "vaarg-woo-commerce-bridge",
+  "version": "1.1.0",
+  "file": "vaarg-woo-commerce-bridge.zip",
+  "sha256": "00a0f4752c7c5949bec8315f8bf55afb2ad48a5355c5f004f73e6d3e2a86f0f0",
+  "bytes": 7052,
+  "requiresPhp": "8.0",
+  "requiresWoo": "11.3",
+  "testedWoo": "11.3",
+  "files": [
+    "vaarg-woo-commerce-bridge/README.md",
+    "vaarg-woo-commerce-bridge/tests/bridge-test.php",
+    "vaarg-woo-commerce-bridge/vaarg-woo-commerce-bridge.php"
+  ]
+}
