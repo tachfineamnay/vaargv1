@@ -33,6 +33,7 @@ const tenantContext = (bindings: StorefrontBinding[], host: unknown) => {
 const tenantsOf = (bindings: StorefrontBinding[]) => ({
   identify: (host: unknown) => bindings.find((entry) => entry.host === host) ?? null,
   resolve: async (host: unknown) => tenantContext(bindings, host),
+  bindingFor: async (tenant: { storeId: string }) => bindings.find((entry) => entry.storeId === tenant.storeId) ?? null,
 });
 const merchantAuthOf = () => ({
   authorizeMerchant: auth,

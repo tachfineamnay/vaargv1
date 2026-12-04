@@ -86,7 +86,8 @@ export class CatalogService {
     const parsed = catalogHttpQuerySchema.safeParse(query ?? {});
     if (!parsed.success || (handle !== undefined && (!/^[a-z0-9][a-z0-9-]{0,254}$/.test(handle))) || (kind === 'collection' && (parsed.data?.available !== undefined || parsed.data?.collectionId !== undefined))) throw new BadRequestException('Invalid catalog query');
     if (!this.bindings.length) return catalogResponseSchema.parse({ status:'NOT_CONFIGURED', completedAt:null, items:[], nextCursor:null });
-    const binding = this.tenants.identify(host);
+    const tenant = await this.tenants.resolve(host, `host-${Date.now().toString(36)}`);
+    const binding = await this.tenants.bindingFor(tenant);
     if (!binding) throw new NotFoundException('Unknown storefront');
     if (!await resolveCommerceGateway(this.database.getPool(), this.valkey.getRateClient(), binding)) return catalogResponseSchema.parse({ status:'NOT_CONFIGURED', completedAt:null, items:[], nextCursor:null });
     const response = await import('@vaarg/persistence').then((persistence) => persistence.readCatalogProjection(this.database.getPool(), { storeId: binding.storeId, country: binding.country, language: binding.language }, { ...parsed.data, kind, maxAgeMs: FRESHNESS_MAX_AGE_MS, ...(handle ? { handle } : {}) }));
@@ -142,7 +143,7 @@ export class CatalogService {
   /** Verified tenant (active store) + server-owned provider configuration. */
   private async v1Context(host: unknown, correlationId: string): Promise<{ tenant: TenantContext; binding: StorefrontBinding | null; configured: boolean }> {
     const tenant = await this.tenants.resolve(host, correlationId);
-    const binding = this.tenants.identify(host) ?? null;
+    const binding = await this.tenants.bindingFor(tenant);
     const configured = !!binding && !!await resolveCommerceGateway(this.database.getPool(), this.valkey.getRateClient(), binding);
     return { tenant, binding, configured };
   }

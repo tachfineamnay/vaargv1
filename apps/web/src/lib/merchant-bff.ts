@@ -96,6 +96,17 @@ export const MERCHANT_ROUTES: readonly MerchantRoute[] = [
   r('POST', `campaigns/(${UUID})/dispatch`, (m) => `/v1/marketing/campaigns/${m[1]}/dispatch`, { body: false }),
   r('POST', `campaigns/(${UUID})/test-send`, (m) => `/v1/marketing/campaigns/${m[1]}/test-send`),
   r('GET', `campaigns/(${UUID})/preview`, (m) => `/v1/marketing/campaigns/${m[1]}/preview`, { query: ['revision'] }),
+  // Dynamic store management (own storefront: domains, markets, onboarding).
+  r('POST', 'auth/register', () => '/v1/merchant/register'),
+  r('GET', 'stores', () => '/v1/merchant/stores'),
+  r('GET', 'stores/domains', () => '/v1/merchant/stores/domains'),
+  r('POST', 'stores/domains', () => '/v1/merchant/stores/domains'),
+  r('POST', `stores/domains/(${UUID})/verify`, (m) => `/v1/merchant/stores/domains/${m[1]}/verify`),
+  r('GET', 'stores/markets', () => '/v1/merchant/stores/markets'),
+  r('POST', 'stores/markets', () => '/v1/merchant/stores/markets'),
+  r('GET', 'stores/onboarding', () => '/v1/merchant/stores/onboarding'),
+  r('POST', 'stores/onboarding/step', () => '/v1/merchant/stores/onboarding/step'),
+  r('POST', 'stores/onboarding/complete', () => '/v1/merchant/stores/onboarding/complete'),
 ];
 
 /** Extract only the merchant session cookie as `name=value`. */

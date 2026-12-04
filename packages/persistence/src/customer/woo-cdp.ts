@@ -124,12 +124,13 @@ export async function syncWooCommerceOrders(
   pool: Pool,
   storeId: string,
   deps: WooCommerceSyncDeps,
-  options: { since?: Date; maxPages?: number } = {},
+  options: { since?: Date; maxPages?: number; restart?: boolean } = {},
 ): Promise<{ status: 'COMPLETED' | 'PARTIAL'; pagesProcessed: number; ordersProjected: number; cursor: string | null }> {
   if (!deps.admin) return { status: 'COMPLETED', pagesProcessed: 0, ordersProjected: 0, cursor: null };
   const scopes = await deps.admin.readScopes();
   if (!scopes.ordersReadable) return { status: 'COMPLETED', pagesProcessed: 0, ordersProjected: 0, cursor: null };
-  let cursor: string | null = options.since ? options.since.toISOString() : null;
+  // A restart replays the provider feed from its beginning; no provider write is replayed.
+  let cursor: string | null = options.restart ? null : options.since ? options.since.toISOString() : null;
   let pages = 0;
   let projected = 0;
   const maxPages = options.maxPages ?? 10;

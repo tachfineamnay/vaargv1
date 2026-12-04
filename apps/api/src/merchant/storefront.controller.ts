@@ -1,108 +1,55 @@
-import {
-  Controller,
-  Get,
-  Header,
-  Inject,
-  Logger,
-  NotFoundException,
-  Param,
-  Query,
-  Req,
-} from '@nestjs/common';
+import { Controller, Get, Header, Inject, NotFoundException, Req } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
-import { z } from 'zod';
-import {
-  resolveStorefront,
-  loadStorefrontBindings,
-  type StorefrontBinding,
-} from '@vaarg/persistence';
-import { DatabaseClient } from '../infra/database-client.js';
 import { TenantContextResolver } from '../tenant/tenant-context.resolver.js';
+import { correlationIdOf } from '../common/request-context.js';
 
 /**
- * Authenticated storefront config (merchant workspace access).
+ * Storefront configuration. The tenant is resolved from the request host
+ * (verified domain registry first, static bindings as fallback) and the
+ * provider configuration comes from the store's own commerce integration.
  */
+async function storefrontConfig(tenants: TenantContextResolver, request: FastifyRequest) {
+  const host = request.headers.host;
+  if (!host) throw new NotFoundException('Host header required');
+  const tenant = await tenants.resolve(host, correlationIdOf(request));
+  const binding = await tenants.bindingFor(tenant);
+  return {
+    storeId: tenant.storeId,
+    country: tenant.country,
+    language: tenant.language,
+    currency: tenant.currency,
+    shopifyDomain: binding?.shopifyDomain,
+    checkoutHosts: binding?.checkoutHosts ?? [],
+    metafields: binding?.metafields ?? [],
+  };
+}
+
+/** Authenticated storefront config (merchant workspace access). */
 @Controller('v1/merchant/storefront')
 export class MerchantStorefrontController {
-  private readonly logger = new Logger(MerchantStorefrontController.name);
-
-  constructor(
-    @Inject(TenantContextResolver) private readonly tenants: TenantContextResolver,
-  ) {}
-
-  private readonly bindings = loadStorefrontBindings();
+  constructor(@Inject(TenantContextResolver) private readonly tenants: TenantContextResolver) {}
 
   @Get('config')
   @Header('Cache-Control', 'private, no-store')
   async config(@Req() request: FastifyRequest) {
-    const host = request.headers.host;
-    if (!host) throw new NotFoundException('Host header required');
-    
-    const binding = resolveStorefront(this.bindings, host);
-    if (!binding) throw new NotFoundException('Storefront not found');
-    
-    return {
-      storeId: binding.storeId,
-      country: binding.country,
-      language: binding.language,
-      currency: binding.currency,
-      shopifyDomain: binding.shopifyDomain,
-      checkoutHosts: binding.checkoutHosts,
-      metafields: binding.metafields,
-    };
+    return storefrontConfig(this.tenants, request);
   }
 }
 
-/**
- * Public storefront config (storefront access, no auth).
- */
+/** Public storefront config (storefront access, no auth). */
 @Controller('v1/storefront')
 export class PublicStorefrontController {
-  private readonly logger = new Logger(PublicStorefrontController.name);
-
-  constructor(
-    @Inject(TenantContextResolver) private readonly tenants: TenantContextResolver,
-  ) {}
-
-  private readonly bindings = loadStorefrontBindings();
+  constructor(@Inject(TenantContextResolver) private readonly tenants: TenantContextResolver) {}
 
   @Get('resolve')
   @Header('Cache-Control', 'private, no-store')
   async resolve(@Req() request: FastifyRequest) {
-    const host = request.headers.host;
-    if (!host) throw new NotFoundException('Host header required');
-    
-    const binding = resolveStorefront(this.bindings, host);
-    if (!binding) throw new NotFoundException('Storefront not found');
-    
-    return {
-      storeId: binding.storeId,
-      country: binding.country,
-      language: binding.language,
-      currency: binding.currency,
-      shopifyDomain: binding.shopifyDomain,
-      checkoutHosts: binding.checkoutHosts,
-      metafields: binding.metafields,
-    };
+    return storefrontConfig(this.tenants, request);
   }
 
   @Get('config')
   @Header('Cache-Control', 'private, no-store')
   async config(@Req() request: FastifyRequest) {
-    const host = request.headers.host;
-    if (!host) throw new NotFoundException('Host header required');
-    
-    const binding = resolveStorefront(this.bindings, host);
-    if (!binding) throw new NotFoundException('Storefront not found');
-    
-    return {
-      storeId: binding.storeId,
-      country: binding.country,
-      language: binding.language,
-      currency: binding.currency,
-      shopifyDomain: binding.shopifyDomain,
-      checkoutHosts: binding.checkoutHosts,
-      metafields: binding.metafields,
-    };
+    return storefrontConfig(this.tenants, request);
   }
 }

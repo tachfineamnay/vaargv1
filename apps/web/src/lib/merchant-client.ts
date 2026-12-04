@@ -146,3 +146,25 @@ export const listPolicies = () => get('settings/policies', (raw) => merchantPoli
 export const draftPolicy = (input: { kind: string; locale: string; title: string; body: string }) => post('settings/policies', input, (raw) => merchantPolicySchema.parse(raw));
 export const verifyPolicy = (id: string, expectedVersion: number) => post(`settings/policies/${encodeURIComponent(id)}/verify`, { expectedVersion }, (raw) => merchantPolicySchema.parse(raw));
 export const archivePolicy = (id: string) => post(`settings/policies/${encodeURIComponent(id)}/archive`, {}, (raw) => merchantPolicySchema.parse(raw));
+
+const storeSchema = z.object({ storeId: z.string().uuid(), name: z.string(), slug: z.string(), status: z.enum(['active', 'suspended', 'archived']) });
+const storeDomainSchema = z.object({ domainId: z.string().uuid(), domain: z.string(), domainType: z.enum(['primary', 'subdomain', 'custom']), verificationStatus: z.enum(['pending', 'verified', 'failed']), sslStatus: z.string(), isPrimary: z.boolean(), createdAt: z.string() });
+const storeMarketSchema = z.object({ marketId: z.string().uuid(), country: z.string().length(2), language: z.string(), currency: z.string().length(3), isDefault: z.boolean(), status: z.string() });
+const storeOnboardingSchema = z.object({ sessionId: z.string().uuid(), currentStep: z.string(), completedSteps: z.array(z.string()), stepData: z.record(z.string(), z.unknown()), status: z.string(), updatedAt: z.string() });
+export const registerStore = (input: { email: string; password: string; displayName?: string; name: string; slug: string; defaultMarket?: { country: string; language: string; currency: string } }) =>
+  post('auth/register', input, raw => z.object({ storeId: z.string().uuid(), slug: z.string(), host: z.string(), email: z.string().email() }).parse(raw));
+export const getStore = () => get('stores', raw => z.object({ store: storeSchema }).parse(raw).store);
+export const listStoreDomains = () => get('stores/domains', raw => z.object({ domains: z.array(storeDomainSchema) }).parse(raw).domains);
+export const addStoreDomain = (input: { domain: string; domainType?: 'primary' | 'subdomain' | 'custom' }) =>
+  post('stores/domains', input, raw => z.object({ domain: storeDomainSchema.extend({ verificationHost: z.string(), verificationToken: z.string() }) }).parse(raw).domain);
+export const verifyStoreDomain = (domainId: string, token: string) =>
+  post('stores/domains/' + encodeURIComponent(domainId) + '/verify', { token }, raw => z.object({ domain: storeDomainSchema, verified: z.boolean() }).parse(raw));
+export const listStoreMarkets = () => get('stores/markets', raw => z.object({ markets: z.array(storeMarketSchema) }).parse(raw).markets);
+export const upsertStoreMarket = (input: { country: string; language: string; currency: string; isDefault?: boolean }) =>
+  post('stores/markets', input, raw => z.object({ market: storeMarketSchema }).parse(raw).market);
+export const getStoreOnboarding = () => get('stores/onboarding', raw => z.object({ onboarding: storeOnboardingSchema }).parse(raw).onboarding);
+export const updateStoreOnboardingStep = (step: string, stepData?: Record<string, unknown>) =>
+  post('stores/onboarding/step', { step, ...(stepData ? { stepData } : {}) }, raw => z.object({ onboarding: storeOnboardingSchema }).parse(raw).onboarding);
+export const completeStoreOnboarding = () =>
+  post('stores/onboarding/complete', {}, raw => z.object({ onboarding: storeOnboardingSchema }).parse(raw).onboarding);
+

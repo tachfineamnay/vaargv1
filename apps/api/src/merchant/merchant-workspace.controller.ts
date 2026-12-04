@@ -231,7 +231,7 @@ export class MerchantWorkspaceController {
     const { principal, tenant } = principalOf(request);
     const input = z.strictObject({ shopDomain: z.string().regex(/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/), state: z.string().optional() }).safeParse(body);
     if (!input.success) throw new BadRequestException('Invalid shop domain');
-    const binding = this.tenants.identify(tenant.host);
+    const binding = await this.tenants.bindingFor(tenant);
     if (!binding || binding.storeId !== principal.storeId || binding.shopifyDomain !== input.data.shopDomain) throw new BadRequestException('Shop domain does not match this storefront');
     const { buildInstallUrl, generateState, createShopifyOAuthConfigFromEnv } = await import('@vaarg/persistence');
     const config = createShopifyOAuthConfigFromEnv();
@@ -248,7 +248,7 @@ export class MerchantWorkspaceController {
     const { principal, tenant } = principalOf(request);
     const input = z.strictObject({ shopDomain: z.string().regex(/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/), code: z.string().min(1), state: z.string().min(1) }).safeParse(body);
     if (!input.success) throw new BadRequestException('Invalid OAuth callback');
-    const binding = this.tenants.identify(tenant.host);
+    const binding = await this.tenants.bindingFor(tenant);
     if (!binding || binding.storeId !== principal.storeId || binding.shopifyDomain !== input.data.shopDomain) throw new BadRequestException('Shop domain does not match this storefront');
     const { completeShopifyInstallation, createShopifyOAuthConfigFromEnv, verifyOAuthCallback } = await import('@vaarg/persistence');
     const config = createShopifyOAuthConfigFromEnv();
@@ -280,7 +280,7 @@ export class MerchantWorkspaceController {
     const { principal, tenant } = principalOf(request);
     const input = z.strictObject({ domain: z.string().regex(/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/), storefrontTokenType: z.enum(['public', 'private']), storefrontToken: z.string().min(1).max(4096).regex(/^[^\s]+$/) }).safeParse(body);
     if (!input.success) throw new BadRequestException('Invalid Shopify configuration');
-    const binding = this.tenants.identify(tenant.host);
+    const binding = await this.tenants.bindingFor(tenant);
     if (!binding || binding.storeId !== principal.storeId || binding.shopifyDomain !== input.data.domain) throw new BadRequestException('Shop domain does not match this storefront');
     const vault = loadCommerceCredentialVault();
     if (!vault) throw new ServiceUnavailableException('Commerce vault is not configured');

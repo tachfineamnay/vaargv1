@@ -32,7 +32,7 @@ beforeEach(() => {
 });
 describe('WooCommerce webhooks', () => {
   it('authenticates, minimizes data and marks the scoped catalog stale', async () => {
-    expect(await ingestWooCommerceWebhook(pool, vault, store, { rawBody: raw, headers })).toEqual({ status: 'ACCEPTED' });
+    expect(await ingestWooCommerceWebhook(pool, vault, store, { rawBody: raw, headers })).toMatchObject({ status: 'ACCEPTED', storeId: store });
     const insert = query.mock.calls.find(call => call[0].includes('INSERT INTO webhook_inbox'));
     expect(insert?.[1]).toContain(JSON.stringify({ productId: 42 }));
     expect(query.mock.calls.some(call => call[0].includes('UPDATE catalog_imports') && call[1][0] === store)).toBe(true);

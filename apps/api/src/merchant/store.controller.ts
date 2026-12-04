@@ -1,69 +1,24 @@
-
-import {
-  BadRequestException,
-  Body,
-  ConflictException,
-  Controller,
-  Get,
-  Header,
-  Inject,
-  Logger,
-  NotFoundException,
-  Param,
-  Post,
-  Put,
-  Query,
-  Req,
-  UseGuards,
-} from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, Inject, Param, Post, Req, UseGuards } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
-  createStore,
-  getStoreById,
-  getMerchantStores,
-  updateStore,
+  completeStoreOnboarding,
+  deactivateStore,
+  getStoreOnboarding,
+  listStoreDomains,
+  listStoreMarkets,
   addStoreDomain,
+  readMerchantStore,
+  removeStoreDomain,
+  removeStoreMarket,
+  updateStoreOnboardingStep,
+  upsertStoreMarket,
   verifyStoreDomain,
-  addStoreMarket,
-  getStoreMarkets,
-  inviteMerchantToStore,
-  acceptStoreInvitation,
-  getOnboardingSession,
-  updateOnboardingStep,
-  completeOnboarding,
-  getStoreConfig,
-  type Store,
-  type StoreDomain,
-  type StoreMarket,
 } from '@vaarg/persistence';
 import { DatabaseClient } from '../infra/database-client.js';
 import { MerchantAuthGuard } from '../identity/merchant-auth.guard.js';
-
-const createStoreSchema = z.strictObject({
-  name: z.string().trim().min(1).max(200),
-  slug: z.string().trim().min(1).max(120).regex(/^[a-z0-9-]+$/),
-  domain: z.string().url().optional(),
-  subdomain: z.string().trim().min(1).max(120).regex(/^[a-z0-9-]+$/).optional(),
-  defaultCountry: z.string().length(2).optional(),
-  defaultLanguage: z.string().min(2).max(3).optional(),
-  defaultCurrency: z.string().length(3).optional(),
-});
-
-const updateStoreSchema = z.strictObject({
-  name: z.string().trim().min(1).max(200).optional(),
-  defaultCountry: z.string().length(2).optional(),
-  defaultLanguage: z.string().min(2).max(3).optional(),
-  defaultCurrency: z.string().length(3).optional(),
-  activationStatus: z.enum(['pending', 'active', 'deactivated']).optional(),
-  storefrontUrl: z.string().url().optional(),
-  adminUrl: z.string().url().optional(),
-});
-
-const domainSchema = z.strictObject({
-  domain: z.string().min(1).max(253).regex(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/),
-  domainType: z.enum(['primary', 'subdomain', 'custom']).default('custom'),
-});
+import { PermissionsGuard } from '../identity/permissions.guard.js';
+import { assertMerchantMutation, handle, principalOf, uuidParam } from './merchant-http.js';
 
 const marketSchema = z.strictObject({
   country: z.string().length(2).regex(/^[A-Z]{2}$/),
@@ -72,220 +27,143 @@ const marketSchema = z.strictObject({
   isDefault: z.boolean().default(false),
 });
 
-const inviteSchema = z.strictObject({
-  email: z.string().trim().toLowerCase().pipe(z.email().max(320)),
-  role: z.enum(['owner', 'admin', 'manager', 'viewer']).default('admin'),
-});
-
-const onboardingStepSchema = z.strictObject({
-  step: z.string().min(1),
-  stepData: z.record(z.unknown()).optional(),
-});
-
+/**
+ * Store operations of the tenant the merchant session belongs to. Every
+ * route is scoped to that store: the store id never comes from the request.
+ */
 @Controller('v1/merchant/stores')
-@UseGuards(MerchantAuthGuard)
+@UseGuards(MerchantAuthGuard, PermissionsGuard)
 export class StoreController {
-  private readonly logger = new Logger(StoreController.name);
-
-  constructor(
-    @Inject(DatabaseClient) private readonly database: DatabaseClient,
-  ) {}
-
-  private db() { return this.database.getDb(); }
-
-  @Post()
-  @Header('Cache-Control', 'private, no-store')
-  async create(@Req() request: FastifyRequest, @Body() body: unknown) {
-    const { merchant } = (request as any).merchantPrincipal;
-    const input = z.strictObject({
-      name: z.string().trim().min(1).max(200),
-      slug: z.string().trim().min(1).max(120).regex(/^[a-z0-9-]+$/),
-      domain: z.string().url().optional(),
-      subdomain: z.string().trim().min(1).max(120).regex(/^[a-z0-9-]+$/).optional(),
-      defaultCountry: z.string().length(2).optional(),
-      defaultLanguage: z.string().min(2).max(3).optional(),
-      defaultCurrency: z.string().length(3).optional(),
-    }).parse(body);
-    
-    const store = await createStore(this.db(), merchant.merchantId, input);
-    return { store };
-  }
+  constructor(@Inject(DatabaseClient) private readonly database: DatabaseClient) {}
 
   @Get()
   @Header('Cache-Control', 'private, no-store')
-  async list(@Req() request: FastifyRequest) {
-    const { merchant } = (request as any).merchantPrincipal;
-    const stores = await getMerchantStores(this.db(), merchant.merchantId);
-    return { stores };
+  async get(@Req() request: FastifyRequest) {
+    return handle(async () => {
+      const { principal } = principalOf(request);
+      return { store: await readMerchantStore(this.database.getPool(), principal) };
+    });
   }
 
-  @Get(':storeId')
+  @Get('domains')
   @Header('Cache-Control', 'private, no-store')
-  async get(@Param('storeId') storeId: string, @Req() request: FastifyRequest) {
-    const { merchant } = (request as any).merchantPrincipal;
-    const store = await getStoreById(this.db(), storeId);
-    if (!store) throw new NotFoundException('Store not found');
-    
-    // Verify merchant has access to this store
-    // In a real implementation, check merchantStoreMemberships
-    return { store };
+  async listDomains(@Req() request: FastifyRequest) {
+    return handle(async () => {
+      const { principal } = principalOf(request);
+      return listStoreDomains(this.database.getPool(), principal);
+    });
   }
 
-  @Put(':storeId')
+  @Post('domains')
   @Header('Cache-Control', 'private, no-store')
-  async update(@Param('storeId') storeId: string, @Body() body: unknown, @Req() request: FastifyRequest) {
-    const input = z.strictObject({
-      name: z.string().trim().min(1).max(200).optional(),
-      defaultCountry: z.string().length(2).optional(),
-      defaultLanguage: z.string().min(2).max(3).optional(),
-      defaultCurrency: z.string().length(3).optional(),
-      activationStatus: z.enum(['pending', 'active', 'deactivated']).optional(),
-      storefrontUrl: z.string().url().optional(),
-      adminUrl: z.string().url().optional(),
-    }).parse(body);
-    
-    const store = await updateStore(this.db(), storeId, input);
-    return { store };
+  async addDomain(@Req() request: FastifyRequest, @Body() body: unknown) {
+    assertMerchantMutation(request);
+    return handle(async () => {
+      const { principal } = principalOf(request);
+      return { domain: await addStoreDomain(this.database.getPool(), principal, body) };
+    });
   }
 
-  @Delete(':storeId')
+  @Post('domains/:domainId/verify')
   @Header('Cache-Control', 'private, no-store')
-  async delete(@Param('storeId') storeId: string, @Req() request: FastifyRequest) {
-    // Implementation would check ownership and deactivate
-    return { deleted: true };
+  async verifyDomain(
+    @Req() request: FastifyRequest,
+    @Param('domainId') domainId: string,
+    @Body() body: unknown,
+  ) {
+    assertMerchantMutation(request);
+    return handle(async () => {
+      const { principal } = principalOf(request);
+      const token = z.strictObject({ token: z.string().min(16).max(512) }).parse(body).token;
+      return verifyStoreDomain(this.database.getPool(), principal, uuidParam(domainId), token);
+    });
   }
 
-  // Domain management
-  @Get(':storeId/domains')
+  @Delete('domains/:domainId')
   @Header('Cache-Control', 'private, no-store')
-  async listDomains(@Param('storeId') storeId: string) {
-    // Implementation
-    return { domains: [] };
+  async removeDomain(@Req() request: FastifyRequest, @Param('domainId') domainId: string) {
+    assertMerchantMutation(request);
+    return handle(async () => {
+      const { principal } = principalOf(request);
+      return removeStoreDomain(this.database.getPool(), principal, uuidParam(domainId));
+    });
   }
 
-  @Post(':storeId/domains')
+  @Get('markets')
   @Header('Cache-Control', 'private, no-store')
-  async addDomain(@Param('storeId') storeId: string, @Body() body: unknown) {
-    const input = z.strictObject({
-      domain: z.string().min(1).max(253).regex(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/),
-      domainType: z.enum(['primary', 'subdomain', 'custom']).default('custom'),
-    }).parse(body);
-    
-    const domain = await addStoreDomain(this.db(), storeId, input);
-    return { domain };
+  async listMarkets(@Req() request: FastifyRequest) {
+    return handle(async () => {
+      const { principal } = principalOf(request);
+      return listStoreMarkets(this.database.getPool(), principal);
+    });
   }
 
-  @Post(':storeId/domains/:domainId/verify')
+  @Post('markets')
   @Header('Cache-Control', 'private, no-store')
-  async verifyDomain(@Param('storeId') storeId: string, @Param('domainId') domainId: string, @Body() body: unknown) {
-    const input = z.strictObject({ token: z.string().min(1) }).parse(body);
-    await verifyStoreDomain(this.db(), domainId, input.token);
-    return { verified: true };
+  async upsertMarket(@Req() request: FastifyRequest, @Body() body: unknown) {
+    assertMerchantMutation(request);
+    return handle(async () => {
+      const { principal } = principalOf(request);
+      return upsertStoreMarket(this.database.getPool(), principal, marketSchema.parse(body));
+    });
   }
 
-  @Delete(':storeId/domains/:domainId')
+  @Delete('markets/:marketId')
   @Header('Cache-Control', 'private, no-store')
-  async removeDomain(@Param('storeId') storeId: string, @Param('domainId') domainId: string) {
-    // Implementation
-    return { removed: true };
+  async removeMarket(@Req() request: FastifyRequest, @Param('marketId') marketId: string) {
+    assertMerchantMutation(request);
+    return handle(async () => {
+      const { principal } = principalOf(request);
+      return removeStoreMarket(this.database.getPool(), principal, uuidParam(marketId));
+    });
   }
 
-  // Market management
-  @Get(':storeId/markets')
+  @Get('onboarding')
   @Header('Cache-Control', 'private, no-store')
-  async listMarkets(@Param('storeId') storeId: string) {
-    const markets = await getStoreMarkets(this.db(), storeId);
-    return { markets };
+  async onboarding(@Req() request: FastifyRequest) {
+    return handle(async () => {
+      const { principal } = principalOf(request);
+      return { onboarding: await getStoreOnboarding(this.database.getPool(), principal) };
+    });
   }
 
-  @Post(':storeId/markets')
+  @Post('onboarding/step')
   @Header('Cache-Control', 'private, no-store')
-  async addMarket(@Param('storeId') storeId: string, @Body() body: unknown) {
-    const input = z.strictObject({
-      country: z.string().length(2).regex(/^[A-Z]{2}$/),
-      language: z.string().min(2).max(3).regex(/^[A-Z]{2,3}$/),
-      currency: z.string().length(3).regex(/^[A-Z]{3}$/),
-      isDefault: z.boolean().default(false),
-    }).parse(body);
-    
-    const market = await addStoreMarket(this.db(), storeId, input);
-    return { market };
+  async updateStep(@Req() request: FastifyRequest, @Body() body: unknown) {
+    assertMerchantMutation(request);
+    return handle(async () => {
+      const { principal } = principalOf(request);
+      const input = z
+        .strictObject({ step: z.string().min(1).max(64), stepData: z.record(z.string(), z.unknown()).optional() })
+        .parse(body);
+      return {
+        onboarding: await updateStoreOnboardingStep(
+          this.database.getPool(),
+          principal,
+          input.step,
+          input.stepData ?? {},
+        ),
+      };
+    });
   }
 
-  @Put(':storeId/markets/:marketId')
+  @Post('onboarding/complete')
   @Header('Cache-Control', 'private, no-store')
-  async updateMarket(@Param('storeId') storeId: string, @Param('marketId') marketId: string, @Body() body: unknown) {
-    // Implementation
-    return { updated: true };
+  async completeOnboarding(@Req() request: FastifyRequest) {
+    assertMerchantMutation(request);
+    return handle(async () => {
+      const { principal } = principalOf(request);
+      return { onboarding: await completeStoreOnboarding(this.database.getPool(), principal) };
+    });
   }
 
-  @Delete(':storeId/markets/:marketId')
+  @Post('deactivate')
   @Header('Cache-Control', 'private, no-store')
-  async removeMarket(@Param('storeId') storeId: string, @Param('marketId') marketId: string) {
-    // Implementation
-    return { removed: true };
-  }
-
-  // Onboarding flow
-  @Get(':storeId/onboarding')
-  @Header('Cache-Control', 'private, no-store')
-  async getOnboarding(@Param('storeId') storeId: string) {
-    const session = await getOnboardingSession(this.db(), storeId);
-    return { session };
-  }
-
-  @Post(':storeId/onboarding/step')
-  @Header('Cache-Control', 'private, no-store')
-  async updateStep(@Param('storeId') storeId: string, @Body() body: unknown) {
-    const input = z.strictObject({
-      step: z.string().min(1),
-      stepData: z.record(z.unknown()).optional(),
-    }).parse(body);
-    
-    const session = await updateOnboardingStep(this.db(), storeId, input.step, input.stepData);
-    return { session };
-  }
-
-  @Post(':storeId/onboarding/complete')
-  @Header('Cache-Control', 'private, no-store')
-  async complete(@Param('storeId') storeId: string) {
-    const session = await completeOnboarding(this.db(), storeId);
-    return { session };
-  }
-
-  // Team invitations
-  @Get(':storeId/invitations')
-  @Header('Cache-Control', 'private, no-store')
-  async listInvitations(@Param('storeId') storeId: string) {
-    // Implementation
-    return { invitations: [] };
-  }
-
-  @Post(':storeId/invitations')
-  @Header('Cache-Control', 'private, no-store')
-  async invite(@Param('storeId') storeId: string, @Body() body: unknown, @Req() request: FastifyRequest) {
-    const { merchant } = (request as any).merchantPrincipal;
-    const input = z.strictObject({
-      email: z.string().trim().toLowerCase().pipe(z.email().max(320)),
-      role: z.enum(['owner', 'admin', 'manager', 'viewer']).default('admin'),
-    }).parse(body);
-    
-    const membership = await inviteMerchantToStore(this.db(), storeId, merchant.merchantId, input);
-    return { membership };
-  }
-
-  @Post(':storeId/invitations/:invitationId/accept')
-  @Header('Cache-Control', 'private, no-store')
-  async acceptInvitation(@Param('storeId') storeId: string, @Param('invitationId') invitationId: string) {
-    // Implementation would verify token and accept
-    return { accepted: true };
-  }
-
-  // Full store config
-  @Get(':storeId/config')
-  @Header('Cache-Control', 'private, no-store')
-  async getConfig(@Param('storeId') storeId: string) {
-    const config = await getStoreConfig(this.db(), storeId);
-    return { config };
+  async deactivate(@Req() request: FastifyRequest) {
+    assertMerchantMutation(request);
+    return handle(async () => {
+      const { principal } = principalOf(request);
+      return deactivateStore(this.database.getPool(), principal);
+    });
   }
 }

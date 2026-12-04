@@ -54,7 +54,7 @@ const gateway = {
   checkoutHosts: ['woo.example'],
 };
 
-function buildService(options: { staticBinding?: typeof binding | null } = {}) {
+function buildService(options: { staticBinding?: typeof binding | null; bindingFor?: (tenant: unknown) => Promise<typeof binding | null> } = {}) {
   const pool = {} as Pool;
   const application = {
     getCart: vi.fn(async () => ({ status: 'READY' as const, version: 1, currency: 'EUR', lines: [], subtotal: { amount: '0', currencyCode: 'EUR' }, total: { amount: '0', currencyCode: 'EUR' }, discounts: [], warnings: [] })),
@@ -64,7 +64,10 @@ function buildService(options: { staticBinding?: typeof binding | null } = {}) {
   const service = new CartService(
     { getPool: () => pool } as never,
     { getRateClient: () => ({ acquire: async () => undefined }) } as never,
-    { identify: () => options.staticBinding ?? null } as never,
+    {
+      identify: () => options.staticBinding ?? null,
+      bindingFor: options.bindingFor ?? (async () => options.staticBinding ?? null),
+    } as never,
   );
   return { service, application };
 }
@@ -90,15 +93,18 @@ describe('Cart service gateway wiring', () => {
   });
 
   it('resolves the commerce binding of a database tenant when no static binding exists', async () => {
-    const { service } = buildService({ staticBinding: null });
+    const bindingFor = vi.fn(async () => binding);
+    const { service } = buildService({ staticBinding: null, bindingFor });
     await service.get(tenant, session);
-    expect(persistence.resolveStoreCommerceBinding).toHaveBeenCalledWith(expect.anything(), {
-      storeId: tenant.storeId,
-      host: tenant.host,
-      country: tenant.country,
-      language: tenant.language,
-      currency: tenant.currency,
-    });
+    expect(bindingFor).toHaveBeenCalledWith(
+      expect.objectContaining({
+        storeId: tenant.storeId,
+        host: tenant.host,
+        country: tenant.country,
+        language: tenant.language,
+        currency: tenant.currency,
+      }),
+    );
     expect(persistence.resolveCommerceGateway).toHaveBeenCalledTimes(1);
   });
 

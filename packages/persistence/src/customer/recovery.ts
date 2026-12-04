@@ -37,8 +37,8 @@ export interface CustomerRecoveryDeps {
   admin: ShopifyAdminReadPort | null;
   /** Bounded Valkey cache (derived state only): invalidated, never trusted. */
   cacheClient: ExperienceCacheClient | null;
-  now?: () => Date;
-  cancelled?: () => boolean;
+  now?: (() => Date) | undefined;
+  cancelled?: (() => boolean) | undefined;
   bindings: readonly import('../commerce/store-config.js').StorefrontBinding[];
 }
 

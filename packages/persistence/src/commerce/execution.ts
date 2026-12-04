@@ -4,10 +4,20 @@ import { importCatalogPage, readCatalogSnapshot, startCatalogSweep } from './imp
 import type { RateLimitClient } from './rate-limit.js';
 import { parseStorefrontBindings, type StorefrontBinding } from './store-config.js';
 import { resolveCommerceGateway } from './gateway.js';
+import { loadCommerceCredentialVault } from './integration-config.js';
 
 /** Trusted callers resolve a configured binding and authorize the operation first. */
 export async function executeCatalogStep(pool: Pool, rateClient: RateLimitClient, rawBinding: StorefrontBinding, env: NodeJS.ProcessEnv, rawAction: 'start' | 'step' | 'status', signal?: AbortSignal, jobId?: string, expectedGeneration?: string) {
   const binding = parseStorefrontBindings([rawBinding])[0]!;
+  // Server-owned credentials are checked before any database or provider
+  // access: a storefront without credentials can never run a catalog step.
+  if (
+    !loadCommerceCredentialVault(env) &&
+    binding.shopifyDomain &&
+    (!binding.tokenEnv || !env[binding.tokenEnv])
+  ) {
+    throw new Error('NOT_CONFIGURED');
+  }
   const action = z.enum(['start', 'step', 'status']).parse(rawAction);
   const gateway = await resolveCommerceGateway(pool, rateClient, binding, env);
   if (!gateway?.catalog) throw new Error('NOT_CONFIGURED');

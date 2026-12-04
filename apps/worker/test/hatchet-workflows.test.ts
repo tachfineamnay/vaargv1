@@ -51,9 +51,11 @@ describe('FL06 Worker: Hatchet SDK workflow declarations, auth revalidation, bou
       'vaarg.support.case_processing',
       'vaarg.marketing.campaign_preparation',
       'vaarg.marketing.campaign_dispatch',
+      'vaarg.woocommerce.webhook_reconciliation',
+      'vaarg.woocommerce.order_history_sync',
     ];
     expect(built.names).toEqual(expected);
-    expect(built.declarations).toHaveLength(11);
+    expect(built.declarations).toHaveLength(13);
     expect(built.declarations.map((d) => d.definition.name)).toEqual(expected);
   });
 

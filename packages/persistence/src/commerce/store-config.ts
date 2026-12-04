@@ -60,6 +60,8 @@ export function parseStorefrontBindings(raw: unknown): StorefrontBinding[] {
   const entries = z.array(bindingSchema).max(1000).parse(raw);
   const hosts = new Set<string>();
   const stores = new Map<string, string>();
+  const providers = new Map<string, string>();
+  const markets = new Map<string, string>();
   for (const entry of entries) {
     if (hosts.has(entry.host)) throw new Error('DUPLICATE_STOREFRONT_HOST');
     hosts.add(entry.host);
@@ -74,6 +76,18 @@ export function parseStorefrontBindings(raw: unknown): StorefrontBinding[] {
     if (stores.has(entry.storeId) && stores.get(entry.storeId) !== provider)
       throw new Error('CONFLICTING_STORE_PROVIDER');
     stores.set(entry.storeId, provider);
+    // One provider installation serves one store: a shared shop or WooCommerce
+    // site across two tenants would leak one tenant's catalogue into the other.
+    const installation = entry.shopifyDomain ?? entry.wooCommerce?.website ?? null;
+    if (installation) {
+      if (providers.has(installation) && providers.get(installation) !== entry.storeId)
+        throw new Error('PROVIDER_ASSIGNED_TO_MULTIPLE_STORES');
+      providers.set(installation, entry.storeId);
+    }
+    const market = `${entry.storeId}:${entry.country}:${entry.language}`;
+    if (markets.has(market) && markets.get(market) !== entry.currency)
+      throw new Error('CONFLICTING_MARKET_CURRENCY');
+    markets.set(market, entry.currency);
   }
   return entries;
 }

@@ -51,8 +51,9 @@ export class MerchantAuthService {
   }
 
   /** Host-only storefront identification (shared tenant boundary). */
-  identify(host: unknown): StorefrontBinding {
-    const binding = this.tenants.identify(host);
+  async identify(host: unknown, correlationId?: string): Promise<StorefrontBinding> {
+    const tenant = await this.tenants.resolve(host, correlationId ?? fallbackCorrelationId());
+    const binding = await this.tenants.bindingFor(tenant);
     if (!binding) throw new NotFoundException('Unknown storefront');
     return binding;
   }
@@ -101,7 +102,7 @@ export class MerchantAuthService {
     host: unknown,
     authorization: string | undefined,
   ): Promise<{ status: 'revoked' }> {
-    const binding = this.identify(host);
+    const binding = await this.identify(host);
     const token = bearerOf(authorization);
     if (!token) throw new UnauthorizedException();
     const revoked = await withStoreContext(
@@ -135,7 +136,7 @@ export class MerchantAuthService {
     host: unknown,
     authorization: string | undefined,
   ): Promise<{ binding: StorefrontBinding; identity: MerchantSessionRecord }> {
-    const binding = this.identify(host);
+    const binding = await this.identify(host);
     const token = bearerOf(authorization);
     if (!token) throw new UnauthorizedException();
     const identity = await this.resolveSessionRecord(binding.storeId, token);

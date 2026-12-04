@@ -5,7 +5,6 @@ import {
   Get,
   Header,
   Inject,
-  NotFoundException,
   Post,
   Query,
   Req,
@@ -76,9 +75,8 @@ export class IdentityController {
     const credential = merchantCredential(request);
     if (!credential) throw new UnauthorizedException();
     if (credential.via === 'cookie') {
-      const binding = this.tenants.identify(request.headers.host);
-      if (!binding) throw new NotFoundException('Unknown storefront');
-      assertSafeCookieMutation(request, binding.host);
+      const tenant = await this.tenants.resolve(request.headers.host, correlationIdOf(request));
+      assertSafeCookieMutation(request, tenant.host);
     }
     const result = await this.auth.logout(request.headers.host, `Bearer ${credential.token}`);
     clearSessionCookie(reply, MERCHANT_SESSION_COOKIE);

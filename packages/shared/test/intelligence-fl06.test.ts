@@ -192,6 +192,8 @@ describe('FL06 shared intelligence, specialist, ToolBroker, and workflow contrac
       'vaarg.shopify.order_history_sync',
       'vaarg.memory.consolidation',
       'vaarg.privacy.deletion_propagation',
+      'vaarg.woocommerce.webhook_reconciliation',
+      'vaarg.woocommerce.order_history_sync',
       'vaarg.cdp.customer_segmentation',
       'vaarg.support.case_processing',
       'vaarg.marketing.campaign_preparation',

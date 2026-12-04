@@ -1,6 +1,8 @@
 import { eq } from 'drizzle-orm';
-import { stores, type NewStore } from '../schema/identity.js';
+import { stores } from '../schema/identity.js';
 import type { AppDb } from '../db/client.js';
+
+type NewStore = typeof stores.$inferInsert;
 
 export interface StoreRecord {
   storeId: string;

@@ -82,7 +82,7 @@ import {
   type ShopifyAdminReadPort,
   type StorefrontBinding,
 } from '@vaarg/persistence';
-import { processWooCommerceWebhookEvent, syncWooCommerceOrders, createWooCommerceAdminRead, type WooCommerceAdminReadPort } from '@vaarg/persistence';
+import { processWooCommerceWebhookEvent, syncWooCommerceOrders, createWooCommerceAdminRead, resolveWooCommerceAdminConfig } from '@vaarg/persistence';
 
 export interface HatchetWorkflowRuntimeDeps {
   pool: Pool;
@@ -656,6 +656,7 @@ export async function runWooCommerceOrderHistorySyncWorkflowHandler(
     const recovery = await runCustomerRecoverySweep(deps.pool, input.storeId, input.idempotencyKey, {
       admin: null, // WooCommerce uses different admin
       cacheClient: deps.cacheClient ?? null,
+      bindings: deps.bindings,
       ...(execCtx.cancelled ? { cancelled: execCtx.cancelled } : {}),
     });
     if (input.maxPages === 0) {
@@ -663,7 +664,15 @@ export async function runWooCommerceOrderHistorySyncWorkflowHandler(
         status: 'RECOVERY_ONLY', pagesProcessed: 0, ordersProjected: 0, cursor: null, recovery,
       });
     }
-    const result = await syncWooCommerceOrders(deps.pool, input.storeId, { admin }, { maxPages: input.maxPages, restart: input.restart });
+    const result = await syncWooCommerceOrders(
+      deps.pool,
+      input.storeId,
+      { admin },
+      {
+        ...(input.maxPages === undefined ? {} : { maxPages: input.maxPages }),
+        ...(input.restart === undefined ? {} : { restart: input.restart }),
+      },
+    );
     return wooCommerceOrderHistorySyncOutputSchema.parse({ ...result, recovery });
   });
 }
@@ -681,6 +690,7 @@ export async function runOrderHistorySyncWorkflowHandler(
     const recovery = await runCustomerRecoverySweep(deps.pool, input.storeId, input.idempotencyKey, {
       admin,
       cacheClient: deps.cacheClient ?? null,
+      bindings: deps.bindings,
       ...(execCtx.cancelled ? { cancelled: execCtx.cancelled } : {}),
     });
     if (input.mode === 'RECOVERY') {
@@ -903,6 +913,8 @@ export function buildRegisteredHatchetWorkflows(
     name:
       | 'vaarg.shopify.webhook_reconciliation'
       | 'vaarg.shopify.order_history_sync'
+      | 'vaarg.woocommerce.webhook_reconciliation'
+      | 'vaarg.woocommerce.order_history_sync'
       | 'vaarg.memory.consolidation'
       | 'vaarg.privacy.deletion_propagation'
       | 'vaarg.cdp.customer_segmentation'
@@ -1029,7 +1041,6 @@ const orderHistorySyncWorkflow = fl11(
       'vaarg.support.case_processing',
       'vaarg.marketing.campaign_preparation',
       'vaarg.marketing.campaign_dispatch',
-    ,
       'vaarg.woocommerce.webhook_reconciliation',
       'vaarg.woocommerce.order_history_sync'],
     declarations: [
@@ -1044,7 +1055,6 @@ const orderHistorySyncWorkflow = fl11(
       supportCaseProcessingWorkflow,
       campaignPreparationWorkflow,
       campaignDispatchWorkflow,
-    ,
       wooCommerceWebhookReconciliationWorkflow,
       wooCommerceOrderHistorySyncWorkflow],
   };

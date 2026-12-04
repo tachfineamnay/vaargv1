@@ -14,9 +14,12 @@ import { TenantContextResolver } from '../tenant/tenant-context.resolver.js';
 export function assertCatalogCookieCsrf(request: FastifyRequest, tenants: TenantContextResolver): void {
   const credential = merchantCredential(request);
   if (credential?.via !== 'cookie') return;
-  const binding = tenants.identify(request.headers.host);
-  if (!binding) throw new NotFoundException('Unknown storefront');
-  assertSafeCookieMutation(request, binding.host);
+  // The tenant host is the request host: static bindings win, dynamic stores
+  // resolve to the same validated hostname.
+  const binding = tenants.identify(request.headers.host ?? '');
+  const host = binding?.host ?? (typeof request.headers.host === 'string' ? request.headers.host.toLowerCase().split(':')[0] ?? '' : '');
+  if (!host) throw new NotFoundException('Unknown storefront');
+  assertSafeCookieMutation(request, host);
 }
 
 @Controller('catalog')
