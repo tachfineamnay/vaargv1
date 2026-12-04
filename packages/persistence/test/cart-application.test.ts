@@ -4,6 +4,7 @@ import type { Pool } from 'pg';
 import { createCartApplication } from '../src/commerce/cart-application.js';
 import { createCartReferenceCipher } from '../src/commerce/cart-reference.js';
 import { createShopifyCart } from '../src/commerce/shopify-cart.js';
+import type { CheckoutPort } from '../src/commerce/contracts.js';
 import { cartEffectDigest, validateCheckoutUrl } from '../src/commerce/cart-effect.js';
 
 // PASS_SIMULATED application tests: in-memory ledger port, actual Shopify adapter
@@ -107,7 +108,7 @@ const input = {
   quantity: 1,
   expectedPrice: money,
 };
-function fixture() {
+function fixture(checkout?: CheckoutPort) {
   let quantity = 1;
   let calls = 0;
   let ambiguous = false;
@@ -197,6 +198,7 @@ function fixture() {
   const service = createCartApplication({
     pool: {} as Pool,
     port: shop.port,
+    checkout,
     cipher: createCartReferenceCipher('v1', Buffer.alloc(32, 7)),
     lineKey: Buffer.alloc(32, 7),
     checkoutHosts: ['example.myshopify.com'],
@@ -285,6 +287,16 @@ it('requires current revision, price, stock and operator-authorized HTTPS checko
   expect(result.status).toBe('PREPARED');
   expect(db.attempts).toBe(1);
   expect(JSON.stringify(result)).not.toContain(db.reference);
+});
+it('prepares checkout through the provider checkout port and fails closed when the handoff breaks', async () => {
+  const prepare = vi.fn(async () => 'https://example.myshopify.com/checkouts/handoff');
+  const f = fixture({ read: async () => null, prepare });
+  const request = { expectedVersion: 1, expectedTotal: money };
+  expect((await f.service.prepareCheckout(scope, request)).status).toBe('PREPARED');
+  expect(prepare).toHaveBeenCalledTimes(1);
+
+  const failing = fixture({ read: async () => null, prepare: vi.fn(async () => { throw new Error('BRIDGE_UNAVAILABLE'); }) });
+  expect((await failing.service.prepareCheckout(scope, request)).status).toBe('CHECKOUT_UNAVAILABLE');
 });
 it('serializes concurrent conflicting application mutations in the simulated ledger', async () => {
   const f = fixture();

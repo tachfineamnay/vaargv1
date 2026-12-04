@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { assertRestrictedRole } from '../db/client.js';
+import type { StorefrontBinding } from './store-config.js';
 
 const providerSchema = z.enum(['shopify', 'woocommerce', 'wordpress']);
 const nameSchema = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/);
@@ -273,6 +274,58 @@ export async function disconnectWordPress(pool: Pool, storeId: string): Promise<
     await client.query("DELETE FROM commerce_credentials WHERE store_id=$1 AND provider='wordpress'", [storeId]);
     return true;
   });
+}
+
+/**
+ * Resolve the commerce binding of a database-driven tenant. The storefront host
+ * and market come from the tenant registry; the provider configuration comes
+ * from the store's own commerce integration record.
+ */
+export async function resolveStoreCommerceBinding(
+  pool: Pool,
+  input: { storeId: string; host: string; country: string; language: string; currency: string },
+): Promise<StorefrontBinding | null> {
+  z.uuid().parse(input.storeId);
+  const integrations = await listCommerceIntegrations(pool, input.storeId);
+  const enabled = integrations.filter((item) => item.enabled);
+  if (enabled.length !== 1) return null;
+  const provider = enabled[0]!.provider;
+  const record = await getCommerceIntegration(pool, input.storeId, provider);
+  if (!record?.enabled) return null;
+  const base = {
+    host: input.host,
+    storeId: input.storeId,
+    country: input.country,
+    language: input.language,
+    currency: input.currency,
+  };
+  if (provider === 'shopify') {
+    const configuration = z
+      .strictObject({
+        domain: z.string().regex(/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/),
+        storefrontTokenType: z.enum(['public', 'private']).optional(),
+      })
+      .parse(record.configuration);
+    return {
+      ...base,
+      shopifyDomain: configuration.domain,
+      tokenEnv: 'SHOPIFY_STOREFRONT_TOKEN',
+      checkoutHosts: [configuration.domain],
+    };
+  }
+  if (provider === 'woocommerce') {
+    const configuration = z.strictObject({ website: z.string().max(2048) }).parse(record.configuration);
+    const { normalizeWooCommerceWebsite } = await import('./woocommerce.js');
+    return {
+      ...base,
+      wooCommerce: {
+        website: normalizeWooCommerceWebsite(configuration.website),
+        consumerKeyEnv: 'WOOCOMMERCE_CONSUMER_KEY',
+        consumerSecretEnv: 'WOOCOMMERCE_CONSUMER_SECRET',
+      },
+    };
+  }
+  return null;
 }
 
 export async function listCommerceIntegrations(pool: Pool, storeId: string) {

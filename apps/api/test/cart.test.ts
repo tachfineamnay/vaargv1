@@ -1,5 +1,22 @@
 import { expect, it, vi } from 'vitest';
 import type { FastifyRequest } from 'fastify';
+
+// The controller is exercised with a stubbed cart service; the persistence
+// barrel is stubbed because it is not part of this contract test.
+vi.mock('@vaarg/persistence', () => ({
+  loadMerchantConfiguration: vi.fn(() => undefined),
+  resolveConfiguration: vi.fn(),
+  normalizeCartAmount: vi.fn((amount: string) => amount),
+  confirmCommercialProposal: vi.fn(),
+  listCommercialProposals: vi.fn(async () => []),
+  recordActionProposalRecord: vi.fn(),
+  createCartApplication: vi.fn(),
+  createCartReferenceCipher: vi.fn(),
+  resolveCommerceGateway: vi.fn(),
+  resolveStoreCommerceBinding: vi.fn(),
+}));
+vi.mock('../src/tenant/tenant-context.resolver.js', () => ({ TenantContextResolver: class {} }));
+
 import { CartController } from '../src/cart/cart.controller.js';
 
 it('requires the verified visitor and same-origin mutation with no caller-supplied tenant', async () => {

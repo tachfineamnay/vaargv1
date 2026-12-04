@@ -30,7 +30,7 @@ import type { createCartReferenceCipher } from './cart-reference.js';
 import { scopedStoreTransaction } from './scope.js';
 import { cartEffectDigest, normalizeCartAmount, validateCheckoutUrl } from './cart-effect.js';
 import { configurationEngine, ruleDefinition } from './merchant-configuration.js';
-import type { CartPort } from './contracts.js';
+import type { CartPort, CheckoutPort } from './contracts.js';
 
 const scopeSchema = z.strictObject({
   storeId: z.uuid(),
@@ -48,6 +48,8 @@ type Cipher = ReturnType<typeof createCartReferenceCipher>;
 export function createCartApplication(dependencies: {
   pool: Pool;
   port: Port;
+  /** Provider-native checkout handoff (WooCommerce); Shopify uses the cart checkout URL. */
+  checkout?: CheckoutPort | undefined;
   provider?: 'shopify' | 'woocommerce' | 'wordpress';
   cipher: Cipher;
   lineKey: Buffer;
@@ -711,8 +713,6 @@ export function createCartApplication(dependencies: {
         normalizeCartAmount(cart.cost.totalAmount.amount)
     )
       return { status: 'PRICE_CHANGED' as const };
-    const checkoutUrl = validateCheckoutUrl(cart.checkoutUrl, dependencies.checkoutHosts);
-    if (!checkoutUrl) return { status: 'CHECKOUT_UNAVAILABLE' as const };
     // A second fresh read detects provider-side changes during variant verification.
     const latest = await dependencies.port.read(
       { country: scope.country, language: scope.language },
@@ -733,6 +733,25 @@ export function createCartApplication(dependencies: {
       ].some((c) => !c.valid)
     )
       return { status: 'CHECKOUT_UNAVAILABLE' as const };
+    // The provider handoff is minted last: it must describe the confirmed cart.
+    let providerCheckoutUrl: string | null = null;
+    try {
+      providerCheckoutUrl = dependencies.checkout?.prepare
+        ? await dependencies.checkout.prepare(
+            { country: scope.country, language: scope.language },
+            current.reference,
+            signal,
+          )
+        : latest.checkoutUrl;
+    } catch {
+      // A provider handoff failure (missing bridge, expired session) is not a
+      // shopper error: the cart stays intact and checkout is simply unavailable.
+      return { status: 'CHECKOUT_UNAVAILABLE' as const };
+    }
+    const checkoutUrl = providerCheckoutUrl
+      ? validateCheckoutUrl(providerCheckoutUrl, dependencies.checkoutHosts ?? [])
+      : null;
+    if (!checkoutUrl) return { status: 'CHECKOUT_UNAVAILABLE' as const };
     const attemptId = randomUUID();
     const prepared = await scopedStoreTransaction(
       dependencies.pool,

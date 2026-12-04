@@ -18,6 +18,8 @@ export type CommerceGatewayConnection = {
   catalog: CatalogPort | null;
   cart: CartPort | null;
   checkout: CheckoutPort | null;
+  /** Hosts a provider may redirect a shopper to for checkout. */
+  checkoutHosts?: readonly string[];
 };
 
 export async function resolveCommerceGateway(pool: Pool, rateClient: RateLimitClient, binding: StorefrontBinding, env: NodeJS.ProcessEnv = process.env, factories: Partial<Record<CommerceProvider, CommerceGatewayFactory>> = {}): Promise<CommerceGatewayConnection | null> {
@@ -30,7 +32,9 @@ export async function resolveCommerceGateway(pool: Pool, rateClient: RateLimitCl
   if (factory) {
     const connection = await factory(binding);
     if (connection && connection.provider !== provider) throw new Error('COMMERCE_PROVIDER_MISMATCH');
-    return connection;
+    return connection
+      ? { ...connection, checkoutHosts: connection.checkoutHosts ?? binding.checkoutHosts ?? [] }
+      : null;
   }
   if (provider === 'woocommerce') {
     const vault = loadCommerceCredentialVault(env);
@@ -39,7 +43,9 @@ export async function resolveCommerceGateway(pool: Pool, rateClient: RateLimitCl
     if (!credentials) return null;
     const catalog = createWooCommerceCatalog(credentials, { country: binding.country, language: binding.language, currency: binding.currency });
     const cart = createWooCartPort(credentials, { country: binding.country, language: binding.language, currency: binding.currency });
-    return { provider, capabilities: { catalog: true, cart: true, checkout: true }, catalog, cart, checkout: cart };
+    // The native WooCommerce checkout lives on the merchant installation itself.
+    const checkoutHosts = [...new Set([...(binding.checkoutHosts ?? []), new URL(credentials.website).hostname])];
+    return { provider, capabilities: { catalog: true, cart: true, checkout: true }, catalog, cart, checkout: cart, checkoutHosts };
   }
   if (provider === 'wordpress') {
     const vault = loadCommerceCredentialVault(env);
@@ -57,5 +63,5 @@ export async function resolveCommerceGateway(pool: Pool, rateClient: RateLimitCl
   const cart = storefront.storefrontTokenType === 'public' ? createShopifyCart({ domain: storefront.domain, token: storefront.token, apiVersion: '2026-10' }, { expectedCurrency: binding.currency, rateLimiter: limiter }) : null;
   const catalogPort = catalog.status === 'READY' ? catalog.port : null;
   const cartPort = cart?.status === 'READY' ? cart.port : null;
-  return { provider, capabilities: { catalog: !!catalogPort, cart: !!cartPort, checkout: !!cartPort }, catalog: catalogPort, cart: cartPort, checkout: cartPort };
+  return { provider, capabilities: { catalog: !!catalogPort, cart: !!cartPort, checkout: !!cartPort }, catalog: catalogPort, cart: cartPort, checkout: cartPort, checkoutHosts: binding.checkoutHosts ?? [] };
 }

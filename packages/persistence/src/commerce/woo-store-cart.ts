@@ -45,15 +45,16 @@ const cartSchema = z.object({
 });
 type Cart = z.infer<typeof cartSchema>;
 
-type Result = { status: number; token?: string; body: unknown };
-type Transport = (url: URL, request: { method: 'GET' | 'POST'; token?: string; body?: unknown; signal?: AbortSignal }) => Promise<Result>;
+export type Result = { status: number; token?: string; body: unknown };
+export type Transport = (url: URL, request: { method: 'GET' | 'POST'; token?: string; authorization?: string; body?: unknown; signal?: AbortSignal }) => Promise<Result>;
 
 /** WooCommerce mutations can have succeeded even when the response was lost. */
 export class WooStoreCartError extends Error {
   constructor(readonly code: 'CANCELLED' | 'PROVIDER_ERROR' | 'INVALID_RESPONSE' | 'UNKNOWN') { super(code); }
 }
 
-async function transport(url: URL, input: Parameters<Transport>[1]): Promise<Result> {
+/** SSRF-safe HTTPS transport shared by the Store API cart and the checkout bridge. */
+export async function wooStoreTransport(url: URL, input: Parameters<Transport>[1]): Promise<Result> {
   if (input.signal?.aborted) throw new WooStoreCartError('CANCELLED');
   const address = await publicAddress(url.hostname);
   if (input.signal?.aborted) throw new WooStoreCartError('CANCELLED');
@@ -64,6 +65,7 @@ async function transport(url: URL, input: Parameters<Transport>[1]): Promise<Res
       lookup: (_hostname, _options, callback) => callback(null, address, 4),
       signal: input.signal,
       headers: { accept: 'application/json', ...(input.token ? { 'Cart-Token': input.token } : {}),
+        ...(input.authorization ? { authorization: input.authorization } : {}),
         ...(payload ? { 'content-type': 'application/json', 'content-length': payload.length } : {}) },
     }, response => {
       const chunks: Buffer[] = [];
@@ -93,7 +95,7 @@ async function transport(url: URL, input: Parameters<Transport>[1]): Promise<Res
 /** Session-aware Store API client. Never retries a mutation or follows redirects. */
 export function createWooStoreCart(website: string, options: { transport?: Transport } = {}) {
   const base = normalizeWooCommerceWebsite(website);
-  const send = options.transport ?? transport;
+  const send = options.transport ?? wooStoreTransport;
   async function call(path: string, method: 'GET' | 'POST', token?: string, body?: unknown, signal?: AbortSignal) {
     if (token !== undefined) tokenSchema.parse(token);
     if (signal?.aborted) throw new WooStoreCartError('CANCELLED');

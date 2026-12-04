@@ -45,4 +45,6 @@ export interface CartPort {
 }
 export interface CheckoutPort {
   read(context: CommerceContext, cartId: string, signal?: AbortSignal): Promise<CommerceCart | null>;
+  /** Provider-native checkout URL for an existing cart, when the provider needs a handoff. */
+  prepare?(context: CommerceContext, cartId: string, signal?: AbortSignal): Promise<string | null>;
 }

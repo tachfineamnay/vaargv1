@@ -23,6 +23,7 @@ import {
   createCartApplication,
   createCartReferenceCipher,
   resolveCommerceGateway,
+  resolveStoreCommerceBinding,
 } from '@vaarg/persistence';
 import type { AuthenticatedToolInvocationContext } from '../intelligence/tool-broker.service.js';
 import { DatabaseClient } from '../infra/database-client.js';
@@ -40,7 +41,15 @@ export class CartService {
     return this.tenants.resolve(host, correlationId);
   }
   private async application(tenant: TenantContext) {
-    const binding = this.tenants.identify(tenant.host);
+    const binding =
+      this.tenants.identify(tenant.host) ??
+      (await resolveStoreCommerceBinding(this.database.getPool(), {
+        storeId: tenant.storeId,
+        host: tenant.host,
+        country: tenant.country,
+        language: tenant.language,
+        currency: tenant.currency,
+      }));
     const encodedKey = process.env.CART_REFERENCE_KEY;
     const version = process.env.CART_REFERENCE_KEY_VERSION;
     if (
@@ -65,10 +74,11 @@ export class CartService {
     return createCartApplication({
       pool: this.database.getPool(),
       port: gateway.cart,
+      checkout: gateway.checkout ?? undefined,
       provider: gateway.provider,
       cipher: createCartReferenceCipher(version, key),
       lineKey: key,
-      checkoutHosts: binding.checkoutHosts ?? [],
+      checkoutHosts: gateway.checkoutHosts ?? binding.checkoutHosts ?? [],
       merchantConfiguration: loadMerchantConfiguration(
         process.env.MERCHANT_COMMERCE_CONFIG_JSON,
         tenant.storeId,

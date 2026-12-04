@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import type { CartPort, CommerceContext, CommerceMutation } from './contracts.js';
-import { createWooStoreCart, makeWooCartReference, parseWooCartReference } from './woo-store-cart.js';
-import { readWooCommerceStoreSettings, wooMinorUnitsToDecimal, type WooCommerceCredentials } from './woocommerce.js';
+import type { CartPort, CheckoutPort, CommerceContext, CommerceMutation } from './contracts.js';
+import { createWooStoreCart, makeWooCartReference, parseWooCartReference, WooStoreCartError, wooStoreTransport, type Result, type Transport } from './woo-store-cart.js';
+import { normalizeWooCommerceWebsite, readWooCommerceStoreSettings, wooMinorUnitsToDecimal, type WooCommerceCredentials } from './woocommerce.js';
 
 const id = z.string().regex(/^woo:\/\/variant\/[1-9]\d{0,14}$/);
 const product = z.object({
@@ -13,9 +13,45 @@ const product = z.object({
   add_to_cart: z.object({ minimum: z.number().int().positive(), maximum: z.number().int().nonnegative(), multiple_of: z.number().int().positive() }),
 });
 const ok = (reference: string): CommerceMutation => ({ cart: { id: reference }, userErrors: [], warnings: [] });
+const bridgeResponseSchema = z.object({ checkout_url: z.url() });
+const bridgeSessionSchema = z.string().regex(/^[A-Za-z0-9._~-]+\.[A-Za-z0-9._~-]+\.[A-Za-z0-9._~-]+$/);
+
+/**
+ * Minimal WordPress bridge client. The bridge mints a WooCommerce cart-link token
+ * (a copy-only token, never a Store API bearer token) so the native checkout can
+ * restore the cart without the bearer credential reaching a shopper URL.
+ */
+export type WooCheckoutBridge = (credentials: WooCommerceCredentials, cartToken: string, signal?: AbortSignal) => Promise<string>;
+
+export function createWooCheckoutBridge(deps: { transport?: Transport } = {}): WooCheckoutBridge {
+  return async (credentials, cartToken, signal) => {
+    const website = normalizeWooCommerceWebsite(credentials.website);
+    const key = z.string().regex(/^ck_[A-Za-z0-9]+$/).parse(credentials.consumerKey);
+    const secret = z.string().regex(/^cs_[A-Za-z0-9]+$/).parse(credentials.consumerSecret);
+    let response: Result;
+    try {
+      response = await (deps.transport ?? wooStoreTransport)(new URL(`${website}/wp-json/vaarg/v1/checkout-session`), {
+        method: 'POST',
+        authorization: `Basic ${Buffer.from(`${key}:${secret}`).toString('base64')}`,
+        body: { cart_token: cartToken },
+        ...(signal ? { signal } : {}),
+      });
+    } catch {
+      throw new WooStoreCartError(signal?.aborted ? 'CANCELLED' : 'PROVIDER_ERROR');
+    }
+    if (response.status !== 200) throw new WooStoreCartError('PROVIDER_ERROR');
+    const parsed = bridgeResponseSchema.safeParse(response.body);
+    if (!parsed.success) throw new WooStoreCartError('INVALID_RESPONSE');
+    let url: URL;
+    try { url = new URL(parsed.data.checkout_url); } catch { throw new WooStoreCartError('INVALID_RESPONSE'); }
+    if (url.protocol !== 'https:' || url.origin !== new URL(website).origin) throw new WooStoreCartError('INVALID_RESPONSE');
+    if (!bridgeSessionSchema.safeParse(url.searchParams.get('session')).success) throw new WooStoreCartError('INVALID_RESPONSE');
+    return url.href;
+  };
+}
 
 /** Store API cart adapter with native checkout continuity via WordPress bridge. */
-export function createWooCartPort(credentials: WooCommerceCredentials, expected: { country: string; language: string; currency: string }, deps: { client?: ReturnType<typeof createWooStoreCart>; readSettings?: typeof readWooCommerceStoreSettings } = {}): CartPort {
+export function createWooCartPort(credentials: WooCommerceCredentials, expected: { country: string; language: string; currency: string }, deps: { client?: ReturnType<typeof createWooStoreCart>; readSettings?: typeof readWooCommerceStoreSettings; bridge?: WooCheckoutBridge } = {}): CartPort & CheckoutPort {
   const client = deps.client ?? createWooStoreCart(credentials.website);
   async function market(context: CommerceContext) {
     if (context.country !== expected.country || context.language !== expected.language) throw new Error('WOOCOMMERCE_MARKET_MISMATCH');
@@ -35,9 +71,10 @@ export function createWooCartPort(credentials: WooCommerceCredentials, expected:
     const price = { amount: wooMinorUnitsToDecimal(variant.prices.price, variant.prices.currency_minor_unit), currencyCode: expected.currency };
     return { variant, parent, price };
   }
-  function buildCheckoutUrl(cartToken: string): string {
-    const base = credentials.website.replace(/\/\/$/, '');
-    return `${base}/checkout?wc-store-api-cart-token=${encodeURIComponent(cartToken)}`;
+  const bridge = deps.bridge ?? createWooCheckoutBridge();
+  function buildCheckoutUrl(): string {
+    const base = normalizeWooCommerceWebsite(credentials.website);
+    return `${base}/checkout`;
   }
   return {
     async create(context, signal) {
@@ -75,7 +112,7 @@ export function createWooCartPort(credentials: WooCommerceCredentials, expected:
       }
       const totals = cart.totals;
       const updatedAt = createHash('sha256').update(JSON.stringify(cart)).digest('hex');
-      return { id: reference, checkoutUrl: buildCheckoutUrl(token), updatedAt, totalQuantity: lines.reduce((n, line) => n + line.quantity, 0), buyerIdentity: { countryCode: expected.country },
+      return { id: reference, checkoutUrl: buildCheckoutUrl(), updatedAt, totalQuantity: lines.reduce((n, line) => n + line.quantity, 0), buyerIdentity: { countryCode: expected.country },
         discountCodes: cart.coupons.map(coupon => ({ code: coupon.code, applicable: true })), cost: { subtotalAmount: { amount: wooMinorUnitsToDecimal(totals.total_items, totals.currency_minor_unit), currencyCode: expected.currency }, totalAmount: { amount: wooMinorUnitsToDecimal(totals.total_price, totals.currency_minor_unit), currencyCode: expected.currency } },
         lines: { nodes: lines, pageInfo: { hasNextPage: false, endCursor: null } } };
     },
@@ -104,6 +141,12 @@ export function createWooCartPort(credentials: WooCommerceCredentials, expected:
       const cart = await client.read(token, signal);
       if (cart.totals.currency_code !== expected.currency) throw new Error('WOOCOMMERCE_CURRENCY_MISMATCH');
       return ok(reference);
+    },
+    /** Native WooCommerce checkout URL carrying a copy-only session handoff. */
+    async prepare(context, reference, signal) {
+      await market(context);
+      const token = parseWooCartReference(credentials.website, reference);
+      return bridge(credentials, token, signal);
     },
   };
 }
