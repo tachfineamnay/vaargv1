@@ -2,7 +2,8 @@ import type { Pool } from 'pg';
 import { createShopifyCommerce } from './shopify.js';
 import { createShopifyCart } from './shopify-cart.js';
 import { createShopifyRateLimiter, type RateLimitClient } from './rate-limit.js';
-import { listCommerceIntegrations, loadCommerceCredentialVault, readWooCommerceCredentials, resolveShopifyStorefront, type CommerceProvider } from './integration-config.js';
+import { listCommerceIntegrations, loadCommerceCredentialVault, readShopifyAdminCredentials, readWooCommerceCredentials, resolveShopifyStorefront, type CommerceProvider } from './integration-config.js';
+import { createShopifyAdminCatalog } from './shopify-admin.js';
 import { createWooCommerceCatalog } from './woo-catalog.js';
 import { createWordPressCatalog } from './wordpress.js';
 import { readWordPressCredentials } from './integration-config.js';
@@ -55,13 +56,25 @@ export async function resolveCommerceGateway(pool: Pool, rateClient: RateLimitCl
     const catalog = createWordPressCatalog(credentials, { country: binding.country, language: binding.language, currency: binding.currency });
     return { provider, capabilities: { catalog: true, cart: false, checkout: false }, catalog, cart: null, checkout: null };
   }
-  if (integrations.some(item => item.provider === 'shopify') && !loadCommerceCredentialVault(env)) throw new Error('COMMERCE_VAULT_NOT_CONFIGURED');
-  const storefront = await resolveShopifyStorefront(pool, { storeId: binding.storeId, shopifyDomain: binding.shopifyDomain!, tokenEnv: binding.tokenEnv! }, env);
-  if (!storefront) return null;
+  const vault = loadCommerceCredentialVault(env);
+  const storefront = await resolveShopifyStorefront(pool, {
+    storeId: binding.storeId,
+    shopifyDomain: binding.shopifyDomain!,
+    ...(binding.tokenEnv ? { tokenEnv: binding.tokenEnv } : {}),
+  }, env);
+  const admin = vault ? await readShopifyAdminCredentials(pool, vault, binding.storeId) : null;
+  if (!storefront && !admin) return null;
   const limiter = createShopifyRateLimiter(rateClient, binding.storeId);
-  const catalog = createShopifyCommerce({ domain: storefront.domain, token: storefront.token, tokenType: storefront.storefrontTokenType, apiVersion: '2026-10' }, { expectedCurrency: binding.currency, rateLimiter: limiter, ...(binding.metafields ? { metafields: binding.metafields } : {}) });
-  const cart = storefront.storefrontTokenType === 'public' ? createShopifyCart({ domain: storefront.domain, token: storefront.token, apiVersion: '2026-10' }, { expectedCurrency: binding.currency, rateLimiter: limiter }) : null;
-  const catalogPort = catalog.status === 'READY' ? catalog.port : null;
+  // The Admin API is authoritative for catalog, variants, inventory and
+  // pricing; the Storefront API stays the source of the native cart.
+  const adminCatalog = admin
+    ? createShopifyAdminCatalog({ domain: admin.domain, accessToken: admin.accessToken }, { expectedCurrency: binding.currency, rateLimiter: limiter })
+    : null;
+  const storefrontCatalog = storefront?.token
+    ? createShopifyCommerce({ domain: storefront.domain, token: storefront.token, tokenType: storefront.storefrontTokenType, apiVersion: '2026-10' }, { expectedCurrency: binding.currency, rateLimiter: limiter, ...(binding.metafields ? { metafields: binding.metafields } : {}) })
+    : null;
+  const cart = storefront?.token && storefront.storefrontTokenType === 'public' ? createShopifyCart({ domain: storefront.domain, token: storefront.token, apiVersion: '2026-10' }, { expectedCurrency: binding.currency, rateLimiter: limiter }) : null;
+  const catalogPort = adminCatalog?.status === 'READY' ? adminCatalog.port : storefrontCatalog?.status === 'READY' ? storefrontCatalog.port : null;
   const cartPort = cart?.status === 'READY' ? cart.port : null;
   return { provider, capabilities: { catalog: !!catalogPort, cart: !!cartPort, checkout: !!cartPort }, catalog: catalogPort, cart: cartPort, checkout: cartPort, checkoutHosts: binding.checkoutHosts ?? [] };
 }

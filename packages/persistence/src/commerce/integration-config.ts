@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { assertRestrictedRole } from '../db/client.js';
@@ -11,6 +11,17 @@ const configurationSchema = z.strictObject({
   domain: z.string().min(1).max(253).regex(/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/),
   apiVersion: z.string().regex(/^[A-Za-z0-9._-]{1,32}$/).optional(),
   storefrontTokenType: z.enum(['public', 'private']).optional(),
+  /** Merchant-managed installation metadata. Public facts only, never secrets. */
+  shopId: z.string().regex(/^\d{1,20}$/).optional(),
+  status: z.enum(['CONNECTED', 'REAUTH_REQUIRED', 'DISCONNECTED']).optional(),
+  adminTokenKind: z.enum(['offline_expiring', 'offline_legacy', 'online']).optional(),
+  adminTokenExpiresAt: z.string().max(40).optional(),
+  refreshTokenExpiresAt: z.string().max(40).optional(),
+  grantedScopes: z.array(z.string().max(80)).max(64).optional(),
+  installedAt: z.string().max(40).optional(),
+  storefrontConfigured: z.boolean().optional(),
+  customerAccountClientId: z.string().max(200).optional(),
+  customerAccountConfigured: z.boolean().optional(),
 });
 export type CommerceProvider = z.infer<typeof providerSchema>;
 type SecretRow = { name: string; key_version: string; nonce: Buffer; tag: Buffer; ciphertext: Buffer };
@@ -45,7 +56,25 @@ export function createCommerceCredentialVault(activeVersion: string, keys: Reado
       return Buffer.concat([decipher.update(row.ciphertext), decipher.final()]).toString('utf8');
     } catch { throw new Error('COMMERCE_CREDENTIAL_UNREADABLE'); }
   }
-  return { activeVersion: active, encrypt, decrypt };
+  /** Derive a purpose-bound key from the vault keyring (never the raw key). */
+  const derive = (purpose: string, key: Buffer) =>
+    createHmac('sha256', key).update(`vaarg-commerce-credential-derivation-v1:${purpose}`).digest();
+  return {
+    activeVersion: active,
+    encrypt,
+    decrypt,
+    deriveKey(purpose: string, version: string = active): Buffer {
+      const key = keyring.get(version);
+      if (!key) throw new Error('MISSING_COMMERCE_VAULT_KEY');
+      return derive(purpose, key);
+    },
+    /** Every key version, so a value signed before a rotation stays verifiable. */
+    deriveKeys(purpose: string): Map<string, Buffer> {
+      const out = new Map<string, Buffer>();
+      for (const [version, key] of keyring) out.set(version, derive(purpose, key));
+      return out;
+    },
+  };
 }
 export type CommerceCredentialVault = ReturnType<typeof createCommerceCredentialVault>;
 
@@ -117,6 +146,8 @@ export async function saveShopifyStorefront(pool: Pool, vault: CommerceCredentia
   const shop = z.string().regex(/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/).parse(domain);
   const kind = z.enum(['public', 'private']).parse(tokenType);
   z.string().min(1).max(4096).regex(/^[^\s]+$/).parse(token);
+  // An Admin access token must never be stored as a Storefront credential.
+  if (/^shp(at|ca|a|pa)_/i.test(token)) throw new Error('INVALID_STOREFRONT_TOKEN');
   const secret = vault.encrypt(storeId, 'shopify', 'storefront_token', token);
   await scoped(pool, storeId, async client => {
     await assertNoOtherActiveProvider(client, storeId, 'shopify');
@@ -127,6 +158,25 @@ export async function saveShopifyStorefront(pool: Pool, vault: CommerceCredentia
   });
 }
 
+/**
+ * Public Shopify installation metadata. Parsed leniently so rows written by an
+ * older release keep resolving while new fields are added.
+ */
+export const shopifyConfigurationSchema = z.object({
+  domain: z.string().regex(/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/),
+  storefrontTokenType: z.enum(['public', 'private']).default('public'),
+  shopId: z.string().regex(/^\d{1,20}$/).nullish(),
+  status: z.enum(['CONNECTED', 'REAUTH_REQUIRED', 'DISCONNECTED']).nullish(),
+  adminTokenKind: z.enum(['offline_expiring', 'offline_legacy', 'online']).nullish(),
+  adminTokenExpiresAt: z.string().max(40).nullish(),
+  refreshTokenExpiresAt: z.string().max(40).nullish(),
+  grantedScopes: z.array(z.string().max(80)).max(64).nullish(),
+  installedAt: z.string().max(40).nullish(),
+  storefrontConfigured: z.boolean().nullish(),
+  customerAccountClientId: z.string().max(200).nullish(),
+  customerAccountConfigured: z.boolean().nullish(),
+});
+
 /** Resolve the configured record and secret in one tenant-scoped transaction. */
 export async function readShopifyStorefront(pool: Pool, vault: CommerceCredentialVault, storeId: string) {
   return scoped(pool, storeId, async client => {
@@ -135,9 +185,11 @@ export async function readShopifyStorefront(pool: Pool, vault: CommerceCredentia
       WHERE i.store_id=$1 AND i.provider='shopify'`, [storeId]);
     const row = result.rows[0];
     if (!row) return null;
-    const configuration = z.strictObject({ domain: z.string().regex(/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/), storefrontTokenType: z.enum(['public', 'private']) }).parse(row.configuration);
+    const configuration = shopifyConfigurationSchema.parse(row.configuration);
     if (!row.enabled) return { ...configuration, enabled: false, token: '' };
-    if (!row.name) throw new Error('COMMERCE_CREDENTIAL_UNREADABLE');
+    // An Admin-only installation has no Storefront credential: the catalog
+    // still works through the Admin API, the native cart does not.
+    if (!row.name) return { ...configuration, enabled: true, token: '' };
     return { ...configuration, enabled: true, token: vault.decrypt(storeId, 'shopify', row) };
   });
 }
@@ -149,15 +201,450 @@ export async function disconnectShopifyStorefront(pool: Pool, storeId: string): 
   });
 }
 
-export async function resolveShopifyStorefront(pool: Pool, binding: { storeId: string; shopifyDomain: string; tokenEnv: string }, env: NodeJS.ProcessEnv = process.env) {
+export interface ShopifyAdminCredentialRecord {
+  domain: string;
+  shopId: string | null;
+  accessToken: string;
+  refreshToken: string | null;
+  tokenKind: 'offline_expiring' | 'offline_legacy' | 'online';
+  expiresAt: string | null;
+  refreshTokenExpiresAt: string | null;
+  scopes: string[];
+  status: 'CONNECTED' | 'REAUTH_REQUIRED' | 'DISCONNECTED';
+  installedAt: string | null;
+}
+
+/**
+ * Store the Admin credentials of a merchant-managed installation. The Admin
+ * access token and its refresh token are kept apart from the Storefront token,
+ * and the shop domain is bound to exactly one store.
+ */
+export async function saveShopifyAdminCredentials(
+  pool: Pool,
+  vault: CommerceCredentialVault,
+  storeId: string,
+  input: {
+    domain: string;
+    shopId: string;
+    accessToken: string;
+    refreshToken?: string | null;
+    tokenKind: 'offline_expiring' | 'offline_legacy' | 'online';
+    expiresAt?: string | null;
+    refreshTokenExpiresAt?: string | null;
+    scopes: readonly string[];
+    status?: 'CONNECTED' | 'REAUTH_REQUIRED';
+  },
+): Promise<void> {
+  const shop = z.string().regex(/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/).parse(input.domain);
+  const shopId = z.string().regex(/^\d{1,20}$/).parse(input.shopId);
+  z.string().min(1).max(4096).regex(/^[^\s]+$/).parse(input.accessToken);
+  const refreshToken = input.refreshToken
+    ? z.string().min(1).max(4096).regex(/^[^\s]+$/).parse(input.refreshToken)
+    : null;
+  const scopes = z.array(z.string().max(80)).max(64).parse([...input.scopes]);
+  const access = vault.encrypt(storeId, 'shopify', 'admin_access_token', input.accessToken);
+  const refresh = refreshToken
+    ? vault.encrypt(storeId, 'shopify', 'admin_refresh_token', refreshToken)
+    : null;
+  await scoped(pool, storeId, async client => {
+    await assertNoOtherActiveProvider(client, storeId, 'shopify');
+    // A shop belongs to exactly one store: the lookup crosses the tenant
+    // boundary through the SECURITY DEFINER resolver of migration 0037.
+    const owner = await client.query<{ store_id: string | null }>(
+      'SELECT shopify_domain_owner($1) AS store_id',
+      [shop],
+    );
+    const ownerId = owner.rows[0]?.store_id ?? null;
+    if (ownerId && ownerId !== storeId) throw new Error('SHOPIFY_DOMAIN_ALREADY_INSTALLED');
+    const existing = (
+      await client.query<{ configuration: unknown }>(
+        `SELECT configuration FROM commerce_integrations WHERE store_id=$1 AND provider='shopify' FOR UPDATE`,
+        [storeId],
+      )
+    ).rows[0];
+    const previous = existing ? shopifyConfigurationSchema.parse(existing.configuration) : null;
+    const configuration = {
+      ...(previous ?? {}),
+      domain: shop,
+      shopId,
+      status: input.status ?? 'CONNECTED',
+      adminTokenKind: input.tokenKind,
+      adminTokenExpiresAt: input.expiresAt ?? null,
+      refreshTokenExpiresAt: input.refreshTokenExpiresAt ?? null,
+      grantedScopes: scopes,
+      installedAt: previous?.installedAt ?? new Date().toISOString(),
+    };
+    await client.query(
+      `INSERT INTO commerce_integrations (store_id,provider,configuration,enabled) VALUES ($1,'shopify',$2::jsonb,true)
+         ON CONFLICT (store_id,provider) DO UPDATE SET configuration=EXCLUDED.configuration, enabled=true, updated_at=now()`,
+      [storeId, JSON.stringify(configuration)],
+    );
+    await client.query(
+      `INSERT INTO commerce_credentials (store_id,provider,name,key_version,nonce,tag,ciphertext) VALUES ($1,'shopify',$2,$3,$4,$5,$6)
+         ON CONFLICT (store_id,provider,name) DO UPDATE SET key_version=EXCLUDED.key_version,nonce=EXCLUDED.nonce,tag=EXCLUDED.tag,ciphertext=EXCLUDED.ciphertext,updated_at=now()`,
+      [storeId, access.name, access.key_version, access.nonce, access.tag, access.ciphertext],
+    );
+    if (refresh) {
+      await client.query(
+        `INSERT INTO commerce_credentials (store_id,provider,name,key_version,nonce,tag,ciphertext) VALUES ($1,'shopify',$2,$3,$4,$5,$6)
+           ON CONFLICT (store_id,provider,name) DO UPDATE SET key_version=EXCLUDED.key_version,nonce=EXCLUDED.nonce,tag=EXCLUDED.tag,ciphertext=EXCLUDED.ciphertext,updated_at=now()`,
+        [storeId, refresh.name, refresh.key_version, refresh.nonce, refresh.tag, refresh.ciphertext],
+      );
+    } else {
+      await client.query(
+        `DELETE FROM commerce_credentials WHERE store_id=$1 AND provider='shopify' AND name='admin_refresh_token'`,
+        [storeId],
+      );
+    }
+  });
+}
+
+/** Read the Admin credentials of a merchant-managed installation. */
+export async function readShopifyAdminCredentials(
+  pool: Pool,
+  vault: CommerceCredentialVault,
+  storeId: string,
+): Promise<ShopifyAdminCredentialRecord | null> {
+  return scoped(pool, storeId, async client => {
+    const row = (
+      await client.query<{
+        configuration: unknown;
+        enabled: boolean;
+        access_version: string | null;
+        access_nonce: Buffer | null;
+        access_tag: Buffer | null;
+        access_ciphertext: Buffer | null;
+        refresh_version: string | null;
+        refresh_nonce: Buffer | null;
+        refresh_tag: Buffer | null;
+        refresh_ciphertext: Buffer | null;
+      }>(
+        `SELECT i.configuration, i.enabled,
+            a.key_version AS access_version, a.nonce AS access_nonce, a.tag AS access_tag, a.ciphertext AS access_ciphertext,
+            r.key_version AS refresh_version, r.nonce AS refresh_nonce, r.tag AS refresh_tag, r.ciphertext AS refresh_ciphertext
+           FROM commerce_integrations i
+           LEFT JOIN commerce_credentials a ON a.store_id=i.store_id AND a.provider=i.provider AND a.name='admin_access_token'
+           LEFT JOIN commerce_credentials r ON r.store_id=i.store_id AND r.provider=i.provider AND r.name='admin_refresh_token'
+           WHERE i.store_id=$1 AND i.provider='shopify'`,
+        [storeId],
+      )
+    ).rows[0];
+    if (!row || !row.access_version) return null;
+    const configuration = shopifyConfigurationSchema.parse(row.configuration);
+    const accessToken = vault.decrypt(storeId, 'shopify', {
+      name: 'admin_access_token',
+      key_version: row.access_version,
+      nonce: row.access_nonce!,
+      tag: row.access_tag!,
+      ciphertext: row.access_ciphertext!,
+    });
+    const refreshToken = row.refresh_version
+      ? vault.decrypt(storeId, 'shopify', {
+          name: 'admin_refresh_token',
+          key_version: row.refresh_version,
+          nonce: row.refresh_nonce!,
+          tag: row.refresh_tag!,
+          ciphertext: row.refresh_ciphertext!,
+        })
+      : null;
+    return {
+      domain: configuration.domain,
+      shopId: configuration.shopId ?? null,
+      accessToken,
+      refreshToken,
+      tokenKind: configuration.adminTokenKind ?? 'offline_legacy',
+      expiresAt: configuration.adminTokenExpiresAt ?? null,
+      refreshTokenExpiresAt: configuration.refreshTokenExpiresAt ?? null,
+      scopes: configuration.grantedScopes ?? [],
+      status: configuration.status ?? 'CONNECTED',
+      installedAt: configuration.installedAt ?? null,
+    };
+  });
+}
+
+/** Flag the installation as needing a fresh merchant authorisation. */
+export async function markShopifyReauthRequired(pool: Pool, storeId: string): Promise<void> {
+  await scoped(pool, storeId, async client => {
+    await client.query(
+      `UPDATE commerce_integrations
+          SET configuration = jsonb_set(configuration, '{status}', '"REAUTH_REQUIRED"'::jsonb, true), updated_at=now()
+        WHERE store_id=$1 AND provider='shopify'`,
+      [storeId],
+    );
+  });
+}
+
+/**
+ * Disconnect a Shopify installation: the credentials are destroyed and the
+ * integration is disabled. Catalog and customer projections are deliberately
+ * kept so merchant work is never lost.
+ */
+export async function disconnectShopify(pool: Pool, storeId: string): Promise<boolean> {
+  return scoped(pool, storeId, async client => {
+    const result = await client.query(
+      `UPDATE commerce_integrations
+          SET enabled=false, configuration=jsonb_set(configuration,'{status}','"DISCONNECTED"'::jsonb,true), updated_at=now()
+        WHERE store_id=$1 AND provider='shopify' AND enabled RETURNING store_id`,
+      [storeId],
+    );
+    await client.query(`DELETE FROM commerce_credentials WHERE store_id=$1 AND provider='shopify'`, [storeId]);
+    await client.query(
+      `UPDATE commerce_webhook_subscriptions SET status='DELETED', updated_at=now() WHERE store_id=$1 AND provider='shopify'`,
+      [storeId],
+    );
+    return (result.rowCount ?? 0) > 0;
+  });
+}
+
+/** Customer Account API credentials (separate from the Admin token). */
+export async function saveShopifyCustomerAccountCredentials(
+  pool: Pool,
+  vault: CommerceCredentialVault,
+  storeId: string,
+  clientId: string,
+  clientSecret: string,
+): Promise<void> {
+  const id = z.string().min(8).max(200).regex(/^[A-Za-z0-9_-]+$/).parse(clientId);
+  const secret = z.string().min(8).max(512).parse(clientSecret);
+  const value = vault.encrypt(storeId, 'shopify', 'customer_account_client_secret', secret);
+  await scoped(pool, storeId, async client => {
+    const existing = (
+      await client.query<{ configuration: unknown }>(
+        `SELECT configuration FROM commerce_integrations WHERE store_id=$1 AND provider='shopify' FOR UPDATE`,
+        [storeId],
+      )
+    ).rows[0];
+    if (!existing) throw new Error('SHOPIFY_NOT_INSTALLED');
+    const previous = shopifyConfigurationSchema.parse(existing.configuration);
+    const configuration = { ...previous, customerAccountClientId: id, customerAccountConfigured: true };
+    await client.query(
+      `INSERT INTO commerce_integrations (store_id,provider,configuration,enabled) VALUES ($1,'shopify',$2::jsonb,$3)
+         ON CONFLICT (store_id,provider) DO UPDATE SET configuration=EXCLUDED.configuration, updated_at=now()`,
+      [storeId, JSON.stringify(configuration), previous.status === 'DISCONNECTED' ? false : true],
+    );
+    await client.query(
+      `INSERT INTO commerce_credentials (store_id,provider,name,key_version,nonce,tag,ciphertext) VALUES ($1,'shopify',$2,$3,$4,$5,$6)
+         ON CONFLICT (store_id,provider,name) DO UPDATE SET key_version=EXCLUDED.key_version,nonce=EXCLUDED.nonce,tag=EXCLUDED.tag,ciphertext=EXCLUDED.ciphertext,updated_at=now()`,
+      [storeId, value.name, value.key_version, value.nonce, value.tag, value.ciphertext],
+    );
+  });
+}
+
+export async function readShopifyCustomerAccountCredentials(
+  pool: Pool,
+  vault: CommerceCredentialVault,
+  storeId: string,
+): Promise<{ clientId: string; clientSecret: string } | null> {
+  return scoped(pool, storeId, async client => {
+    const row = (
+      await client.query<{
+        configuration: unknown;
+        enabled: boolean;
+        key_version: string;
+        nonce: Buffer;
+        tag: Buffer;
+        ciphertext: Buffer;
+      }>(
+        `SELECT i.configuration, i.enabled, c.key_version, c.nonce, c.tag, c.ciphertext
+           FROM commerce_integrations i
+           JOIN commerce_credentials c ON c.store_id=i.store_id AND c.provider=i.provider AND c.name='customer_account_client_secret'
+           WHERE i.store_id=$1 AND i.provider='shopify'`,
+        [storeId],
+      )
+    ).rows[0];
+    if (!row) return null;
+    const configuration = shopifyConfigurationSchema.parse(row.configuration);
+    if (!row.enabled || !configuration.customerAccountClientId) return null;
+    return {
+      clientId: configuration.customerAccountClientId,
+      clientSecret: vault.decrypt(storeId, 'shopify', {
+        name: 'customer_account_client_secret',
+        key_version: row.key_version,
+        nonce: row.nonce,
+        tag: row.tag,
+        ciphertext: row.ciphertext,
+      }),
+    };
+  });
+}
+
+export interface CommerceWebhookSubscription {
+  topic: string;
+  providerSubscriptionId: string;
+  address: string;
+  status: string;
+  updatedAt: string;
+}
+
+/** The complete set of webhooks VAARG owns for one store. */
+export async function listCommerceWebhookSubscriptions(
+  pool: Pool,
+  storeId: string,
+  provider: CommerceProvider = 'shopify',
+): Promise<CommerceWebhookSubscription[]> {
+  return scoped(pool, storeId, async client =>
+    (
+      await client.query<{
+        topic: string;
+        provider_subscription_id: string;
+        address: string;
+        status: string;
+        updated_at: Date;
+      }>(
+        `SELECT topic, provider_subscription_id, address, status, updated_at
+           FROM commerce_webhook_subscriptions WHERE store_id=$1 AND provider=$2 ORDER BY topic`,
+        [storeId, provider],
+      )
+    ).rows.map((row) => ({
+      topic: row.topic,
+      providerSubscriptionId: row.provider_subscription_id,
+      address: row.address,
+      status: row.status,
+      updatedAt: row.updated_at.toISOString(),
+    })),
+  );
+}
+
+export async function upsertCommerceWebhookSubscription(
+  pool: Pool,
+  storeId: string,
+  provider: CommerceProvider,
+  subscription: { topic: string; providerSubscriptionId: string; address: string },
+): Promise<void> {
+  await scoped(pool, storeId, async client => {
+    await client.query(
+      `INSERT INTO commerce_webhook_subscriptions (store_id,provider,topic,provider_subscription_id,address,status)
+         VALUES ($1,$2,$3,$4,$5,'ACTIVE')
+         ON CONFLICT (store_id,provider,topic) DO UPDATE SET provider_subscription_id=EXCLUDED.provider_subscription_id,
+           address=EXCLUDED.address, status='ACTIVE', updated_at=now()`,
+      [storeId, provider, subscription.topic, subscription.providerSubscriptionId, subscription.address],
+    );
+  });
+}
+
+export async function markCommerceWebhookSubscriptionDeleted(
+  pool: Pool,
+  storeId: string,
+  provider: CommerceProvider,
+  topic: string,
+): Promise<void> {
+  await scoped(pool, storeId, async client => {
+    await client.query(
+      `UPDATE commerce_webhook_subscriptions SET status='DELETED', updated_at=now()
+         WHERE store_id=$1 AND provider=$2 AND topic=$3`,
+      [storeId, provider, topic],
+    );
+  });
+}
+
+export async function deleteCommerceWebhookSubscriptions(
+  pool: Pool,
+  storeId: string,
+  provider: CommerceProvider,
+): Promise<void> {
+  await scoped(pool, storeId, async client => {
+    await client.query(
+      `DELETE FROM commerce_webhook_subscriptions WHERE store_id=$1 AND provider=$2`,
+      [storeId, provider],
+    );
+  });
+}
+
+/** Cross-tenant resolution: the shop domain identifies exactly one store. */
+export async function resolveShopifyStoreByDomain(
+  pool: Pool,
+  shopDomain: string,
+): Promise<{ storeId: string; shopId: string; domain: string; status: string } | null> {
+  const domain = z.string().regex(/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/).parse(shopDomain.toLowerCase());
+  const row = (
+    await pool.query<{ store_id: string; shop_id: string; domain: string; status: string }>(
+      'SELECT store_id, shop_id, domain, status FROM resolve_shopify_store_by_domain($1)',
+      [domain],
+    )
+  ).rows[0];
+  return row ? { storeId: row.store_id, shopId: row.shop_id, domain: row.domain, status: row.status } : null;
+}
+
+/** Installations that need a token refresh or a merchant re-authorisation. */
+export async function listShopifyInstallations(
+  pool: Pool,
+): Promise<
+  Array<{
+    storeId: string;
+    domain: string;
+    shopId: string;
+    tokenExpiresAt: string | null;
+    refreshTokenExpiresAt: string | null;
+    status: string;
+  }>
+> {
+  const rows = (
+    await pool.query<{
+      store_id: string;
+      domain: string;
+      shop_id: string;
+      token_expires_at: Date | null;
+      refresh_expires_at: Date | null;
+      status: string;
+    }>('SELECT * FROM list_shopify_installations()')
+  ).rows;
+  return rows.map((row) => ({
+    storeId: row.store_id,
+    domain: row.domain,
+    shopId: row.shop_id,
+    tokenExpiresAt: row.token_expires_at ? row.token_expires_at.toISOString() : null,
+    refreshTokenExpiresAt: row.refresh_expires_at ? row.refresh_expires_at.toISOString() : null,
+    status: row.status,
+  }));
+}
+
+/** Store runtime context (primary host + default market) for a dynamic store. */
+export async function resolveStoreRuntimeContext(
+  pool: Pool,
+  storeId: string,
+): Promise<{ storeId: string; host: string; country: string; language: string; currency: string } | null> {
+  return scoped(pool, storeId, async client => {
+    const domain = (
+      await client.query<{ domain: string }>(
+        `SELECT domain FROM store_domains
+           WHERE store_id=$1 AND is_primary AND verification_status='verified' ORDER BY created_at LIMIT 1`,
+        [storeId],
+      )
+    ).rows[0];
+    const market = (
+      await client.query<{ country: string; language: string; currency: string }>(
+        `SELECT country, language, currency FROM store_markets
+           WHERE store_id=$1 AND is_default AND status='active' LIMIT 1`,
+        [storeId],
+      )
+    ).rows[0];
+    if (!domain || !market) return null;
+    return {
+      storeId,
+      host: domain.domain,
+      country: market.country,
+      language: market.language,
+      currency: market.currency,
+    };
+  });
+}
+
+export async function resolveShopifyStorefront(
+  pool: Pool,
+  binding: { storeId: string; shopifyDomain: string; tokenEnv?: string },
+  env: NodeJS.ProcessEnv = process.env,
+) {
   const vault = loadCommerceCredentialVault(env);
   if (vault) {
     const stored = await readShopifyStorefront(pool, vault, binding.storeId);
     if (stored) {
       if (!stored.enabled || stored.domain !== binding.shopifyDomain) return null;
-      return stored;
+      // A merchant-managed installation without a Storefront token must never
+      // fall back to an operator environment token.
+      return stored.token ? stored : null;
     }
   }
+  if (!binding.tokenEnv) return null;
   const token = env[binding.tokenEnv];
   return token ? { domain: binding.shopifyDomain, token, storefrontTokenType: 'public' as const, enabled: true } : null;
 }
@@ -300,16 +787,12 @@ export async function resolveStoreCommerceBinding(
     currency: input.currency,
   };
   if (provider === 'shopify') {
-    const configuration = z
-      .strictObject({
-        domain: z.string().regex(/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/),
-        storefrontTokenType: z.enum(['public', 'private']).optional(),
-      })
-      .parse(record.configuration);
+    const configuration = shopifyConfigurationSchema.parse(record.configuration);
     return {
       ...base,
       shopifyDomain: configuration.domain,
-      tokenEnv: 'SHOPIFY_STOREFRONT_TOKEN',
+      // No environment token: a merchant-managed store uses its own
+      // credential from the vault.
       checkoutHosts: [configuration.domain],
     };
   }

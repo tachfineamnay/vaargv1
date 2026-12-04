@@ -627,7 +627,7 @@ export class ToolBrokerService {
         const input = data as BrokerGetOrderStatusInput;
         if (!this.customers) return { status: 'NOT_CONFIGURED', authenticated: false, orders: [] };
         await this.verifiedCustomerForRun(ctx);
-        return readVerifiedOrderStatus(pool, this.customers.identityDeps(ctx.storeId), ctx.storeId, ctx.sessionId, {
+        return readVerifiedOrderStatus(pool, await this.customers.identityDeps(ctx.storeId), ctx.storeId, ctx.sessionId, {
           ...(input.orderRef ? { orderRef: input.orderRef } : {}),
           limit: input.limit,
         });

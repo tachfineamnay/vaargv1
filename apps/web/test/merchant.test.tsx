@@ -133,7 +133,18 @@ describe('FL10 merchant workspace UI', () => {
       if (path === '/api/merchant/catalog/status') return Response.json({ status: 'FRESH', completedAt: ISO, generation: STORE });
       if (path.startsWith('/api/merchant/catalog/products?')) return Response.json(productListFixture());
       if (path === '/api/merchant/catalog/products/linen-shirt') return Response.json(productDetailFixture());
-      if (path === '/api/merchant/settings/shopify') return Response.json({ status: 'CONFIGURED', domain: 'maison.myshopify.com' });
+      if (path === '/api/merchant/settings/shopify') return Response.json({
+        status: 'CONNECTED',
+        domain: 'maison.myshopify.com',
+        shopId: '123',
+        grantedScopes: ['read_products', 'read_orders'],
+        requiredScopes: ['read_products', 'read_orders'],
+        storefront: { configured: true, tokenType: 'public' },
+        customerAccount: { configured: false },
+        webhooks: { configured: true, count: 3, topics: ['orders/create'] },
+        catalog: { status: 'FRESH', completedAt: ISO },
+        capabilities: { catalog: true, cart: true, checkout: true, customers: true, orders: true, inventory: true, pricing: true, webhooks: true },
+      });
       if (path === '/api/merchant/catalog/sync' && init?.method === 'POST') return Response.json({ status: 'STARTED_OR_RESUMED', completedAt: null });
       if (path === '/api/merchant/catalog/sync/step' && init?.method === 'POST') {
         steps += 1;

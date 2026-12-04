@@ -65,7 +65,7 @@ export class CustomerAccountService {
   ) {}
 
   async overview(tenant: Tenant, sessionId: string | null) {
-    const deps = this.context.identityDeps(tenant.storeId);
+    const deps = await this.context.identityDeps(tenant.storeId);
     if (!sessionId) {
       return accountOverviewResponseSchema.parse({
         state: deps ? 'ANONYMOUS' : 'NOT_CONFIGURED', customer: null, personalization: null, ordersCoverage: null,
@@ -75,7 +75,7 @@ export class CustomerAccountService {
   }
 
   async startLogin(tenant: Tenant, sessionId: string, returnPath: string | undefined) {
-    const deps = this.requireDeps(tenant.storeId);
+    const deps = await this.requireDeps(tenant.storeId);
     try {
       const started = await startCustomerLogin(this.context.pool(), deps, {
         storeId: tenant.storeId, sessionId, ...(returnPath ? { returnPath } : {}),
@@ -87,7 +87,7 @@ export class CustomerAccountService {
   }
 
   async completeLogin(tenant: Tenant, sessionId: string, code: string, state: string): Promise<CompletedCustomerLogin> {
-    const deps = this.requireDeps(tenant.storeId);
+    const deps = await this.requireDeps(tenant.storeId);
     try {
       return await completeCustomerLogin(this.context.pool(), deps, { storeId: tenant.storeId, sessionId, code, state });
     } catch (error) {
@@ -96,7 +96,7 @@ export class CustomerAccountService {
   }
 
   async logout(tenant: Tenant, sessionId: string, storefrontOrigin: string) {
-    const deps = this.context.identityDeps(tenant.storeId);
+    const deps = await this.context.identityDeps(tenant.storeId);
     const result = await logoutCustomer(this.context.pool(), deps, {
       storeId: tenant.storeId, sessionId, postLogoutRedirectUri: `${storefrontOrigin}/`,
     });
@@ -106,7 +106,7 @@ export class CustomerAccountService {
   async orders(tenant: Tenant, sessionId: string, after: string | null) {
     try {
       return accountOrdersResponseSchema.parse(
-        await listAccountOrders(this.context.pool(), this.context.identityDeps(tenant.storeId), tenant.storeId, sessionId, { after }),
+        await listAccountOrders(this.context.pool(), await this.context.identityDeps(tenant.storeId), tenant.storeId, sessionId, { after }),
       );
     } catch (error) {
       throw mapAccountError(error);
@@ -116,7 +116,7 @@ export class CustomerAccountService {
   async order(tenant: Tenant, sessionId: string, orderGid: string) {
     try {
       return accountOrderDetailSchema.parse(
-        await readAccountOrder(this.context.pool(), this.context.identityDeps(tenant.storeId), tenant.storeId, sessionId, orderGid),
+        await readAccountOrder(this.context.pool(), await this.context.identityDeps(tenant.storeId), tenant.storeId, sessionId, orderGid),
       );
     } catch (error) {
       throw mapAccountError(error);
@@ -125,7 +125,7 @@ export class CustomerAccountService {
 
   async addresses(tenant: Tenant, sessionId: string) {
     try {
-      const result = await listAccountAddresses(this.context.pool(), this.context.identityDeps(tenant.storeId), tenant.storeId, sessionId);
+      const result = await listAccountAddresses(this.context.pool(), await this.context.identityDeps(tenant.storeId), tenant.storeId, sessionId);
       return accountAddressesResponseSchema.parse({
         status: result.status,
         addresses: result.addresses.map((a) => ({ addressRef: a.addressRef, isDefault: a.isDefault, lines: a.lines })),
@@ -309,8 +309,8 @@ export class CustomerAccountService {
     });
   }
 
-  private requireDeps(storeId: string) {
-    const deps = this.context.identityDeps(storeId);
+  private async requireDeps(storeId: string) {
+    const deps = await this.context.identityDeps(storeId);
     if (!deps) throw AppError.unavailable('CUSTOMER_ACCOUNT_NOT_CONFIGURED');
     return deps;
   }

@@ -1,4 +1,4 @@
-import { Controller, HttpCode, Inject, Logger, Post, Req, Res } from '@nestjs/common';
+import { Controller, HttpCode, Inject, Logger, Param, Post, Req, Res } from '@nestjs/common';
 import type { RawBodyRequest } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { WorkflowOrchestrationPort } from '@vaarg/shared';
@@ -8,11 +8,13 @@ import { WORKFLOW_ORCHESTRATION_PORT } from '../intelligence/intelligence.tokens
 import { correlationIdOf } from '../common/request-context.js';
 
 /**
- * Shopify webhook receiver (FL09): customer / order / refund / mandatory
- * privacy topics. HMAC is verified over the untouched raw bytes (Nest
- * `rawBody`), the shop identity is bound to exactly one configured store,
- * and the minimized event is stored durably in `webhook_inbox` BEFORE the
- * 200 acknowledgement. Processing happens asynchronously in Hatchet
+ * Shopify webhook receiver (FL09 + VAARG 01): customer / order / refund /
+ * privacy / catalog / uninstall topics.
+ *
+ * HMAC is verified over the untouched raw bytes (Nest `rawBody`) with the
+ * app client secret, the shop identity is bound to exactly one store, and the
+ * minimized event is stored durably in `webhook_inbox` BEFORE the 200
+ * acknowledgement. Processing happens asynchronously in Hatchet
  * (`vaarg.shopify.webhook_reconciliation`); dispatch failure never loses the
  * event (it stays due in the inbox and is re-driven by the sweep).
  * Request bodies and secrets are never logged.
@@ -26,13 +28,33 @@ export class ShopifyWebhookController {
     @Inject(WORKFLOW_ORCHESTRATION_PORT) private readonly workflows: WorkflowOrchestrationPort,
   ) {}
 
+  /** Legacy endpoint kept for operator-configured stores. */
   @Post()
   @HttpCode(200)
   async receive(@Req() request: RawBodyRequest<FastifyRequest>, @Res({ passthrough: true }) reply: FastifyReply) {
+    return this.handle(request, reply, null);
+  }
+
+  /** Per-store endpoint: the subscription address carries the store id. */
+  @Post(':storeId')
+  @HttpCode(200)
+  async receiveForStore(
+    @Param('storeId') storeId: string,
+    @Req() request: RawBodyRequest<FastifyRequest>,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    return this.handle(request, reply, storeId);
+  }
+
+  private async handle(
+    request: RawBodyRequest<FastifyRequest>,
+    reply: FastifyReply,
+    storeId: string | null,
+  ) {
     const result = await ingestShopifyWebhook(
       this.context.pool(),
       this.context.storefrontBindings(),
-      { rawBody: request.rawBody ?? null, headers: request.headers },
+      { rawBody: request.rawBody ?? null, headers: request.headers, storeId },
       process.env,
     );
     if (result.status === 'REJECTED') {

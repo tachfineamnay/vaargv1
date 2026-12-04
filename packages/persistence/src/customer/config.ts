@@ -91,6 +91,65 @@ export function resolveAdminConfig(
   };
 }
 
+/**
+ * Admin configuration for a merchant-managed installation. The token comes
+ * from the commerce vault, never from the environment.
+ */
+export function resolveDynamicAdminConfig(input: {
+  storeId: string;
+  shopifyDomain: string;
+  accessToken: string;
+  grantedScopes: readonly string[];
+  readAllOrdersApproved?: boolean;
+}): AdminConfig {
+  const domain = z.string().regex(/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/).safeParse(input.shopifyDomain);
+  const token = z.string().min(1).max(4096).safeParse(input.accessToken);
+  if (!domain.success || !token.success) return { status: 'NOT_CONFIGURED', reason: 'ADMIN_TOKEN_MISSING' };
+  const approved = input.readAllOrdersApproved === true && input.grantedScopes.includes('read_all_orders');
+  return {
+    status: 'READY',
+    storeId: z.uuid().parse(input.storeId),
+    shopifyDomain: domain.data,
+    accessToken: token.data,
+    readAllOrdersApproved: approved,
+    apiVersion: SHOPIFY_ADMIN_API_VERSION,
+  };
+}
+
+/** Customer Account configuration for a merchant-managed installation. */
+export function resolveDynamicCustomerAccountConfig(input: {
+  storeId: string;
+  shopId: string;
+  shopifyDomain: string;
+  clientId: string | null;
+  clientSecret: string | null;
+  storefrontHost: string;
+}): CustomerAccountConfig {
+  if (!input.clientId || !input.clientSecret) {
+    return { status: 'NOT_CONFIGURED', reason: 'CUSTOMER_ACCOUNT_NOT_CONFIGURED' };
+  }
+  const clientId = clientIdSchema.safeParse(input.clientId);
+  if (!clientId.success) return { status: 'NOT_CONFIGURED', reason: 'CUSTOMER_ACCOUNT_CLIENT_ID_MISSING' };
+  const shopId = z.string().regex(/^\d{1,20}$/).safeParse(input.shopId);
+  if (!shopId.success) return { status: 'NOT_CONFIGURED', reason: 'CUSTOMER_ACCOUNT_SHOP_ID_MISSING' };
+  const domain = z.string().regex(/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/).safeParse(input.shopifyDomain);
+  const host = z.string().min(1).max(253).regex(/^[a-z0-9.-]+$/).safeParse(input.storefrontHost);
+  if (!domain.success || !host.success) return { status: 'NOT_CONFIGURED', reason: 'CUSTOMER_ACCOUNT_DOMAIN_MISSING' };
+  const storefrontOrigin = `https://${host.data}`;
+  return {
+    status: 'READY',
+    storeId: z.uuid().parse(input.storeId),
+    shopId: shopId.data,
+    issuer: customerAccountIssuer(shopId.data),
+    clientId: clientId.data,
+    clientSecret: input.clientSecret,
+    discoveryOrigin: `https://${domain.data}`,
+    trustedEndpointHosts: [domain.data],
+    redirectUri: `${storefrontOrigin}${CUSTOMER_ACCOUNT_CALLBACK_PATH}`,
+    storefrontOrigin,
+  };
+}
+
 export function resolveWebhookSecret(
   binding: StorefrontBinding | null | undefined,
   env: NodeJS.ProcessEnv = process.env,
@@ -98,6 +157,21 @@ export function resolveWebhookSecret(
   const name = binding?.admin?.webhookSecretEnv;
   const secret = name ? env[name]?.trim() : undefined;
   return secret && secret.length >= 16 ? secret : null;
+}
+
+/**
+ * Webhook HMAC secret. Shopify signs HTTPS deliveries with the app client
+ * secret, so a merchant-managed store uses that secret; an operator-configured
+ * store may still declare a dedicated one.
+ */
+export function resolveShopifyWebhookSecret(
+  binding: StorefrontBinding | null | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): string | null {
+  const scoped = resolveWebhookSecret(binding, env);
+  if (scoped) return scoped;
+  const appSecret = env.SHOPIFY_API_SECRET?.trim();
+  return appSecret && appSecret.length >= 16 ? appSecret : null;
 }
 
 // ---------------------------------------------------------------------------

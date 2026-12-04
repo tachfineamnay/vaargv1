@@ -43,9 +43,24 @@ import {
   updateSupportCase,
   verifyMerchantPolicy,
   loadCommerceCredentialVault,
+  buildInstallUrl,
+  createShopifyAdminClient,
+  createShopifyOAuthConfigFromEnv,
+  disconnectShopifyInstallation,
+  inspectShopifyInstallation,
+  listCommerceWebhookSubscriptions,
+  persistShopifyInstallState,
+  readCatalogSnapshot,
+  readFreshShopifyAdminCredentials,
+  readShopifyAdminCredentials,
+  readShopifyCustomerAccountCredentials,
+  reconcileShopifyWebhooks,
+  refreshShopifyAccessToken,
+  rotateCommerceCredentials,
+  saveShopifyAdminCredentials,
+  saveShopifyCustomerAccountCredentials,
   saveShopifyStorefront,
   readShopifyStorefront,
-  disconnectShopifyStorefront,
   saveWooCommerceCredentials,
   readWooCommerceCredentials,
   readWooCommercePage,
@@ -56,6 +71,9 @@ import {
   saveWordPressCredentials,
   readWordPressCredentials,
   disconnectWordPress,
+  SHOPIFY_DEFAULT_WEBHOOK_TOPICS,
+  SHOPIFY_REQUIRED_SCOPES,
+  shopifyWebhookAddress,
 } from '@vaarg/persistence';
 
 import { MerchantAuthGuard } from '../identity/merchant-auth.guard.js';
@@ -223,53 +241,103 @@ export class MerchantWorkspaceController {
     return { status: disconnected ? 'DISCONNECTED' : 'NOT_CONFIGURED' };
   }
 
-  @Post('settings/shopify/oauth/url')
+  /**
+   * Start a Shopify installation. The server creates the single-use state, so
+   * the browser never supplies one, and returns the merchant authorization URL.
+   */
+  @Post('settings/shopify/install')
   @Header('Cache-Control', 'private, no-store')
   @RequirePermissions('settings:write')
-  async shopifyOAuthUrl(@Req() request: FastifyRequest, @Body() body: unknown) {
+  async shopifyInstall(@Req() request: FastifyRequest, @Body() body: unknown) {
     assertMerchantMutation(request);
     const { principal, tenant } = principalOf(request);
-    const input = z.strictObject({ shopDomain: z.string().regex(/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/), state: z.string().optional() }).safeParse(body);
-    if (!input.success) throw new BadRequestException('Invalid shop domain');
+    const input = z.strictObject({ shopDomain: z.string().max(253).optional() }).safeParse(body ?? {});
+    if (!input.success) throw new BadRequestException('Invalid Shopify installation request');
     const binding = await this.tenants.bindingFor(tenant);
-    if (!binding || binding.storeId !== principal.storeId || binding.shopifyDomain !== input.data.shopDomain) throw new BadRequestException('Shop domain does not match this storefront');
-    const { buildInstallUrl, generateState, createShopifyOAuthConfigFromEnv } = await import('@vaarg/persistence');
-    const config = createShopifyOAuthConfigFromEnv();
-    const state = input.data.state ?? generateState();
-    const url = await buildInstallUrl(config, state, input.data.shopDomain);
-    return { url, state };
-  }
-
-  @Post('settings/shopify/oauth/callback')
-  @Header('Cache-Control', 'private, no-store')
-  @RequirePermissions('settings:write')
-  async shopifyOAuthCallback(@Req() request: FastifyRequest, @Body() body: unknown) {
-    assertMerchantMutation(request);
-    const { principal, tenant } = principalOf(request);
-    const input = z.strictObject({ shopDomain: z.string().regex(/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/), code: z.string().min(1), state: z.string().min(1) }).safeParse(body);
-    if (!input.success) throw new BadRequestException('Invalid OAuth callback');
-    const binding = await this.tenants.bindingFor(tenant);
-    if (!binding || binding.storeId !== principal.storeId || binding.shopifyDomain !== input.data.shopDomain) throw new BadRequestException('Shop domain does not match this storefront');
-    const { completeShopifyInstallation, createShopifyOAuthConfigFromEnv, verifyOAuthCallback } = await import('@vaarg/persistence');
-    const config = createShopifyOAuthConfigFromEnv();
-    const webhookBaseUrl = process.env.SHOPIFY_WEBHOOK_BASE_URL ?? `https://${tenant.host}`;
-    const requiredTopics = ['orders/create', 'orders/updated', 'orders/deleted', 'customers/create', 'customers/update', 'customers/delete', 'app/uninstalled'];
-    const { shop, code } = verifyOAuthCallback({ shop: input.data.shopDomain, code: input.data.code, state: input.data.state }, config.apiSecret);
-    const result = await completeShopifyInstallation(this.pool(), config, code, shop, webhookBaseUrl, requiredTopics, principal.storeId, { fetcher: fetch });
-    return { status: 'CONNECTED', shopDomain: result.shopDomain, scopes: result.scopes };
+    const domain = (input.data.shopDomain ?? binding?.shopifyDomain ?? '').trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(domain)) throw new BadRequestException('Invalid shop domain');
+    if (binding?.shopifyDomain && binding.shopifyDomain !== domain) {
+      throw new BadRequestException('Shop domain does not match this storefront');
+    }
+    const vault = loadCommerceCredentialVault();
+    if (!vault) throw new ServiceUnavailableException('Commerce vault is not configured');
+    let config: ReturnType<typeof createShopifyOAuthConfigFromEnv>;
+    try {
+      config = createShopifyOAuthConfigFromEnv();
+    } catch {
+      throw new ServiceUnavailableException('Shopify app credentials are not configured');
+    }
+    const { state, expiresAt } = await persistShopifyInstallState(this.pool(), vault, {
+      storeId: principal.storeId,
+      merchantUserId: principal.merchantUserId,
+      shopDomain: domain,
+      scopes: config.scopes,
+    });
+    const url = await buildInstallUrl(config, state, domain);
+    return { url, expiresAt, shopDomain: domain };
   }
 
 
 
+  /** Full installation state: credentials, permissions, webhooks and sync. */
   @Get('settings/shopify')
   @Header('Cache-Control', 'private, no-store')
   @RequirePermissions('settings:read')
   async shopifySettings(@Req() request: FastifyRequest) {
-    const { principal } = principalOf(request);
+    const { principal, tenant } = principalOf(request);
     const vault = loadCommerceCredentialVault();
-    if (!vault) return { status: 'VAULT_NOT_CONFIGURED' };
-    const record = await readShopifyStorefront(this.pool(), vault, principal.storeId);
-    return record ? { status: record.enabled ? 'CONFIGURED' : 'DISCONNECTED', domain: record.domain, storefrontTokenType: record.storefrontTokenType } : { status: 'NOT_CONFIGURED' };
+    if (!vault) {
+      return {
+        status: 'VAULT_NOT_CONFIGURED',
+        capabilities: { catalog: false, cart: false, checkout: false, customers: false, orders: false, inventory: false, pricing: false, webhooks: false },
+      };
+    }
+    const admin = await readShopifyAdminCredentials(this.pool(), vault, principal.storeId);
+    const storefront = await readShopifyStorefront(this.pool(), vault, principal.storeId);
+    const customerAccount = await readShopifyCustomerAccountCredentials(this.pool(), vault, principal.storeId);
+    const subscriptions = await listCommerceWebhookSubscriptions(this.pool(), principal.storeId, 'shopify');
+    const catalog = await readCatalogSnapshot(
+      this.pool(),
+      { storeId: principal.storeId, country: tenant.country, language: tenant.language },
+      3600000,
+    );
+    const scopes = admin?.scopes ?? [];
+    const granted = new Set(scopes);
+    const has = (scope: string) => granted.has(scope) || granted.has(scope.replace(/^read_/, 'write_'));
+    const status = admin
+      ? admin.status
+      : storefront?.token
+        ? 'STOREFRONT_ONLY'
+        : 'NOT_CONFIGURED';
+    return {
+      status,
+      domain: admin?.domain ?? storefront?.domain ?? null,
+      shopId: admin?.shopId ?? null,
+      installedAt: admin?.installedAt ?? null,
+      tokenKind: admin?.tokenKind ?? null,
+      tokenExpiresAt: admin?.expiresAt ?? null,
+      refreshTokenExpiresAt: admin?.refreshTokenExpiresAt ?? null,
+      grantedScopes: scopes,
+      requiredScopes: [...SHOPIFY_REQUIRED_SCOPES],
+      storefront: { configured: Boolean(storefront?.token), tokenType: storefront?.storefrontTokenType ?? null },
+      customerAccount: { configured: Boolean(customerAccount) },
+      webhooks: {
+        configured: subscriptions.length > 0,
+        count: subscriptions.length,
+        topics: subscriptions.map((subscription) => subscription.topic),
+      },
+      catalog: { status: catalog.freshness, completedAt: catalog.completedAt?.toISOString() ?? null },
+      capabilities: {
+        catalog: Boolean(admin) || Boolean(storefront?.token),
+        cart: Boolean(storefront?.token) && storefront?.storefrontTokenType === 'public',
+        checkout: Boolean(storefront?.token) && storefront?.storefrontTokenType === 'public',
+        customers: has('read_customers'),
+        orders: has('read_orders'),
+        inventory: has('read_inventory'),
+        pricing: has('read_products'),
+        webhooks: subscriptions.length > 0,
+      },
+    };
   }
 
   @Post('settings/shopify')
@@ -281,18 +349,42 @@ export class MerchantWorkspaceController {
     const input = z.strictObject({ domain: z.string().regex(/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/), storefrontTokenType: z.enum(['public', 'private']), storefrontToken: z.string().min(1).max(4096).regex(/^[^\s]+$/) }).safeParse(body);
     if (!input.success) throw new BadRequestException('Invalid Shopify configuration');
     const binding = await this.tenants.bindingFor(tenant);
-    if (!binding || binding.storeId !== principal.storeId || binding.shopifyDomain !== input.data.domain) throw new BadRequestException('Shop domain does not match this storefront');
     const vault = loadCommerceCredentialVault();
     if (!vault) throw new ServiceUnavailableException('Commerce vault is not configured');
+    const installed = await readShopifyAdminCredentials(this.pool(), vault, principal.storeId);
+    const domain = installed?.domain ?? binding?.shopifyDomain;
+    if (!domain || domain !== input.data.domain) throw new BadRequestException('Shop domain does not match this storefront');
     try {
       await saveShopifyStorefront(this.pool(), vault, principal.storeId, input.data.domain, input.data.storefrontTokenType, input.data.storefrontToken);
     } catch (error) {
       if (error instanceof Error && error.message === 'COMMERCE_PROVIDER_ALREADY_ACTIVE') throw new ConflictException('Disconnect the active commerce provider first');
+      if (error instanceof Error && error.message === 'INVALID_STOREFRONT_TOKEN') throw new BadRequestException('Invalid Storefront token');
       throw error;
     }
     return { status: 'CONFIGURED' };
   }
 
+  /** Customer Account API credentials (separate from the Admin token). */
+  @Post('settings/shopify/customer-account')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('settings:write')
+  async saveShopifyCustomerAccount(@Req() request: FastifyRequest, @Body() body: unknown) {
+    assertMerchantMutation(request);
+    const { principal } = principalOf(request);
+    const input = z.strictObject({ clientId: z.string().min(8).max(200), clientSecret: z.string().min(8).max(512) }).safeParse(body);
+    if (!input.success) throw new BadRequestException('Invalid Customer Account configuration');
+    const vault = loadCommerceCredentialVault();
+    if (!vault) throw new ServiceUnavailableException('Commerce vault is not configured');
+    try {
+      await saveShopifyCustomerAccountCredentials(this.pool(), vault, principal.storeId, input.data.clientId, input.data.clientSecret);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'SHOPIFY_NOT_INSTALLED') throw new ConflictException('Install Shopify before configuring Customer Account');
+      throw error;
+    }
+    return { status: 'CONFIGURED' };
+  }
+
+  /** Live diagnostics: Admin identity, granted scopes, storefront and webhooks. */
   @Post('settings/shopify/verify')
   @Header('Cache-Control', 'private, no-store')
   @RequirePermissions('settings:write')
@@ -301,20 +393,120 @@ export class MerchantWorkspaceController {
     const { principal } = principalOf(request);
     const vault = loadCommerceCredentialVault();
     if (!vault) throw new ServiceUnavailableException('Commerce vault is not configured');
-    const record = await readShopifyStorefront(this.pool(), vault, principal.storeId);
-    if (!record?.enabled) return { status: 'NOT_CONFIGURED' };
-    try {
-      const response = await fetch(`https://${record.domain}/api/2026-10/graphql.json`, {
-        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
-        headers: { 'content-type': 'application/json', [record.storefrontTokenType === 'private' ? 'Shopify-Storefront-Private-Token' : 'X-Shopify-Storefront-Access-Token']: record.token },
-        body: JSON.stringify({ query: '{ shop { name } }' }),
-      });
-      if (!response.ok || response.headers.get('x-shopify-api-version') !== '2026-10') return { status: 'CONNECTION_FAILED' };
-      const result = z.object({ data: z.object({ shop: z.object({ name: z.string().min(1) }) }), errors: z.array(z.unknown()).max(0).optional() }).safeParse(await response.json());
-      return { status: result.success ? 'CONNECTED' : 'CONNECTION_FAILED' };
-    } catch { return { status: 'CONNECTION_FAILED' }; }
+    const inspection = await inspectShopifyInstallation({
+      pool: this.pool(),
+      vault,
+      storeId: principal.storeId,
+      deps: { fetcher: fetch },
+    });
+    const storefront = await readShopifyStorefront(this.pool(), vault, principal.storeId);
+    const subscriptions = await listCommerceWebhookSubscriptions(this.pool(), principal.storeId, 'shopify');
+    const granted = new Set(inspection.scopes);
+    const has = (scope: string) => granted.has(scope) || granted.has(scope.replace(/^read_/, 'write_'));
+    return {
+      status: inspection.connected ? 'CONNECTED' : inspection.error === 'NOT_CONFIGURED' ? 'NOT_CONFIGURED' : 'CONNECTION_FAILED',
+      admin: {
+        connected: inspection.connected,
+        domain: inspection.domain,
+        shopId: inspection.shopId,
+        scopes: inspection.scopes,
+        missingScopes: inspection.missingScopes,
+        error: inspection.error,
+      },
+      storefront: { configured: Boolean(storefront?.token), tokenType: storefront?.storefrontTokenType ?? null },
+      webhooks: { configured: subscriptions.length > 0, topics: subscriptions.map((subscription) => subscription.topic) },
+      capabilities: {
+        catalog: inspection.connected || Boolean(storefront?.token),
+        cart: Boolean(storefront?.token) && storefront?.storefrontTokenType === 'public',
+        checkout: Boolean(storefront?.token) && storefront?.storefrontTokenType === 'public',
+        customers: has('read_customers'),
+        orders: has('read_orders'),
+        inventory: has('read_inventory'),
+        pricing: has('read_products'),
+        webhooks: subscriptions.length > 0,
+      },
+    };
   }
 
+  /** Rotate the access token with the stored refresh token. */
+  @Post('settings/shopify/refresh')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('settings:write')
+  async refreshShopifyToken(@Req() request: FastifyRequest) {
+    assertMerchantMutation(request);
+    const { principal } = principalOf(request);
+    const vault = loadCommerceCredentialVault();
+    if (!vault) throw new ServiceUnavailableException('Commerce vault is not configured');
+    const credentials = await readShopifyAdminCredentials(this.pool(), vault, principal.storeId);
+    if (!credentials) throw new BadRequestException('Shopify is not installed');
+    if (!credentials.refreshToken || !credentials.shopId) throw new ConflictException('REAUTH_REQUIRED');
+    let config: ReturnType<typeof createShopifyOAuthConfigFromEnv>;
+    try {
+      config = createShopifyOAuthConfigFromEnv();
+    } catch {
+      throw new ServiceUnavailableException('Shopify app credentials are not configured');
+    }
+    const now = Date.now();
+    const tokens = await refreshShopifyAccessToken(config, credentials.domain, credentials.refreshToken, { fetcher: fetch });
+    await saveShopifyAdminCredentials(this.pool(), vault, principal.storeId, {
+      domain: credentials.domain,
+      shopId: credentials.shopId,
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+      tokenKind: 'offline_expiring',
+      expiresAt: tokens.expiresIn ? new Date(now + tokens.expiresIn * 1000).toISOString() : null,
+      refreshTokenExpiresAt: tokens.refreshTokenExpiresIn ? new Date(now + tokens.refreshTokenExpiresIn * 1000).toISOString() : null,
+      scopes: tokens.scopes.length ? tokens.scopes : credentials.scopes,
+    });
+    return {
+      status: 'REFRESHED',
+      expiresAt: tokens.expiresIn ? new Date(now + tokens.expiresIn * 1000).toISOString() : null,
+    };
+  }
+
+  /** Re-register the webhooks VAARG owns. Merchant webhooks are untouched. */
+  @Post('settings/shopify/webhooks/reconcile')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('settings:write')
+  async reconcileShopifyWebhookSubscriptions(@Req() request: FastifyRequest) {
+    assertMerchantMutation(request);
+    const { principal, tenant } = principalOf(request);
+    const vault = loadCommerceCredentialVault();
+    if (!vault) throw new ServiceUnavailableException('Commerce vault is not configured');
+    const credentials = await readFreshShopifyAdminCredentials({
+      pool: this.pool(),
+      vault,
+      storeId: principal.storeId,
+      deps: { fetcher: fetch },
+    });
+    if (!credentials) throw new BadRequestException('Shopify is not installed');
+    const client = createShopifyAdminClient(
+      { domain: credentials.domain, accessToken: credentials.accessToken },
+      { fetcher: fetch },
+    );
+    const baseUrl = process.env.SHOPIFY_WEBHOOK_BASE_URL ?? `https://${tenant.host}`;
+    const result = await reconcileShopifyWebhooks(this.pool(), client, {
+      storeId: principal.storeId,
+      address: shopifyWebhookAddress(baseUrl, principal.storeId),
+      topics: SHOPIFY_DEFAULT_WEBHOOK_TOPICS,
+    });
+    return { status: 'RECONCILED', created: result.created, deleted: result.deleted, retained: result.retained, topics: result.topics };
+  }
+
+  /** Re-encrypt the Shopify credentials with the active vault key. */
+  @Post('settings/shopify/rotate-vault')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('settings:write')
+  async rotateShopifyVault(@Req() request: FastifyRequest) {
+    assertMerchantMutation(request);
+    const { principal } = principalOf(request);
+    const vault = loadCommerceCredentialVault();
+    if (!vault) throw new ServiceUnavailableException('Commerce vault is not configured');
+    const rotated = await rotateCommerceCredentials(this.pool(), vault, principal.storeId, 'shopify');
+    return { status: 'ROTATED', credentials: rotated };
+  }
+
+  /** Disconnect: our webhooks and credentials go, merchant data stays. */
   @Post('settings/shopify/disconnect')
   @Header('Cache-Control', 'private, no-store')
   @RequirePermissions('settings:write')
@@ -323,9 +515,13 @@ export class MerchantWorkspaceController {
     const { principal } = principalOf(request);
     const vault = loadCommerceCredentialVault();
     if (!vault) throw new ServiceUnavailableException('Commerce vault is not configured');
-    if (!await readShopifyStorefront(this.pool(), vault, principal.storeId)) throw new BadRequestException('Shopify integration is not merchant configured');
-    await disconnectShopifyStorefront(this.pool(), principal.storeId);
-    return { status: 'DISCONNECTED' };
+    const result = await disconnectShopifyInstallation({
+      pool: this.pool(),
+      vault,
+      storeId: principal.storeId,
+      deps: { fetcher: fetch },
+    });
+    return { status: result.disconnected ? 'DISCONNECTED' : 'NOT_CONFIGURED', webhooksDeleted: result.webhooksDeleted };
   }
 
   @Get('workspace')
@@ -574,7 +770,7 @@ export class MerchantWorkspaceController {
   @Get('settings')
   @Header('Cache-Control', 'private, no-store')
   @RequirePermissions('settings:read')
-  settings(@Req() request: FastifyRequest) {
+  async settings(@Req() request: FastifyRequest) {
     const { principal, identity } = principalOf(request);
     const binding = this.customers.binding(principal.storeId);
     let hatchet: string;
@@ -586,8 +782,8 @@ export class MerchantWorkspaceController {
     return merchantSettingsResponseSchema.parse({
       workspace: { merchantUserId: principal.merchantUserId, role: principal.role, permissions: identity.permissions, storeId: principal.storeId },
       integrations: {
-        customerAccount: this.customers.identityDeps(principal.storeId) ? 'READY' : 'NOT_CONFIGURED',
-        adminApi: this.customers.adminPort(principal.storeId) ? 'READY' : 'NOT_CONFIGURED',
+        customerAccount: (await this.customers.identityDeps(principal.storeId)) ? 'READY' : 'NOT_CONFIGURED',
+        adminApi: (await this.customers.adminPort(principal.storeId)) ? 'READY' : 'NOT_CONFIGURED',
         webhooks: resolveWebhookSecret(binding, process.env) ? 'READY' : 'NOT_CONFIGURED',
         hatchet,
         hermes: process.env.HERMES_ENABLED === 'true' ? 'ENABLED' : 'DISABLED',

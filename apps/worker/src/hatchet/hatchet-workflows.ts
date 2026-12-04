@@ -75,6 +75,11 @@ import {
   runCustomerRecoverySweep,
   PrivacyError,
   resolveAdminConfig,
+  resolveDynamicAdminConfig,
+  loadCommerceCredentialVault,
+  readFreshShopifyAdminCredentials,
+  resolveStoreBinding,
+  resolveStorefrontBindingForHost,
   syncOrderHistory,
   type ExperienceCacheClient,
   type OidcFetcher,
@@ -184,7 +189,9 @@ export async function runCatalogSyncWorkflowHandler(
     throw new NonRetryableError('UNAUTHORIZED: Invalid or expired catalog delegation ticket');
   }
 
-  const binding = resolveStorefront(deps.bindings, claims.host);
+  const binding =
+    resolveStorefront(deps.bindings, claims.host) ??
+    (await resolveStorefrontBindingForHost(deps.pool, claims.host, deps.bindings));
   if (
     !binding ||
     binding.storeId !== input.storeId ||
@@ -490,7 +497,7 @@ export async function runRetentionCleanupWorkflowHandler(
 // FL09 — customer identity, CDP, memory and privacy handlers
 // ============================================================================
 
-type FL09Deps = Pick<HatchetWorkflowRuntimeDeps, 'pool' | 'env' | 'bindings' | 'cacheClient' | 'shopifyFetcher'>;
+type FL09Deps = Pick<HatchetWorkflowRuntimeDeps, 'pool' | 'env' | 'bindings' | 'cacheClient' | 'shopifyFetcher' | 'rateClient'>;
 
 interface InputSchema<T> {
   parse(input: unknown): T;
@@ -526,12 +533,53 @@ async function withLifecycle<T>(
   return output;
 }
 
-/** Least-privilege Admin read port for the store, or null when not configured (honest degradation). */
-function adminPortFor(deps: FL09Deps, storeId: string): ShopifyAdminReadPort | null {
+/**
+ * Least-privilege Admin read port for the store, or null when not configured
+ * (honest degradation). Operator bindings come first; a merchant-managed store
+ * uses its own vault credential, refreshed when it is about to expire.
+ */
+async function adminPortFor(deps: FL09Deps, storeId: string): Promise<ShopifyAdminReadPort | null> {
   const binding = deps.bindings.find((b) => b.storeId === storeId);
   const config = resolveAdminConfig(binding, deps.env);
-  if (config.status !== 'READY') return null;
-  return createShopifyAdminReadPort(config, deps.shopifyFetcher ?? fetch);
+  if (config.status === 'READY') return createShopifyAdminReadPort(config, deps.shopifyFetcher ?? fetch);
+  const vault = loadCommerceCredentialVault(deps.env);
+  if (!vault) return null;
+  const credentials = await readFreshShopifyAdminCredentials({
+    pool: deps.pool,
+    vault,
+    storeId,
+    env: deps.env,
+    ...(deps.shopifyFetcher ? { deps: { fetcher: deps.shopifyFetcher } } : {}),
+  });
+  if (!credentials) return null;
+  const dynamic = resolveDynamicAdminConfig({
+    storeId,
+    shopifyDomain: credentials.domain,
+    accessToken: credentials.accessToken,
+    grantedScopes: credentials.scopes,
+    readAllOrdersApproved: deps.env.SHOPIFY_READ_ALL_ORDERS_APPROVED === 'true',
+  });
+  return dynamic.status === 'READY' ? createShopifyAdminReadPort(dynamic, deps.shopifyFetcher ?? fetch) : null;
+}
+
+/**
+ * Bounded catalog refresh after a product or inventory webhook. The sweep is
+ * resumable: a failure or an exhausted page budget leaves the checkpoint in
+ * place for the next event or the merchant's own synchronization.
+ */
+async function refreshCatalogAfterWebhook(deps: FL09Deps, storeId: string): Promise<void> {
+  if (!deps.rateClient) return;
+  const binding = await resolveStoreBinding(deps.pool, storeId, deps.bindings);
+  if (!binding) return;
+  try {
+    await executeCatalogStep(deps.pool, deps.rateClient, binding, deps.env, 'start');
+    for (let page = 0; page < 5; page++) {
+      const result = await executeCatalogStep(deps.pool, deps.rateClient, binding, deps.env, 'step');
+      if (result.status === 'complete') break;
+    }
+  } catch {
+    // The checkpoint stays resumable; the next event continues the sweep.
+  }
 }
 
 function erasureCaches(deps: FL09Deps) {
@@ -546,9 +594,12 @@ export async function runWebhookReconciliationWorkflowHandler(
   const input = parseOrNonRetryable(shopifyWebhookReconciliationInputSchema, rawInput, 'INVALID_WEBHOOK_RECONCILIATION_INPUT');
   return withLifecycle(deps.pool, input.storeId, execCtx, async () => {
     const result = await processWebhookInboxEvent(deps.pool, input.storeId, input.webhookInboxId, {
-      admin: adminPortFor(deps, input.storeId),
+      admin: await adminPortFor(deps, input.storeId),
       caches: erasureCaches(deps),
     });
+    if (result.outcome === 'CATALOG_SYNC_REQUESTED') {
+      await refreshCatalogAfterWebhook(deps, input.storeId);
+    }
     const status: ShopifyWebhookReconciliationOutput['status'] =
       result.status === 'PROCESSED' ? 'PROCESSED'
       : result.status === 'ALREADY_DONE' ? 'DUPLICATE'
@@ -684,7 +735,7 @@ export async function runOrderHistorySyncWorkflowHandler(
 ): Promise<OrderHistorySyncOutput> {
   const input = parseOrNonRetryable(orderHistorySyncInputSchema, rawInput, 'INVALID_ORDER_HISTORY_SYNC_INPUT');
   return withLifecycle(deps.pool, input.storeId, execCtx, async () => {
-    const admin = adminPortFor(deps, input.storeId);
+    const admin = await adminPortFor(deps, input.storeId);
     // Bounded recovery first: due/stranded inbox rows (lease-fenced), pending
     // erasures and stranded memory candidates. Provider reads only.
     const recovery = await runCustomerRecoverySweep(deps.pool, input.storeId, input.idempotencyKey, {

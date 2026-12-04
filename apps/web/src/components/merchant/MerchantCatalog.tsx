@@ -4,7 +4,7 @@ import { useState, type FormEvent, type ReactElement } from 'react';
 import Link from 'next/link';
 import { useCommerceI18n } from '../useCommerceI18n';
 import { formatDateTime, type MessageKey } from '../../lib/i18n';
-import { getIntegration, getMerchantCatalogStatus, getMerchantProduct, listMerchantCollections, listMerchantProducts, syncMerchantCatalog, type MerchantCondition } from '../../lib/merchant-client';
+import { getIntegration, getShopifyIntegration, getMerchantCatalogStatus, getMerchantProduct, listMerchantCollections, listMerchantProducts, syncMerchantCatalog, type MerchantCondition, type MerchantResult } from '../../lib/merchant-client';
 import { MerchantNotice, Restricted, useMerchant, useMerchantResource } from './MerchantShell';
 
 const copy = {
@@ -132,10 +132,21 @@ function ProductDetail({ handle, text }: { handle: string; text: Copy }): ReactE
   </div>)}</div></div>;
 }
 
+type ProviderLink = { ready: boolean; domain: string | null; website: string | null };
+
 function ProviderEditor({ id, text }: { id: string; text: Copy }): ReactElement | null {
   const provider = id.startsWith('woo://product/') ? 'woocommerce' : 'shopify';
-  const connection = useMerchantResource(() => getIntegration(provider), [provider]);
-  if (connection.state.status !== 'ready' || connection.state.data.status !== 'CONFIGURED') return null;
+  const connection = useMerchantResource(async (): Promise<MerchantResult<ProviderLink>> => {
+    if (provider === 'shopify') {
+      const state = await getShopifyIntegration();
+      if (!state.ok) return state;
+      return { ok: true as const, data: { ready: state.data.status === 'CONNECTED', domain: state.data.domain ?? null, website: null } };
+    }
+    const state = await getIntegration('woocommerce');
+    if (!state.ok) return state;
+    return { ok: true as const, data: { ready: state.data.status === 'CONFIGURED', domain: null, website: state.data.website ?? null } };
+  }, [provider]);
+  if (connection.state.status !== 'ready' || !connection.state.data.ready) return null;
   const number = provider === 'shopify' ? /^gid:\/\/shopify\/Product\/(\d+)$/.exec(id)?.[1] : /^woo:\/\/product\/([1-9]\d*)$/.exec(id)?.[1];
   if (!number) return null;
   let href: string;

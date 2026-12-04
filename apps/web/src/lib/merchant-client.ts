@@ -133,11 +133,72 @@ export const getMerchantStore = () => get('settings/store', raw => merchantStore
 export const updateMerchantStore = (name: string) => post('settings/store', { name }, raw => merchantStoreSchema.parse(raw));
 const integrationStatusSchema = z.object({ status: z.enum(['CONFIGURED', 'NOT_CONFIGURED', 'VAULT_NOT_CONFIGURED', 'DISCONNECTED']), domain: z.string().optional(), website: z.string().optional(), storefrontTokenType: z.enum(['public', 'private']).optional() });
 const integrationActionSchema = z.object({ status: z.enum(['CONFIGURED', 'CONNECTED', 'CONNECTION_FAILED', 'NOT_CONFIGURED', 'DISCONNECTED']) });
-export const getIntegration = (provider: 'shopify' | 'woocommerce') => get(`settings/${provider}`, raw => integrationStatusSchema.parse(raw));
-export const saveIntegration = (provider: 'shopify' | 'woocommerce', body: unknown) => post(`settings/${provider}`, body, raw => integrationActionSchema.parse(raw));
-export const verifyIntegration = (provider: 'shopify' | 'woocommerce') => post(`settings/${provider}/verify`, {}, raw => integrationActionSchema.parse(raw));
-export const disconnectShopify = () => post('settings/shopify/disconnect', {}, raw => integrationActionSchema.parse(raw));
+export const getIntegration = (provider: 'woocommerce') => get(`settings/${provider}`, raw => integrationStatusSchema.parse(raw));
+export const saveIntegration = (provider: 'woocommerce', body: unknown) => post(`settings/${provider}`, body, raw => integrationActionSchema.parse(raw));
+export const verifyIntegration = (provider: 'woocommerce') => post(`settings/${provider}/verify`, {}, raw => integrationActionSchema.parse(raw));
 export const disconnectWooCommerce = () => post('settings/woocommerce/disconnect', {}, raw => integrationActionSchema.parse(raw));
+
+const shopifyCapabilitySchema = z.object({
+  catalog: z.boolean(),
+  cart: z.boolean(),
+  checkout: z.boolean(),
+  customers: z.boolean(),
+  orders: z.boolean(),
+  inventory: z.boolean(),
+  pricing: z.boolean(),
+  webhooks: z.boolean(),
+});
+const shopifyIntegrationSchema = z.object({
+  status: z.enum(['CONNECTED', 'NOT_CONFIGURED', 'REAUTH_REQUIRED', 'DISCONNECTED', 'STOREFRONT_ONLY', 'VAULT_NOT_CONFIGURED']),
+  domain: z.string().nullable().optional(),
+  shopId: z.string().nullable().optional(),
+  installedAt: z.string().nullable().optional(),
+  tokenKind: z.string().nullable().optional(),
+  tokenExpiresAt: z.string().nullable().optional(),
+  refreshTokenExpiresAt: z.string().nullable().optional(),
+  grantedScopes: z.array(z.string()).optional(),
+  requiredScopes: z.array(z.string()).optional(),
+  storefront: z.object({ configured: z.boolean(), tokenType: z.enum(['public', 'private']).nullable() }),
+  customerAccount: z.object({ configured: z.boolean() }),
+  webhooks: z.object({ configured: z.boolean(), count: z.number().optional(), topics: z.array(z.string()) }),
+  catalog: z.object({ status: z.string(), completedAt: z.string().nullable() }).optional(),
+  capabilities: shopifyCapabilitySchema,
+});
+const shopifyVerificationSchema = z.object({
+  status: z.enum(['CONNECTED', 'NOT_CONFIGURED', 'CONNECTION_FAILED']),
+  admin: z.object({
+    connected: z.boolean(),
+    domain: z.string().nullable(),
+    shopId: z.string().nullable(),
+    scopes: z.array(z.string()),
+    missingScopes: z.array(z.string()),
+    error: z.string().nullable(),
+  }),
+  storefront: z.object({ configured: z.boolean(), tokenType: z.enum(['public', 'private']).nullable() }),
+  webhooks: z.object({ configured: z.boolean(), topics: z.array(z.string()) }),
+  capabilities: shopifyCapabilitySchema,
+});
+
+export const getShopifyIntegration = () => get('settings/shopify', raw => shopifyIntegrationSchema.parse(raw));
+export const installShopify = (shopDomain?: string) =>
+  post('settings/shopify/install', shopDomain ? { shopDomain } : {}, raw =>
+    z.object({ url: z.string().url(), expiresAt: z.string(), shopDomain: z.string() }).parse(raw),
+  );
+export const saveShopifyStorefront = (body: { domain: string; storefrontTokenType: 'public' | 'private'; storefrontToken: string }) =>
+  post('settings/shopify', body, raw => integrationActionSchema.parse(raw));
+export const saveShopifyCustomerAccount = (body: { clientId: string; clientSecret: string }) =>
+  post('settings/shopify/customer-account', body, raw => integrationActionSchema.parse(raw));
+export const verifyShopify = () => post('settings/shopify/verify', {}, raw => shopifyVerificationSchema.parse(raw));
+export const refreshShopifyToken = () =>
+  post('settings/shopify/refresh', {}, raw => z.object({ status: z.literal('REFRESHED'), expiresAt: z.string().nullable() }).parse(raw));
+export const reconcileShopifyWebhooks = () =>
+  post('settings/shopify/webhooks/reconcile', {}, raw =>
+    z.object({ status: z.literal('RECONCILED'), created: z.number(), deleted: z.number(), retained: z.number(), topics: z.array(z.string()) }).parse(raw),
+  );
+export const disconnectShopify = () =>
+  post('settings/shopify/disconnect', {}, raw =>
+    z.object({ status: z.enum(['DISCONNECTED', 'NOT_CONFIGURED']), webhooksDeleted: z.number() }).parse(raw),
+  );
 export const getTeam = () => get('settings/team', (raw) => merchantTeamResponseSchema.parse(raw));
 const manageableTeamSchema = z.object({ members: z.array(z.object({ merchantUserId: z.string().uuid(), displayName: z.string().nullable(), role: z.enum(['owner', 'marketing', 'support']), status: z.enum(['active', 'revoked']) })) });
 export const getManageableTeam = () => get('settings/team/manage', raw => manageableTeamSchema.parse(raw));

@@ -5,14 +5,15 @@ import {
   minimizedWebhookPayloadSchema,
   minimizeShopifyWebhookPayload,
   PRIVACY_WEBHOOK_TOPICS,
-  shopifyCdpWebhookTopicSchema,
+  shopifyWebhookTopicSchema,
   type MinimizedWebhookPayload,
-  type ShopifyCdpWebhookTopic,
+  type ShopifyWebhookTopic,
 } from '@vaarg/shared';
 import { scopedStoreTransaction } from '../commerce/scope.js';
 import type { StorefrontBinding } from '../commerce/store-config.js';
 import { verifyShopifyWebhook } from '../commerce/webhook.js';
-import { resolveWebhookSecret, sha256Hex } from './config.js';
+import { disconnectShopify, resolveShopifyStoreByDomain } from '../commerce/integration-config.js';
+import { resolveShopifyWebhookSecret, sha256Hex } from './config.js';
 import { AdminApiError, type ShopifyAdminReadPort } from './admin-api.js';
 import { isShopRedacted, projectCustomerSnapshot, projectProviderOrder, recomputeCustomerMetrics } from './cdp.js';
 import { buildCustomerDataExportTx, createPrivacyRequestTx, executeErasureRequest, type ErasureCaches } from './privacy.js';
@@ -44,7 +45,7 @@ export const WEBHOOK_LEASE_MS = 5 * 60 * 1000;
 export const SHOPIFY_WEBHOOK_PROVIDER = 'shopify';
 
 export type WebhookIngestResult =
-  | { status: 'ACCEPTED' | 'DUPLICATE'; storeId: string; inboxId: string; topic: ShopifyCdpWebhookTopic; privacy: boolean }
+  | { status: 'ACCEPTED' | 'DUPLICATE'; storeId: string; inboxId: string; topic: ShopifyWebhookTopic; privacy: boolean }
   | { status: 'IGNORED'; reason: 'UNSUPPORTED_TOPIC' }
   | { status: 'REJECTED'; httpStatus: 400 | 401 | 413; reason: string };
 
@@ -71,7 +72,12 @@ export function findBindingForShopDomain(bindings: readonly StorefrontBinding[],
 export async function ingestShopifyWebhook(
   pool: Pool,
   bindings: readonly StorefrontBinding[],
-  request: { rawBody: Buffer | null | undefined; headers: Record<string, string | string[] | undefined> },
+  request: {
+    rawBody: Buffer | null | undefined;
+    headers: Record<string, string | string[] | undefined>;
+    /** Store the subscription was registered for (per-store endpoint). */
+    storeId?: string | null;
+  },
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<WebhookIngestResult> {
   const raw = request.rawBody;
@@ -90,10 +96,39 @@ export async function ingestShopifyWebhook(
   if (!parsedHeaders.success) return { status: 'REJECTED', httpStatus: 401, reason: 'INVALID_HEADERS' };
   const h = parsedHeaders.data;
   const binding = findBindingForShopDomain(bindings, h.shopDomain);
-  const secret = binding ? resolveWebhookSecret(binding, env) : null;
-  if (!binding || !secret) return { status: 'REJECTED', httpStatus: 401, reason: 'UNKNOWN_SHOP' };
+  const secret = resolveShopifyWebhookSecret(binding, env);
+  if (!secret) return { status: 'REJECTED', httpStatus: 401, reason: 'UNKNOWN_SHOP' };
+  // The shop identity must resolve to exactly one store: the store carried by
+  // the per-store endpoint, a static operator binding, or the installed shop.
+  let storeId: string | null = null;
+  if (request.storeId) {
+    const parsed = z.uuid().safeParse(request.storeId);
+    if (!parsed.success) return { status: 'REJECTED', httpStatus: 401, reason: 'UNKNOWN_SHOP' };
+    storeId = parsed.data;
+  } else if (binding) {
+    storeId = binding.storeId;
+  } else {
+    const installed = await resolveShopifyStoreByDomain(pool, h.shopDomain);
+    storeId = installed?.storeId ?? null;
+  }
+  if (!storeId) return { status: 'REJECTED', httpStatus: 401, reason: 'UNKNOWN_SHOP' };
+  const installation = await scopedStoreTransaction(pool, storeId, async (client) =>
+    (
+      await client.query<{ domain: string | null; shop_id: string | null }>(
+        `SELECT configuration->>'domain' AS domain, configuration->>'shopId' AS shop_id
+           FROM commerce_integrations WHERE store_id=$1 AND provider='shopify' AND enabled`,
+        [storeId],
+      )
+    ).rows[0] ?? { domain: null, shop_id: null },
+  );
+  if (installation.domain && installation.domain !== h.shopDomain) {
+    return { status: 'REJECTED', httpStatus: 401, reason: 'UNKNOWN_SHOP' };
+  }
+  if (request.storeId && !installation.domain) {
+    return { status: 'REJECTED', httpStatus: 401, reason: 'UNKNOWN_SHOP' };
+  }
   if (!verifyShopifyWebhook(raw, h.hmac, secret)) return { status: 'REJECTED', httpStatus: 401, reason: 'INVALID_SIGNATURE' };
-  const topic = shopifyCdpWebhookTopicSchema.safeParse(h.topic);
+  const topic = shopifyWebhookTopicSchema.safeParse(h.topic);
   if (!topic.success) return { status: 'IGNORED', reason: 'UNSUPPORTED_TOPIC' };
   let body: unknown;
   try {
@@ -107,7 +142,8 @@ export async function ingestShopifyWebhook(
     if (!shop.success || shop.data.shop_domain.toLowerCase() !== h.shopDomain) {
       return { status: 'REJECTED', httpStatus: 400, reason: 'SHOP_IDENTITY_MISMATCH' };
     }
-    if (binding.customerAccount && String(shop.data.shop_id) !== binding.customerAccount.shopId) {
+    const expectedShopId = binding?.customerAccount?.shopId ?? installation.shop_id;
+    if (expectedShopId && String(shop.data.shop_id) !== expectedShopId) {
       return { status: 'REJECTED', httpStatus: 400, reason: 'SHOP_IDENTITY_MISMATCH' };
     }
   }
@@ -118,7 +154,6 @@ export async function ingestShopifyWebhook(
     return { status: 'REJECTED', httpStatus: 400, reason: 'INVALID_PAYLOAD' };
   }
   const triggeredAt = h.triggeredAt && !Number.isNaN(Date.parse(h.triggeredAt)) ? new Date(h.triggeredAt) : null;
-  const storeId = binding.storeId;
   const stored = await scopedStoreTransaction(pool, storeId, async (client) => {
     const inserted = await client.query<{ inbox_id: string }>(
       `INSERT INTO webhook_inbox (store_id, provider, provider_event_id, event_type, payload, status, attempts, shop_domain, api_version,
@@ -335,6 +370,17 @@ async function applyMinimizedEvent(
       });
       const result = await executeErasureRequest(pool, storeId, req.requestId, deps.caches);
       return { outcome: `SHOP_ERASURE_${result.status.toUpperCase()}`, affected: [] };
+    }
+    case 'CATALOG': {
+      // The webhook is only a trigger: the worker re-reads the catalog from
+      // the Admin API and refreshes the projection.
+      return { outcome: 'CATALOG_SYNC_REQUESTED', affected: [] };
+    }
+    case 'APP_UNINSTALLED': {
+      // The merchant removed the app: the local credentials are revoked.
+      // Catalog and customer projections are deliberately kept.
+      await disconnectShopify(pool, storeId);
+      return { outcome: 'APP_UNINSTALLED_REVOKED', affected: [] };
     }
   }
 }

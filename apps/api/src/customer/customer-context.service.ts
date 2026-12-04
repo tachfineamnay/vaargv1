@@ -5,9 +5,15 @@ import {
   createShopifyAdminReadPort,
   diagnoseCustomerConfig,
   loadCustomerTokenVault,
+  loadCommerceCredentialVault,
   readAccountSessionState,
+  readFreshShopifyAdminCredentials,
+  readShopifyCustomerAccountCredentials,
   resolveAdminConfig,
   resolveCustomerAccountConfig,
+  resolveDynamicAdminConfig,
+  resolveDynamicCustomerAccountConfig,
+  resolveStoreRuntimeContext,
   type CustomerIdentityDeps,
   type CustomerTokenVault,
   type ExperienceCacheClient,
@@ -64,18 +70,63 @@ export class CustomerContextService {
     return this.bindings.find((b) => b.storeId === storeId) ?? null;
   }
 
-  /** Customer Account OIDC deps, or null → NOT_CONFIGURED (no creds/key). */
-  identityDeps(storeId: string): CustomerIdentityDeps | null {
+  /**
+   * Customer Account OIDC deps, or null → NOT_CONFIGURED. Operator bindings
+   * come first; a merchant-managed store uses its own vault credentials.
+   */
+  async identityDeps(storeId: string): Promise<CustomerIdentityDeps | null> {
     if (!this.vault) return null;
     const config = resolveCustomerAccountConfig(this.binding(storeId), process.env);
-    if (config.status !== 'READY') return null;
-    return { config, vault: this.vault, fetcher: this.fetcher };
+    if (config.status === 'READY') return { config, vault: this.vault, fetcher: this.fetcher };
+    const dynamic = await this.dynamicCustomerAccountConfig(storeId);
+    if (!dynamic) return null;
+    return { config: dynamic, vault: this.vault, fetcher: this.fetcher };
+  }
+
+  private async dynamicCustomerAccountConfig(storeId: string) {
+    const vault = loadCommerceCredentialVault(process.env);
+    if (!vault) return null;
+    const credentials = await readShopifyCustomerAccountCredentials(this.database.getPool(), vault, storeId);
+    if (!credentials) return null;
+    const admin = await readFreshShopifyAdminCredentials({
+      pool: this.database.getPool(),
+      vault,
+      storeId,
+    });
+    if (!admin?.shopId) return null;
+    const runtime = await resolveStoreRuntimeContext(this.database.getPool(), storeId);
+    if (!runtime) return null;
+    const config = resolveDynamicCustomerAccountConfig({
+      storeId,
+      shopId: admin.shopId,
+      shopifyDomain: admin.domain,
+      clientId: credentials.clientId,
+      clientSecret: credentials.clientSecret,
+      storefrontHost: runtime.host,
+    });
+    return config.status === 'READY' ? config : null;
   }
 
   /** Least-privilege Admin read port, or null → NOT_CONFIGURED. */
-  adminPort(storeId: string): ShopifyAdminReadPort | null {
+  async adminPort(storeId: string): Promise<ShopifyAdminReadPort | null> {
     const config = resolveAdminConfig(this.binding(storeId), process.env);
-    return config.status === 'READY' ? createShopifyAdminReadPort(config, this.fetcher) : null;
+    if (config.status === 'READY') return createShopifyAdminReadPort(config, this.fetcher);
+    const vault = loadCommerceCredentialVault(process.env);
+    if (!vault) return null;
+    const credentials = await readFreshShopifyAdminCredentials({
+      pool: this.database.getPool(),
+      vault,
+      storeId,
+    });
+    if (!credentials) return null;
+    const dynamic = resolveDynamicAdminConfig({
+      storeId,
+      shopifyDomain: credentials.domain,
+      accessToken: credentials.accessToken,
+      grantedScopes: credentials.scopes,
+      readAllOrdersApproved: process.env.SHOPIFY_READ_ALL_ORDERS_APPROVED === 'true',
+    });
+    return dynamic.status === 'READY' ? createShopifyAdminReadPort(dynamic, this.fetcher) : null;
   }
 
   /** Bounded Valkey cache client (derived state only, never authoritative). */

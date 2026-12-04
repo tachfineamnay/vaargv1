@@ -29,7 +29,10 @@ export const exactMoneySchema = z.strictObject({
 });
 export type ExactMoney = z.infer<typeof exactMoneySchema>;
 
-export function toShopifyGid(kind: 'Customer' | 'Order', numericId: number | string): string {
+export function toShopifyGid(
+  kind: 'Customer' | 'Order' | 'Product' | 'InventoryItem',
+  numericId: number | string,
+): string {
   const id = String(numericId);
   if (!/^\d{1,20}$/.test(id)) throw new Error('INVALID_SHOPIFY_NUMERIC_ID');
   return `gid://shopify/${kind}/${id}`;
@@ -674,7 +677,19 @@ export const SHOPIFY_CDP_WEBHOOK_TOPICS = [
 ] as const;
 export const shopifyCdpWebhookTopicSchema = z.enum(SHOPIFY_CDP_WEBHOOK_TOPICS);
 export type ShopifyCdpWebhookTopic = z.infer<typeof shopifyCdpWebhookTopicSchema>;
-export const PRIVACY_WEBHOOK_TOPICS: readonly ShopifyCdpWebhookTopic[] = [
+
+/** Catalog freshness topics (product and inventory changes). */
+export const SHOPIFY_CATALOG_WEBHOOK_TOPICS = ['products/update', 'inventory_levels/update'] as const;
+/** App lifecycle topics (merchant uninstalled the app). */
+export const SHOPIFY_APP_WEBHOOK_TOPICS = ['app/uninstalled'] as const;
+export const SHOPIFY_WEBHOOK_TOPICS = [
+  ...SHOPIFY_CDP_WEBHOOK_TOPICS,
+  ...SHOPIFY_CATALOG_WEBHOOK_TOPICS,
+  ...SHOPIFY_APP_WEBHOOK_TOPICS,
+] as const;
+export const shopifyWebhookTopicSchema = z.enum(SHOPIFY_WEBHOOK_TOPICS);
+export type ShopifyWebhookTopic = z.infer<typeof shopifyWebhookTopicSchema>;
+export const PRIVACY_WEBHOOK_TOPICS: readonly ShopifyWebhookTopic[] = [
   'customers/data_request',
   'customers/redact',
   'shop/redact',
@@ -717,6 +732,20 @@ export const shopifyShopRedactPayloadSchema = z.object({
   shop_id: numericIdSchema,
   shop_domain: z.string().regex(/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/),
 });
+export const shopifyProductWebhookPayloadSchema = z.object({
+  id: numericIdSchema,
+  admin_graphql_api_id: z.string().regex(/^gid:\/\/shopify\/Product\/\d{1,20}$/).optional(),
+  updated_at: isoLike,
+});
+export const shopifyInventoryLevelWebhookPayloadSchema = z.object({
+  inventory_item_id: numericIdSchema,
+  available: z.number().int().optional(),
+  updated_at: isoLike.optional(),
+});
+export const shopifyAppUninstalledPayloadSchema = z.object({
+  shop_id: numericIdSchema,
+  shop_domain: z.string().regex(/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/),
+});
 
 /**
  * Minimized, PII-free projection persisted in the durable inbox. Emails,
@@ -751,12 +780,19 @@ export const minimizedWebhookPayloadSchema = z.discriminatedUnion('kind', [
     orderGids: z.array(shopifyOrderGidSchema).max(10_000),
   }),
   z.strictObject({ kind: z.literal('SHOP_REDACT'), shopId: z.string().regex(/^\d{1,20}$/) }),
+  z.strictObject({
+    kind: z.literal('CATALOG'),
+    resource: z.enum(['product', 'inventory_level']),
+    productGid: z.string().nullable(),
+    inventoryItemGid: z.string().nullable(),
+  }),
+  z.strictObject({ kind: z.literal('APP_UNINSTALLED'), shopId: z.string().regex(/^\d{1,20}$/) }),
 ]);
 export type MinimizedWebhookPayload = z.infer<typeof minimizedWebhookPayloadSchema>;
 
 /** Validate a parsed webhook body for its topic and minimize it (no PII kept). */
 export function minimizeShopifyWebhookPayload(
-  topic: ShopifyCdpWebhookTopic,
+  topic: ShopifyWebhookTopic,
   body: unknown,
 ): MinimizedWebhookPayload {
   switch (topic) {
@@ -811,6 +847,28 @@ export function minimizeShopifyWebhookPayload(
     case 'shop/redact': {
       const p = shopifyShopRedactPayloadSchema.parse(body);
       return { kind: 'SHOP_REDACT', shopId: String(p.shop_id) };
+    }
+    case 'products/update': {
+      const p = shopifyProductWebhookPayloadSchema.parse(body);
+      return {
+        kind: 'CATALOG',
+        resource: 'product',
+        productGid: p.admin_graphql_api_id ?? toShopifyGid('Product', p.id),
+        inventoryItemGid: null,
+      };
+    }
+    case 'inventory_levels/update': {
+      const p = shopifyInventoryLevelWebhookPayloadSchema.parse(body);
+      return {
+        kind: 'CATALOG',
+        resource: 'inventory_level',
+        productGid: null,
+        inventoryItemGid: toShopifyGid('InventoryItem', p.inventory_item_id),
+      };
+    }
+    case 'app/uninstalled': {
+      const p = shopifyAppUninstalledPayloadSchema.parse(body);
+      return { kind: 'APP_UNINSTALLED', shopId: String(p.shop_id) };
     }
   }
 }

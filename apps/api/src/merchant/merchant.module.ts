@@ -11,6 +11,7 @@ import { MerchantInvitationsController } from './merchant-invitations.controller
 import { MerchantStorefrontController, PublicStorefrontController } from './storefront.controller.js';
 import { CatalogModule } from '../catalog/catalog.module.js';
 import { MerchantCatalogController } from './merchant-catalog.controller.js';
+import { ShopifyOAuthController } from './shopify-oauth.controller.js';
 
 /**
  * FL10 merchant workspace boundary: CRM, dashboard, segmentation, support
@@ -19,6 +20,6 @@ import { MerchantCatalogController } from './merchant-catalog.controller.js';
  */
 @Module({
   imports: [InfraModule, TenantModule, IdentityModule, IntelligenceModule, CustomerCoreModule, CatalogModule],
-  controllers: [MerchantWorkspaceController, MerchantStorefrontController, PublicStorefrontController, MerchantInvitationsController, MerchantController, StoreController, MerchantCatalogController],
+  controllers: [MerchantWorkspaceController, MerchantStorefrontController, PublicStorefrontController, MerchantInvitationsController, MerchantController, StoreController, MerchantCatalogController, ShopifyOAuthController],
 })
 export class MerchantModule {}
