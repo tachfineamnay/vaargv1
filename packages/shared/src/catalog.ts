@@ -65,7 +65,7 @@ const decimal = z.string().regex(/^\d+(\.\d+)?$/);
 const v1Price = z.strictObject({ amount: decimal, currencyCode: z.string().regex(/^[A-Z]{3}$/) });
 export type CatalogV1Price = z.infer<typeof v1Price>;
 const v1Image = z.strictObject({ url: z.url(), altText: z.string().nullable() });
-const productRef = z.union([z.string().startsWith('gid://shopify/Product/'), z.string().regex(/^woo:\/\/product\/[1-9]\d{0,15}$/)]);
+export const catalogProductReferenceSchema = z.union([z.string().startsWith('gid://shopify/Product/').max(300), z.string().regex(/^woo:\/\/product\/[1-9]\d{0,15}$/)]);
 const variantRef = z.union([z.string().startsWith('gid://shopify/ProductVariant/'), z.string().regex(/^woo:\/\/variant\/[1-9]\d{0,15}$/)]);
 const collectionRef = z.union([z.string().startsWith('gid://shopify/Collection/'), z.string().regex(/^woo:\/\/collection\/[1-9]\d{0,15}$/)]);
 const freshnessSchema = z.enum(['NOT_SYNCED','IN_PROGRESS','STALE','FRESH']);
@@ -135,7 +135,7 @@ export const catalogV1CompareQuerySchema = z.strictObject({
 
 /** Curated product summary (list/search/related payloads). */
 export const catalogV1ProductSummarySchema = z.strictObject({
-  id: productRef,
+  id: catalogProductReferenceSchema,
   handle: z.string().min(1),
   title: z.string(),
   productType: z.string(),
@@ -188,7 +188,7 @@ export type CatalogV1ProductDetail = z.infer<typeof catalogV1ProductDetailSchema
 
 export const catalogV1VariantDetailSchema = z.strictObject({
   variant: catalogV1VariantSchema,
-  product: z.strictObject({ id: productRef, handle: z.string(), title: z.string() }),
+  product: z.strictObject({ id: catalogProductReferenceSchema, handle: z.string(), title: z.string() }),
 });
 export type CatalogV1VariantDetail = z.infer<typeof catalogV1VariantDetailSchema>;
 
@@ -292,7 +292,7 @@ export type CatalogV1Status = z.infer<typeof catalogV1StatusSchema>;
 export const catalogV1CompatibleOptionsSchema = z.strictObject({
   status: freshnessSchema,
   completedAt: z.iso.datetime().nullable(),
-  product: z.strictObject({ id: productRef, handle: z.string(), title: z.string() }),
+  product: z.strictObject({ id: catalogProductReferenceSchema, handle: z.string(), title: z.string() }),
   options: z.array(z.strictObject({ name: z.string(), values: z.array(z.string()) })),
   personalization: z.array(z.strictObject({ namespace: z.string(), key: z.string(), type: z.string(), value: z.string(), source: provenanceSchema })),
   compatibility: z.literal('UNKNOWN'),

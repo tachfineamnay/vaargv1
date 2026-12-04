@@ -17,7 +17,7 @@ const navigationLabels: Record<string, MessageKey> = {
 };
 
 /** LiquidHeader reference shell, with stable Next links and existing controls. */
-export function StorefrontHeader({ brandName = SITE_CONFIG.name }: { brandName?: string }): ReactElement {
+export function StorefrontHeader({ brandName = SITE_CONFIG.name, shopperEnabled = true, archiveEnabled = true }: { brandName?: string; shopperEnabled?: boolean; archiveEnabled?: boolean }): ReactElement {
   const { t } = useCommerceI18n();
   const pathname = usePathname() ?? '';
   const [scrolled, setScrolled] = useState(false);
@@ -28,7 +28,7 @@ export function StorefrontHeader({ brandName = SITE_CONFIG.name }: { brandName?:
     return () => window.removeEventListener('scroll', update);
   }, []);
   const active = (href: string) => pathname === href || (href !== '/' && pathname.startsWith(`${href}/`));
-  const links = [{ href: '/', label: t('home.eyebrow') }, ...NAVIGATION];
+  const links = [{ href: '/', label: t('home.eyebrow') }, ...NAVIGATION.filter(item => (shopperEnabled || item.href !== '/salon-prive') && (archiveEnabled || item.href !== '/coffre-archives'))];
   const label = (item: (typeof NAVIGATION)[number]) => navigationLabels[item.href] ? t(navigationLabels[item.href]!) : item.label;
   const renderLinks = (className: string) => links.map((item) => (
     <li key={item.href}>

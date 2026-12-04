@@ -152,7 +152,7 @@ describe('FL10 merchant workspace UI', () => {
   });
 
   it('saves shopper and voice changes as a draft without publishing them', async () => {
-    const config = { name: 'Maison', locale: 'fr', accent: 'blue', voice: 'warm', shopperEnabled: true };
+    const config = { name: 'Maison', locale: 'fr', accent: 'blue', tagline: 'Pièces choisies', description: 'Une maison de création.', archiveEnabled: true, archiveGiftQuery: 'cadeau', archivePersonalizationQuery: 'gravure', voice: 'warm', shopperEnabled: true };
     stub((path, init) => {
       if (path === '/api/merchant/workspace') return Response.json(workspace('owner', ['settings:read', 'settings:write']));
       if (path === '/api/merchant/storefront') return Response.json({ revisions: [{ id: STORE, revision: 1, status: 'active', config, createdAt: ISO }] });
@@ -160,11 +160,11 @@ describe('FL10 merchant workspace UI', () => {
       return undefined;
     });
     await render(<MerchantShell><MerchantStorefront writable /></MerchantShell>);
-    const checkbox = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    const checkbox = [...container.querySelectorAll('label')].find(label => label.textContent?.includes('Enable Personal Shopper'))!.querySelector<HTMLInputElement>('input')!;
     await click(checkbox);
     await act(async () => { checkbox.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
     await flush();
-    expect(calls.find(call => call.path === '/api/merchant/storefront/drafts')?.body).toMatchObject({ name: 'Maison', locale: 'fr', accent: 'blue', voice: 'warm', shopperEnabled: false });
+    expect(calls.find(call => call.path === '/api/merchant/storefront/drafts')?.body).toMatchObject({ ...config, shopperEnabled: false });
     expect(calls.some(call => call.path.endsWith('/publish'))).toBe(false);
   });
 

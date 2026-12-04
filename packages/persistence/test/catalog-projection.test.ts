@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Pool, PoolClient, QueryResult } from 'pg';
 import { applyCatalogPage, catalogContentHash, normalizeText, reconcileCatalogGeneration } from '../src/commerce/catalog-projection.js';
-import { decodeCursor, encodeCursor, parseCatalogProductRef, parseCatalogCollectionRef, listCatalogProductsV1 } from '../src/commerce/catalog-read.js';
+import { decodeCursor, encodeCursor, parseCatalogProductRef, parseCatalogCollectionRef, listCatalogProductsV1, getCatalogVariantV1 } from '../src/commerce/catalog-read.js';
 import type { Collection, Product } from '../src/commerce/shopify.js';
 
 const product: Product = {
@@ -126,6 +126,16 @@ describe('catalog projection normalization', () => {
 });
 
 describe('catalog read helpers', () => {
+  it('returns null for a missing provider variant', async () => {
+    const client = { query: async (sql: string) => {
+      if (sql.includes('pg_roles')) return { rows: [{ unsafe: false }] };
+      return { rows: [], command: sql === 'COMMIT' ? 'COMMIT' : undefined };
+    }, release: () => undefined };
+    const pool = { connect: async () => client } as unknown as Pool;
+    const scope = { storeId: '00000000-0000-4000-8000-000000000001', country: 'FR', language: 'FR' };
+    await expect(getCatalogVariantV1(pool, scope, 'woo://variant/12')).resolves.toBeNull();
+  });
+
   it('returns WooCommerce products with their real provider provenance', async () => {
     const now = new Date();
     const generation = '00000000-0000-4000-8000-00000000000a';

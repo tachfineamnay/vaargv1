@@ -69,8 +69,8 @@
 .studio-storefront-layout { display: grid; grid-template-columns: minmax(12rem, .7fr) minmax(0, 1.3fr); gap: 2rem; margin-top: 1.25rem; }
 .studio-ai-settings { display: grid; gap: .8rem; min-width: 0; padding: 1rem; border: 1px solid var(--studio-line); border-radius: .6rem; }
 .studio-ai-settings legend { padding: 0 .3rem; font-weight: 600; }
-.merchant .studio-ai-settings .studio-check { display: flex; align-items: center; gap: .6rem; }
-.studio-ai-settings .studio-check input { width: 1.1rem; height: 1.1rem; }
+.merchant .studio-check { display: flex; align-items: center; gap: .6rem; }
+.studio-check input { width: 1.1rem; height: 1.1rem; }
 .studio-ai-settings p { margin: 0; }
 .studio-preview-wrap { min-width: 0; }
 .studio-preview-toolbar { display: flex; justify-content: space-between; gap: .5rem; align-items: center; margin-bottom: .65rem; }

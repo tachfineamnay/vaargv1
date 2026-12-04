@@ -5,7 +5,7 @@ import { ProductDetail, type SettledSection } from '../../../components/ProductD
 import { ErrorState } from '../../../components/ErrorState';
 import { createCatalogClient } from '../../../lib/catalog';
 import { toStorefrontError } from '../../../lib/errors';
-import { requestPresentation, storefrontHost, storefrontPresentation } from '../../../lib/storefront';
+import { requestPresentation, storefrontHost } from '../../../lib/storefront';
 import { storefrontMetadata } from '../../../lib/seo';
 
 export const dynamic = 'force-dynamic';
@@ -26,7 +26,7 @@ export async function generateMetadata({
     const host = await resolveHost();
     const detail = await getProductDetail(host, handle);
     return storefrontMetadata({
-      title: `${detail.summary.title} · ${storefrontPresentation(host).name}`,
+      title: `${detail.summary.title} · ${(await requestPresentation()).name}`,
       description: detail.description || detail.summary.title,
       path: `/products/${detail.summary.handle}`,
     });
@@ -85,5 +85,5 @@ export default async function ProductDetailPage({
       ? { ok: true, data: compatibleResult.value }
       : { ok: false, error: toStorefrontError(compatibleResult.reason) };
 
-  return <ProductDetail detail={detail} variantParam={variantId} baseSearch={baseSearch} related={related} compatible={compatible} />;
+  return <ProductDetail detail={detail} variantParam={variantId} baseSearch={baseSearch} related={related} compatible={compatible} locale={(await requestPresentation()).locale} />;
 }

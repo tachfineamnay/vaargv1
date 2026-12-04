@@ -13,7 +13,7 @@ const footerCopy = {
   de: { description: 'Eine ausgewählte Kollektion für die besonderen Momente.', explore: 'Entdecken', assistance: 'Für Sie da', privacy: 'Datenschutz & Einstellungen', status: 'Servicestatus' },
 };
 
-export function StorefrontFooter({ brandName = SITE_CONFIG.name }: { brandName?: string }): ReactElement {
+export function StorefrontFooter({ brandName = SITE_CONFIG.name, description, shopperEnabled = true, archiveEnabled = true }: { brandName?: string; description?: string | undefined; shopperEnabled?: boolean; archiveEnabled?: boolean }): ReactElement {
   const { locale, t } = useCommerceI18n();
   const copy = footerCopy[locale];
   return (
@@ -22,15 +22,15 @@ export function StorefrontFooter({ brandName = SITE_CONFIG.name }: { brandName?:
       <div className="site-footer__content">
         <div className="site-footer__identity">
           <Link href="/" className="site-footer__brand"><MaisonMark /><span>{brandName}</span></Link>
-          <p>{copy.description}</p>
+          <p>{description ?? copy.description}</p>
         </div>
         <nav aria-label={copy.explore}>
           <h2>{copy.explore}</h2>
           <ul>
             <li><Link href="/collections">{t('nav.collections')}</Link></li>
             <li><Link href="/products">{t('nav.products')}</Link></li>
-            <li><Link href="/coffre-archives">{t('archive.title')}</Link></li>
-            <li><Link href="/salon-prive">Salon Privé</Link></li>
+            {archiveEnabled ? <li><Link href="/coffre-archives">{t('archive.title')}</Link></li> : null}
+            {shopperEnabled ? <li><Link href="/salon-prive">Salon Privé</Link></li> : null}
           </ul>
         </nav>
         <nav aria-label={copy.assistance}>
@@ -43,7 +43,7 @@ export function StorefrontFooter({ brandName = SITE_CONFIG.name }: { brandName?:
           </ul>
         </nav>
       </div>
-      <div className="site-footer__bottom"><span>© {new Date().getFullYear()} {brandName}</span><span>Atelier · Salon Privé</span></div>
+      <div className="site-footer__bottom"><span>© {new Date().getFullYear()} {brandName}</span><span>{shopperEnabled ? 'Atelier · Salon Privé' : 'Atelier'}</span></div>
     </footer>
   );
 }

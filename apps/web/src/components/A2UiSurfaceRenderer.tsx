@@ -347,6 +347,7 @@ function renderComponentNode(
     }
 
     case 'GuidedQuestions': {
+      if (!onAction) return null;
       return (
         <section
           key={node.id}

@@ -7,7 +7,7 @@ import type {
 } from '@vaarg/shared';
 import type { StorefrontError } from '../lib/errors';
 import { productJsonLd } from '../lib/seo';
-import { t } from '../lib/i18n';
+import { t as translate, type Locale } from '../lib/i18n';
 import { CatalogStatus } from './CatalogStatus';
 import { EmptyState } from './EmptyState';
 import { ErrorState } from './ErrorState';
@@ -26,13 +26,16 @@ export function ProductDetail({
   baseSearch,
   related,
   compatible,
+  locale = 'en',
 }: {
   detail: CatalogV1ProductDetailResponse;
   variantParam?: string | undefined;
   baseSearch: string;
   related: SettledSection<CatalogV1Related>;
   compatible: SettledSection<CatalogV1CompatibleOptions>;
+  locale?: Locale;
 }): ReactElement {
+  const t = (key: Parameters<typeof translate>[0]) => translate(key, undefined, locale);
   const { summary } = detail;
   const jsonLd = productJsonLd({
     title: summary.title,

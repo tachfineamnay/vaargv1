@@ -358,14 +358,14 @@ export async function getCatalogVariantV1(pool: Pool, rawScope: CatalogReadScope
   if (!/^gid:\/\/shopify\/ProductVariant\/\d{1,25}$/.test(variantGid) && !/^woo:\/\/variant\/[1-9]\d{0,15}$/.test(variantGid)) throw new Error('INVALID_VARIANT_REF');
   return scopedCatalogTransaction(pool, scope, async (client) => {
     const fresh = await freshness(client, scope, maxAgeMs);
-    const row = variantRowSchema.extend({ product_gid: z.string(), handle: z.string(), product_title: z.string() }).parse(
-      (await client.query(
+    const rawRow = (await client.query(
         `SELECT v.variant_gid,v.product_gid,p.handle,p.title AS product_title,v.title,v.sku,v.selected_options,v.available_for_sale,v.currently_not_in_stock,v.quantity_available,v.price_amount::text AS price_amount,v.compare_at_amount::text AS compare_at_amount,v.currency,v.image_url,v.image_alt,v.position
          FROM catalog_variants v JOIN catalog_products p ON p.store_id=v.store_id AND p.country=v.country AND p.language=v.language AND p.product_gid=v.product_gid
          WHERE v.store_id=$1 AND v.country=$2 AND v.language=$3 AND v.variant_gid=$4 AND v.visible=true AND p.visible=true LIMIT 1`,
         [scope.storeId, scope.country, scope.language, variantGid],
-      )).rows[0],
-    );
+      )).rows[0];
+    if (!rawRow) return null;
+    const row = variantRowSchema.extend({ product_gid: z.string(), handle: z.string(), product_title: z.string() }).parse(rawRow);
     const dto = catalogV1VariantDetailSchema.parse({
       variant: variantDto(row),
       product: { id: row.product_gid, handle: row.handle, title: row.product_title },

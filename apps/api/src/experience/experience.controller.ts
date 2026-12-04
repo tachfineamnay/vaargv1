@@ -15,6 +15,7 @@ import {
 import type { FastifyRequest } from 'fastify';
 import {
   adaptiveCompositionSchema,
+  catalogProductReferenceSchema,
   compileCompositionToA2UiMessages,
   experienceCompositionQuerySchema,
   experienceContextResponseSchema,
@@ -230,7 +231,7 @@ function parseCompareList(raw: string | undefined): string[] | undefined {
   const refs = raw
     .split(',')
     .map((ref) => ref.trim())
-    .filter((ref) => ref.startsWith('gid://shopify/Product/'))
+    .filter((ref) => catalogProductReferenceSchema.safeParse(ref).success)
     .slice(0, 4);
   return refs.length >= 2 ? refs : undefined;
 }

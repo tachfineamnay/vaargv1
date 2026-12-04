@@ -18,7 +18,7 @@ import {
   previousPageListSearch,
   type ListParams,
 } from '../../lib/params';
-import { storefrontHost, storefrontPresentation } from '../../lib/storefront';
+import { requestPresentation, storefrontHost } from '../../lib/storefront';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,10 +36,11 @@ export default async function ProductsPage({
     return <ErrorState error={toStorefrontError(error)} retryHref={retryHref} />;
   }
   const client = createCatalogClient(host);
-  const [listResult, filtersResult, collectionsResult] = await Promise.allSettled([
+  const [listResult, filtersResult, collectionsResult, presentationResult] = await Promise.allSettled([
     client.listProducts(params.api),
     client.getFilters(params.api.collection ? { collection: params.api.collection } : undefined),
     client.listCollections({ limit: '6' }),
+    requestPresentation(),
   ]);
   if (listResult.status === 'rejected') {
     return <ErrorState error={toStorefrontError(listResult.reason)} retryHref={retryHref} />;
@@ -52,7 +53,7 @@ export default async function ProductsPage({
   return (
     <>
       <section className="page-head studio-intro">
-        <div><p className="studio-intro__eyebrow">{storefrontPresentation(host).name} · <CommerceText messageKey="home.eyebrow" /></p><h1><CommerceText messageKey="catalogue.editorialTitle" /></h1><p className="page-head__text"><CommerceText messageKey="catalog.intro" /></p></div>
+        <div><p className="studio-intro__eyebrow">{presentationResult.status === 'fulfilled' ? presentationResult.value.name : ''} · <CommerceText messageKey="home.eyebrow" /></p><h1><CommerceText messageKey="catalogue.editorialTitle" /></h1><p className="page-head__text"><CommerceText messageKey="catalog.intro" /></p></div>
         <div className="studio-intro__actions"><Link className="atelier-secondary" href="/collections"><CommerceText messageKey="nav.collections" /></Link><Link className="atelier-primary" href="/compare"><CommerceText messageKey="compare.title" /></Link></div>
       </section>
       {collectionsResult.status === 'fulfilled' && collectionsResult.value.items.length > 0 ? (

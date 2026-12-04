@@ -1,9 +1,9 @@
 import type { CatalogV1CollectionsResponse, CatalogV1Comparison, CatalogV1List, CatalogV1Related } from '@vaarg/shared';
 import { emptyKindForStatus, type EmptyStateKind } from '../components/EmptyState';
 import { toStorefrontError, type StorefrontError } from './errors';
-import { EDITORIAL_ENTRIES, type EditorialEntry } from './editorial';
+import { EDITORIAL_BY_LOCALE, type EditorialEntry } from './editorial';
 import { SITE_CONFIG } from './site';
-import { t } from './i18n';
+import { t, type Locale } from './i18n';
 
 /**
  * Typed storefront section model (FL04). The home page composes sections from
@@ -73,7 +73,7 @@ export type Section =
 export function buildHomeSections(results: {
   collections: PromiseSettledResult<CatalogV1CollectionsResponse>;
   products: PromiseSettledResult<CatalogV1List>;
-}): Section[] {
+}, locale: Locale = 'en'): Section[] {
   const sections: Section[] = [{ id: 'hero', type: 'hero', title: SITE_CONFIG.name, subtitle: SITE_CONFIG.tagline }];
   sections.push(
     results.collections.status === 'fulfilled'
@@ -86,14 +86,14 @@ export function buildHomeSections(results: {
         ? {
             id: 'recent',
             type: 'featured-selection',
-            title: t('home.recentTitle'),
+            title: t('home.recentTitle', undefined, locale),
             products: results.products.value.items,
             footerHref: '/products',
-            footerLabel: t('common.viewAll'),
+            footerLabel: t('common.viewAll', undefined, locale),
           }
         : { id: 'recent', type: 'state-empty', kind: emptyKindForStatus(results.products.value.status) }
       : { id: 'recent', type: 'state-error', error: toStorefrontError(results.products.reason) },
   );
-  sections.push({ id: 'editorial', type: 'editorial', entries: EDITORIAL_ENTRIES });
+  sections.push({ id: 'editorial', type: 'editorial', entries: EDITORIAL_BY_LOCALE[locale] });
   return sections;
 }

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { catalogV1ProductSummarySchema } from './catalog.js';
+import { catalogProductReferenceSchema, catalogV1ProductSummarySchema } from './catalog.js';
 import { searchConstraintsSchema, searchProvenanceSchema } from './search.js';
 
 /**
@@ -49,7 +49,7 @@ export const recommendationRequestSchema = z.strictObject({
       currency: null,
     }),
   /** Anchor product for related-product recommendations (stable gid). */
-  seedProductRef: z.string().startsWith('gid://shopify/Product/').nullable().default(null),
+  seedProductRef: catalogProductReferenceSchema.nullable().default(null),
   /**
    * Consent-gated inferred signals. Callers MUST pass an empty array without
    * personalization consent; the engine does not read context signals itself.
@@ -78,7 +78,7 @@ export type RecommendationRequest = z.input<typeof recommendationRequestSchema>;
 export type ParsedRecommendationRequest = z.output<typeof recommendationRequestSchema>;
 
 export const recommendationItemSchema = z.strictObject({
-  productRef: z.string().startsWith('gid://shopify/Product/'),
+  productRef: catalogProductReferenceSchema,
   summary: catalogV1ProductSummarySchema,
   reasonCodes: z.array(recommendationReasonCodeSchema).min(1),
   score: z.number(),

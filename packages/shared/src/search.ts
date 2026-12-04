@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { catalogV1ProductSummarySchema } from './catalog.js';
+import { catalogProductReferenceSchema, catalogV1ProductSummarySchema } from './catalog.js';
 
 /**
  * FL05 SearchPort contracts — provider-independent, framework-independent.
@@ -101,8 +101,8 @@ export type SearchChannel = z.infer<typeof searchChannelSchema>;
 export const searchItemProvenanceSchema = z.strictObject({
   /** Per-channel 1-based ranks (absent channel = did not contribute). */
   ranks: z.record(searchChannelSchema, z.number().int().min(1).max(100000).optional()),
-  /** Stable product reference (Shopify gid) — dedupe key. */
-  productRef: z.string().startsWith('gid://shopify/Product/'),
+  /** Stable provider product reference — dedupe key. */
+  productRef: catalogProductReferenceSchema,
 });
 export type SearchItemProvenance = z.infer<typeof searchItemProvenanceSchema>;
 
@@ -136,7 +136,7 @@ export const searchAvailabilitySchema = z.enum([
 export type SearchAvailability = z.infer<typeof searchAvailabilitySchema>;
 
 export const searchResultItemSchema = z.strictObject({
-  productRef: z.string().startsWith('gid://shopify/Product/'),
+  productRef: catalogProductReferenceSchema,
   handle: z.string().min(1),
   title: z.string(),
   score: z.number(),

@@ -7,6 +7,11 @@ export const storefrontBrandSchema = z.strictObject({
   name: z.string().trim().min(1).max(60).regex(/^[^\u0000-\u001f\u007f]+$/),
   locale: z.enum(['en', 'fr', 'de']),
   accent: z.enum(['gold', 'burgundy', 'blue']).optional(),
+  tagline: z.string().trim().max(120).optional(),
+  description: z.string().trim().max(320).optional(),
+  archiveEnabled: z.boolean().optional(),
+  archiveGiftQuery: z.string().trim().max(100).optional(),
+  archivePersonalizationQuery: z.string().trim().max(100).optional(),
   voice: z.enum(['warm', 'concise', 'editorial']).optional(),
   shopperEnabled: z.boolean().optional(),
 });
