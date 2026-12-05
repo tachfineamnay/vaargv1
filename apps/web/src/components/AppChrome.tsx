@@ -10,9 +10,10 @@ import { StorefrontFooter } from './StorefrontFooter';
 import { StorefrontHeader } from './StorefrontHeader';
 import { useCommerceI18n } from './useCommerceI18n';
 import { SITE_CONFIG } from '../lib/site';
+import type { StorefrontBrandConfig } from '@vaarg/shared';
 
 /** Keep the shopper and its conversation mounted across storefront navigation. */
-export function AppChrome({ children, brandName = SITE_CONFIG.name, brandDescription, shopperEnabled = true, archiveEnabled = true }: { children: ReactNode; brandName?: string; brandDescription?: string | undefined; shopperEnabled?: boolean; archiveEnabled?: boolean }): ReactElement {
+export function AppChrome({ children, brandName = SITE_CONFIG.name, brandDescription, shopperEnabled = true, archiveEnabled = true, brand }: { children: ReactNode; brandName?: string; brandDescription?: string | undefined; shopperEnabled?: boolean; archiveEnabled?: boolean; brand?: StorefrontBrandConfig | undefined }): ReactElement {
   const pathname = usePathname() ?? '';
   const merchant = pathname === '/join' || pathname === '/merchant' || pathname.startsWith('/merchant/');
   const shopper = useOptionalPersonalShopper();
@@ -20,7 +21,7 @@ export function AppChrome({ children, brandName = SITE_CONFIG.name, brandDescrip
 
   return <>
     <a href="#main" className="skip-link">{t('nav.skip')}</a>
-    {!merchant && <StorefrontHeader brandName={brandName} shopperEnabled={shopperEnabled} archiveEnabled={archiveEnabled} />}
+    {!merchant && <StorefrontHeader brandName={brandName} shopperEnabled={shopperEnabled} archiveEnabled={archiveEnabled} brand={brand} />}
     <main id="main" className={merchant ? 'merchant-main' : 'storefront-main'}>{children}</main>
     {!merchant && <>
       <PersonalShopperDrawer />

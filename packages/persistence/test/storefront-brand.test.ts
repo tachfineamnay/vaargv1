@@ -1,6 +1,13 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { Pool } from 'pg';
-import { publishStorefrontRevision, readPublishedStorefront, saveStorefrontDraft, storefrontBrandSchema } from '../src/merchant/storefront.js';
+import {
+  listStorefrontRevisions,
+  publishStorefrontRevision,
+  readPublishedStorefront,
+  readStorefrontRevision,
+  saveStorefrontDraft,
+  storefrontBrandSchema,
+} from '../src/merchant/storefront.js';
 
 it('accepts only supported shopper and voice settings in a storefront draft', () => {
   expect(storefrontBrandSchema.parse({ name: 'Maison', locale: 'fr', voice: 'warm', shopperEnabled: false }))
@@ -32,4 +39,35 @@ it('rejects invalid drafts and returns only valid published presentation', async
   expect(query).not.toHaveBeenCalled();
   query.mockResolvedValueOnce({ rows: [row] });
   expect(await readPublishedStorefront(pool, storeId)).toEqual(row.config);
+});
+
+it('accepts the extended merchant configuration and rejects unsafe design tokens', async () => {
+  const config = {
+    name: 'Maison',
+    locale: 'fr',
+    palette: { surface: '#FAF7F2', accent: '#B8965A' },
+    typography: { display: 'playfair-display', body: 'voltaire-body' },
+    density: 'airy',
+    messaging: { headline: 'Bonjour' },
+    navigation: [{ label: 'Pièces', href: '/products' }],
+    editorial: [{ slug: 'journal', title: 'Journal', body: 'Texte' }],
+    sections: [{ id: 'hero', kind: 'hero', title: 'Bonjour' }],
+  };
+  query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [{ ...row, config }] }).mockResolvedValueOnce({ rows: [] });
+  expect(await saveStorefrontDraft(pool, owner, config)).toMatchObject({ config });
+  expect(storefrontBrandSchema.safeParse({ ...config, palette: { surface: 'url(https://evil.example)' } }).success).toBe(false);
+  expect(storefrontBrandSchema.safeParse({ ...config, sections: [{ id: 'x', kind: 'hero', ctaHref: 'javascript:alert(1)' }] }).success).toBe(false);
+});
+
+it('keeps drafts out of the published presentation and lists them for the merchant', async () => {
+  query.mockResolvedValueOnce({ rows: [] });
+  expect(await readPublishedStorefront(pool, storeId)).toBeNull();
+  query.mockResolvedValueOnce({ rows: [{ ...row, status: 'draft' }] });
+  expect(await listStorefrontRevisions(pool, owner)).toMatchObject({ revisions: [{ status: 'draft' }] });
+});
+
+it('reads a single unpublished revision for the merchant preview only', async () => {
+  query.mockResolvedValueOnce({ rows: [{ ...row, status: 'draft' }] });
+  expect(await readStorefrontRevision(pool, owner, 1)).toMatchObject({ revision: 1, status: 'draft' });
+  await expect(readStorefrontRevision(pool, { ...owner, role: 'support' }, 1)).rejects.toThrow();
 });

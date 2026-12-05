@@ -66,7 +66,11 @@
 .studio-settings-index a { padding: .55rem .8rem; border: 1px solid var(--studio-line); border-radius: 99px; background: var(--studio-paper); color: var(--studio-ink); font-size: .87rem; text-decoration: none; }
 .studio-settings-index a:hover { border-color: #8b7045; }
 .studio-storefront { grid-column: 1 / -1; }
-.studio-storefront-layout { display: grid; grid-template-columns: minmax(12rem, .7fr) minmax(0, 1.3fr); gap: 2rem; margin-top: 1.25rem; }
+.studio-storefront-layout { display: grid; grid-template-columns: minmax(18rem, .9fr) minmax(0, 1.1fr); gap: 2rem; margin-top: 1.25rem; }
+.studio-storefront .account-form fieldset { display: grid; gap: .6rem; min-width: 0; margin: 0 0 .9rem; padding: .85rem 1rem; border: 1px solid var(--studio-line); border-radius: .75rem; }
+.studio-storefront .account-form legend { font-size: .78rem; text-transform: uppercase; letter-spacing: .1em; color: var(--studio-muted); }
+.studio-storefront .prefs__row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: .4rem; align-items: center; }
+.studio-storefront .prefs__row textarea { grid-column: 1 / -1; }
 .studio-ai-settings { display: grid; gap: .8rem; min-width: 0; padding: 1rem; border: 1px solid var(--studio-line); border-radius: .6rem; }
 .studio-ai-settings legend { padding: 0 .3rem; font-weight: 600; }
 .merchant .studio-check { display: flex; align-items: center; gap: .6rem; }
@@ -77,8 +81,9 @@
 .merchant .studio-preview-toolbar button { min-height: 2.5rem; padding: .4rem .7rem; border: 1px solid var(--studio-line); border-radius: .4rem; background: transparent; color: var(--studio-muted); font-size: .8rem; }
 .merchant .studio-preview-toolbar button[aria-pressed='true'] { background: var(--studio-ink); color: #fff; }
 .studio-preview-canvas { display: grid; justify-items: center; min-height: 19rem; padding: 1rem; border-radius: .75rem; background: #e9e7e1; }
-.studio-preview { width: 100%; max-width: 38rem; min-height: 17rem; background: #fffdf8; box-shadow: 0 3px 14px #28231f16; transition: max-width .2s ease; }
-.studio-preview-canvas--mobile .studio-preview { max-width: 14rem; }
+.studio-preview { width: 100%; max-width: 64rem; min-height: 17rem; padding: 1rem; overflow: hidden; background: var(--paper, #fffdf8); color: var(--ink, #28231f); box-shadow: 0 3px 14px #28231f16; transition: max-width .2s ease; }
+.studio-preview-canvas--mobile .studio-preview { max-width: 24rem; }
+.studio-preview .section { margin-bottom: 1.5rem; }
 .studio-preview-brand { padding: 1rem 1rem .55rem; text-align: center; font: 600 .95rem/1 Playfair, Georgia, serif; letter-spacing: .08em; overflow-wrap: anywhere; }
 .studio-preview nav { display: flex; justify-content: center; gap: .5rem; padding-bottom: .5rem; border-bottom: 1px solid #e8e2d7; }
 .merchant .studio-preview nav button { min-height: 2rem; padding: .2rem .45rem; border: 0; border-radius: 0; background: transparent; color: #655d52; font-size: .75rem; }

@@ -45,7 +45,10 @@ function renderSection(section: Section, featured?: CatalogV1ProductSummary, loc
         <div className={featured ? "atelier-opening" : "atelier-opening atelier-opening--empty"}>
           <div className="atelier-opening__intro">
             <div><p className="eyebrow">{t('home.eyebrow')}</p><h1>{section.title}</h1><p className="hero__subtitle">{section.subtitle}</p></div>
-            <div className="atelier-opening__actions"><Link className="atelier-primary" href="/collections">{t('home.viewCollections')} →</Link><Link className="atelier-secondary" href="/search">{t('search.title')}</Link></div>
+            <div className="atelier-opening__actions">
+              {section.ctaHref ? <Link className="atelier-primary" href={section.ctaHref}>{section.ctaLabel ?? t('home.viewCollections')} →</Link> : <Link className="atelier-primary" href="/collections">{t('home.viewCollections')} →</Link>}
+              <Link className="atelier-secondary" href="/search">{t('search.title')}</Link>
+            </div>
           </div>
           {featured ? <BentoFeatureCard variant="flagship" href={`/products/${featured.handle}`} image={featured.image?.url} alt={featured.image?.altText ?? featured.title} kicker={featured.vendor} title={featured.title} price={<PriceDisplay priceMin={featured.priceMin} priceMax={featured.priceMax} />} /> : null}
         </div>
@@ -99,6 +102,40 @@ function renderSection(section: Section, featured?: CatalogV1ProductSummary, loc
                 <p className="editorial__excerpt">{entry.excerpt}</p>
                 <p>{entry.body}</p>
               </article>
+            ))}
+          </div>
+        </>
+      );
+    case 'campaign':
+      return (
+        <div className="atelier-opening atelier-opening--empty">
+          <div className="atelier-opening__intro">
+            <div>
+              <p className="eyebrow">{t('home.eyebrow')}</p>
+              <h2>{section.title}</h2>
+              <p className="hero__subtitle">{section.body}</p>
+            </div>
+            {section.ctaHref ? <div className="atelier-opening__actions"><Link className="atelier-primary" href={section.ctaHref}>{section.ctaLabel ?? t('common.viewAll')} →</Link></div> : null}
+          </div>
+        </div>
+      );
+    case 'bento':
+      return (
+        <>
+          {section.title ? (
+            <div className="section__head">
+              <h2>{section.title}</h2>
+            </div>
+          ) : null}
+          <div className="grid grid--tiles" data-testid="brand-bento">
+            {section.products.map((product) => (
+              <BentoFeatureCard key={product.id} href={`/products/${product.handle}`} image={product.image?.url} alt={product.image?.altText ?? product.title} kicker={product.vendor} title={product.title} price={<PriceDisplay priceMin={product.priceMin} priceMax={product.priceMax} />} />
+            ))}
+            {section.collections.map((collection) => (
+              <Link key={collection.id} className="tile" href={`/collections/${collection.handle}`}>
+                <span className="tile__title">{collection.title}</span>
+                <span className="tile__count">{collection.productCount}</span>
+              </Link>
             ))}
           </div>
         </>

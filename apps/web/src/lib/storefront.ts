@@ -1,4 +1,5 @@
 import { headers } from 'next/headers';
+import { storefrontBrandConfigSchema, type StorefrontBrandConfig } from '@vaarg/shared';
 import { parseStorefrontHost, storefrontOrigin } from './host';
 import { DEFAULT_LOCALE, type Locale } from './i18n';
 import { SITE_CONFIG } from './site';
@@ -32,26 +33,56 @@ export function storefrontPresentation(host?: string): { name: string; locale: L
   }
 }
 
-export interface StorefrontPresentation { name: string; locale: Locale; accent?: 'gold' | 'burgundy' | 'blue'; shopperEnabled?: boolean; archiveEnabled?: boolean; archiveGiftQuery?: string; archivePersonalizationQuery?: string; tagline?: string; description?: string }
+export interface StorefrontPresentation {
+  name: string;
+  locale: Locale;
+  accent?: 'gold' | 'burgundy' | 'blue';
+  shopperEnabled?: boolean;
+  archiveEnabled?: boolean;
+  archiveGiftQuery?: string;
+  archivePersonalizationQuery?: string;
+  tagline?: string;
+  description?: string;
+  /** The complete merchant configuration (validated). */
+  brand: StorefrontBrandConfig;
+}
 
+/**
+ * The published brand configuration of this storefront. Drafts are never
+ * served here: the API only exposes the active revision.
+ */
 export async function requestPresentation(): Promise<StorefrontPresentation> {
   const host = await storefrontHost().catch(() => undefined);
   if (host) {
     try {
       const response = await forwardRequest({ method: 'GET', path: '/v1/storefront/presentation', host, timeoutMs: 1500 });
       if (response.status === 200) {
-        const data: unknown = JSON.parse(response.body);
-        const presentation = (data as { presentation?: { name?: unknown; locale?: unknown; accent?: unknown; shopperEnabled?: unknown; archiveEnabled?: unknown; archiveGiftQuery?: unknown; archivePersonalizationQuery?: unknown; tagline?: unknown; description?: unknown } })?.presentation;
-        if (typeof presentation?.name === 'string' && presentation.name.length > 0 && presentation.name.length <= 60 && (presentation.locale === 'en' || presentation.locale === 'fr' || presentation.locale === 'de')) {
-          const accent = presentation.accent === 'gold' || presentation.accent === 'burgundy' || presentation.accent === 'blue' ? presentation.accent : undefined;
-          const tagline = typeof presentation.tagline === 'string' && presentation.tagline.trim().length <= 120 ? presentation.tagline.trim() : '';
-          const description = typeof presentation.description === 'string' && presentation.description.trim().length <= 320 ? presentation.description.trim() : '';
-          const archiveGiftQuery = typeof presentation.archiveGiftQuery === 'string' && presentation.archiveGiftQuery.trim().length <= 100 ? presentation.archiveGiftQuery.trim() : '';
-          const archivePersonalizationQuery = typeof presentation.archivePersonalizationQuery === 'string' && presentation.archivePersonalizationQuery.trim().length <= 100 ? presentation.archivePersonalizationQuery.trim() : '';
-          return { name: presentation.name, locale: presentation.locale, ...(accent ? { accent } : {}), ...(typeof presentation.shopperEnabled === 'boolean' ? { shopperEnabled: presentation.shopperEnabled } : {}), ...(typeof presentation.archiveEnabled === 'boolean' ? { archiveEnabled: presentation.archiveEnabled } : {}), ...(archiveGiftQuery ? { archiveGiftQuery } : {}), ...(archivePersonalizationQuery ? { archivePersonalizationQuery } : {}), ...(tagline ? { tagline } : {}), ...(description ? { description } : {}) };
+        const raw: unknown = JSON.parse(response.body);
+        const candidate = (raw as { presentation?: unknown })?.presentation;
+        const parsed = storefrontBrandConfigSchema.safeParse(candidate);
+        if (parsed.success) {
+          const brand = parsed.data;
+          return {
+            name: brand.name,
+            locale: brand.locale,
+            ...(brand.accent ? { accent: brand.accent } : {}),
+            ...(brand.shopperEnabled !== undefined ? { shopperEnabled: brand.shopperEnabled } : {}),
+            ...(brand.archiveEnabled !== undefined ? { archiveEnabled: brand.archiveEnabled } : {}),
+            ...(brand.archiveGiftQuery ? { archiveGiftQuery: brand.archiveGiftQuery } : {}),
+            ...(brand.archivePersonalizationQuery ? { archivePersonalizationQuery: brand.archivePersonalizationQuery } : {}),
+            ...(brand.tagline ? { tagline: brand.tagline } : {}),
+            ...(brand.description ? { description: brand.description } : {}),
+            brand,
+          };
         }
       }
     } catch { /* Fall back to the configured presentation if the API is unavailable. */ }
   }
-  return storefrontPresentation(host);
+  const fallback = storefrontPresentation(host);
+  return {
+    ...fallback,
+    name: fallback.name,
+    locale: fallback.locale,
+    brand: { name: fallback.name, locale: fallback.locale },
+  };
 }

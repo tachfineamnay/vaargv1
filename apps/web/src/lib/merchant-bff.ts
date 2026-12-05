@@ -60,6 +60,7 @@ export const MERCHANT_ROUTES: readonly MerchantRoute[] = [
   r('POST', `support/cases/(${UUID})/(replies|notes|transition|assign|update)`, (m) => `/v1/merchant/support/cases/${m[1]}/${m[2]}`),
   r('GET', 'settings', () => '/v1/merchant/settings'),
   r('GET', 'storefront', () => '/v1/merchant/storefront'),
+  r('GET', `storefront/revisions/([1-9][0-9]{0,8})`, (m) => `/v1/merchant/storefront/revisions/${m[1]}`),
   r('POST', 'storefront/drafts', () => '/v1/merchant/storefront/drafts'),
   r('POST', 'storefront/([1-9][0-9]{0,8})/publish', (m) => `/v1/merchant/storefront/${m[1]}/publish`),
   r('GET', 'settings/store', () => '/v1/merchant/settings/store'),
@@ -141,11 +142,20 @@ export function resolveMerchantRoute(method: string, segments: readonly string[]
   return null;
 }
 
+/** Control characters are rejected without a literal control-character range. */
+function hasControlCharacter(value: string): boolean {
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
 function buildQuery(url: URL, allowed: readonly string[] | undefined): string | null {
   const params = new URLSearchParams();
   for (const [key, value] of url.searchParams) {
     if (!allowed?.includes(key)) return null;
-    if (value.length > (key === 'cursor' ? 500 : 400) || (key === 'q' ? /[\u0000-\u001f\u007f]/.test(value) : !/^[A-Za-z0-9#:._+\-=]*$/.test(value))) return null;
+    if (value.length > (key === 'cursor' ? 500 : 400) || (key === 'q' ? hasControlCharacter(value) : !/^[A-Za-z0-9#:._+\-=]*$/.test(value))) return null;
     params.append(key, value);
   }
   const s = params.toString();

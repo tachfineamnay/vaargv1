@@ -19,6 +19,8 @@ export const SECTION_TYPES = [
   'recommendations',
   'comparison',
   'editorial',
+  'campaign',
+  'bento',
   'state-empty',
   'state-error',
   'suggestion-chips',
@@ -28,7 +30,7 @@ export const SECTION_TYPES = [
 export type SectionType = (typeof SECTION_TYPES)[number];
 
 export type Section =
-  | { id: string; type: 'hero'; title: string; subtitle: string }
+  | { id: string; type: 'hero'; title: string; subtitle: string; ctaLabel?: string; ctaHref?: string }
   | { id: string; type: 'category-tiles'; collections: CatalogV1CollectionsResponse['items'] }
   | { id: string; type: 'collection-grid'; collections: CatalogV1CollectionsResponse['items'] }
   | {
@@ -50,6 +52,14 @@ export type Section =
   | { id: string; type: 'recommendations'; items: CatalogV1Related['items'] }
   | { id: string; type: 'comparison'; comparison: CatalogV1Comparison; ids: string[] }
   | { id: string; type: 'editorial'; entries: EditorialEntry[] }
+  | { id: string; type: 'campaign'; title: string; body: string; ctaLabel?: string; ctaHref?: string }
+  | {
+      id: string;
+      type: 'bento';
+      title: string;
+      products: CatalogV1List['items'];
+      collections: CatalogV1CollectionsResponse['items'];
+    }
   | { id: string; type: 'state-empty'; kind: EmptyStateKind }
   | { id: string; type: 'state-error'; error: StorefrontError }
   | {

@@ -11,7 +11,7 @@
 }
 
 html { scroll-behavior: smooth; }
-body { background: var(--paper); color: var(--ink); font-family: Voltaire, Arial, sans-serif; }
+body { background: var(--paper); color: var(--ink); font-family: var(--font-body, Voltaire, Arial, sans-serif); }
 button, input, select, textarea { font: inherit; }
 button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
 button:not(:disabled), summary { cursor: pointer; }
@@ -23,7 +23,7 @@ img { max-width: 100%; }
 .page-head h1 { margin: 0; font: 600 clamp(2rem, 4vw, 3.5rem)/1.1 Playfair, Georgia, serif; letter-spacing: -.025em; }
 .page-head h2 { font: 600 clamp(1.5rem, 3vw, 2.25rem)/1.2 Playfair, Georgia, serif; }
 .page-head__text { max-width: 52ch; line-height: 1.6; }
-.section__head h2, .product-detail__related h2, .product-detail__compat h2 { font-family: Playfair, Georgia, serif; }
+.section__head h2, .product-detail__related h2, .product-detail__compat h2 { font-family: var(--font-display, Playfair, Georgia, serif); }
 .section__link { text-decoration-thickness: 1px; text-underline-offset: .25em; }
 
 /* Header and navigation. */

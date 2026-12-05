@@ -195,7 +195,8 @@ describe('FL10 merchant workspace UI', () => {
     const previews = [...container.querySelectorAll('button')].filter(button => button.textContent === 'Preview revision');
     await click(previews[1] ?? null);
     expect(container.querySelector<HTMLInputElement>('input[maxlength="60"]')?.value).toBe('Previous');
-    expect(container.querySelector('.studio-preview-brand')?.textContent).toBe('Previous');
+    // The preview renders the real storefront section components.
+    expect(container.querySelector('[data-testid="brand-studio-preview"] [data-section="hero"] h1')?.textContent).toBe('Previous');
     await click([...container.querySelectorAll('button')].find(button => button.textContent === 'Restore') ?? null);
     expect(calls.some(call => call.path === '/api/merchant/storefront/1/publish' && call.method === 'POST')).toBe(true);
   });

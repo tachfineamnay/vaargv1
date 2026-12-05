@@ -1,120 +1,419 @@
 'use client';
 
-import { useState, type FormEvent, type ReactElement } from 'react';
-import { z } from 'zod';
-import { get, post, type MerchantCondition } from '../../lib/merchant-client';
+import { useEffect, useMemo, useState, type FormEvent, type ReactElement } from 'react';
+import {
+  BRAND_TEMPLATES,
+  storefrontBrandConfigSchema,
+  type BrandSection,
+  type BrandSectionKind,
+  type StorefrontBrandConfig,
+} from '@vaarg/shared';
+import {
+  getStorefrontRevision,
+  getStorefrontRevisions,
+  listMerchantCollections,
+  listMerchantProducts,
+  publishStorefrontRevision,
+  saveStorefrontDraft,
+  type MerchantCondition,
+} from '../../lib/merchant-client';
+import { brandCssVariables } from '../../lib/brand';
+import { brandEditorialEntries, buildBrandSections } from '../../lib/brand-composition';
+import { SectionRenderer } from '../SectionRenderer';
 import { useCommerceI18n } from '../useCommerceI18n';
-import { t as translate } from '../../lib/i18n';
 import { MerchantNotice, useMerchantResource } from './MerchantShell';
 
-const brand = z.object({ name: z.string().min(1).max(60), locale: z.enum(['en', 'fr', 'de']), accent: z.enum(['gold', 'burgundy', 'blue']).optional(), tagline: z.string().max(120).optional(), description: z.string().max(320).optional(), archiveEnabled: z.boolean().optional(), archiveGiftQuery: z.string().max(100).optional(), archivePersonalizationQuery: z.string().max(100).optional(), voice: z.enum(['warm', 'concise', 'editorial']).optional(), shopperEnabled: z.boolean().optional() });
-const revision = z.object({ id: z.string().uuid(), revision: z.number().int().positive(), status: z.string(), config: brand, createdAt: z.string() });
-const list = z.object({ revisions: z.array(revision) });
+type Copy = {
+  title: string;
+  hint: string;
+  identity: string;
+  tokens: string;
+  imagery: string;
+  messaging: string;
+  navigation: string;
+  editorial: string;
+  sections: string;
+  brandName: string;
+  brandHeadline: string;
+  brandDescription: string;
+  language: string;
+  accent: string;
+  surface: string;
+  ink: string;
+  accentColor: string;
+  muted: string;
+  displayFont: string;
+  bodyFont: string;
+  density: string;
+  logoUrl: string;
+  logoAlt: string;
+  heroImageUrl: string;
+  heroImageAlt: string;
+  announcement: string;
+  headline: string;
+  subheadline: string;
+  addNavigation: string;
+  addEditorial: string;
+  addSection: string;
+  remove: string;
+  moveUp: string;
+  moveDown: string;
+  preview: string;
+  desktop: string;
+  mobile: string;
+  saveDraft: string;
+  publish: string;
+  published: string;
+  draft: string;
+  archived: string;
+  restore: string;
+  saved: string;
+  revision: string;
+  history: string;
+  previewRevision: string;
+  applyTemplate: string;
+  invalid: string;
+  sectionKind: string;
+  sectionTitle: string;
+  sectionHandles: string;
+};
 
+const COPY: Record<'en' | 'fr' | 'de', Copy> = {
+  en: {
+    title: 'Brand Studio', hint: 'Your configuration becomes public only when you publish a revision. Drafts stay in this studio.',
+    identity: 'Identity', tokens: 'Design tokens', imagery: 'Imagery', messaging: 'Brand messaging',
+    navigation: 'Navigation', editorial: 'Editorial content', sections: 'Storefront sections',
+    brandName: 'Brand name', brandHeadline: 'Brand headline', brandDescription: 'Store description',
+    language: 'Language', accent: 'Accent colour', surface: 'Surface', ink: 'Ink', accentColor: 'Accent', muted: 'Muted',
+    displayFont: 'Display typeface', bodyFont: 'Body typeface', density: 'Visual density',
+    logoUrl: 'Logo URL (https)', logoAlt: 'Logo alternative text', heroImageUrl: 'Hero image URL (https)', heroImageAlt: 'Hero image alternative text',
+    announcement: 'Announcement', headline: 'Headline', subheadline: 'Sub-headline',
+    addNavigation: 'Add navigation entry', addEditorial: 'Add editorial entry', addSection: 'Add section',
+    remove: 'Remove', moveUp: 'Move up', moveDown: 'Move down',
+    preview: 'Preview', desktop: 'Desktop', mobile: 'Mobile', saveDraft: 'Save draft', publish: 'Publish',
+    published: 'Published', draft: 'Draft', archived: 'Archived', restore: 'Restore', saved: 'Draft saved',
+    revision: 'Revision', history: 'Revision history', previewRevision: 'Preview revision',
+    applyTemplate: 'Apply the Roaring 20s Paris identity', invalid: 'The configuration is not valid yet.',
+    sectionKind: 'Section', sectionTitle: 'Title', sectionHandles: 'Catalog handles (comma separated)',
+  },
+  fr: {
+    title: 'Studio de marque', hint: 'Votre configuration devient publique uniquement à la publication. Les brouillons restent dans ce studio.',
+    identity: 'Identité', tokens: 'Jetons de design', imagery: 'Imagery', messaging: 'Message de marque',
+    navigation: 'Navigation', editorial: 'Contenu éditorial', sections: 'Sections de vitrine',
+    brandName: 'Nom de la marque', brandHeadline: 'Signature de marque', brandDescription: 'Description de la boutique',
+    language: 'Langue', accent: 'Couleur d’accent', surface: 'Fond', ink: 'Encre', accentColor: 'Accent', muted: 'Secondaire',
+    displayFont: 'Police de titre', bodyFont: 'Police de texte', density: 'Densité visuelle',
+    logoUrl: 'URL du logo (https)', logoAlt: 'Texte alternatif du logo', heroImageUrl: 'URL de l’image heroesque (https)', heroImageAlt: 'Texte alternatif de l’image',
+    announcement: 'Annonce', headline: 'Titre', subheadline: 'Sous-titre',
+    addNavigation: 'Ajouter une entrée de navigation', addEditorial: 'Ajouter un contenu éditorial', addSection: 'Ajouter une section',
+    remove: 'Supprimer', moveUp: 'Monter', moveDown: 'Descendre',
+    preview: 'Aperçu', desktop: 'Ordinateur', mobile: 'Mobile', saveDraft: 'Enregistrer le brouillon', publish: 'Publier',
+    published: 'Publié', draft: 'Brouillon', archived: 'Archivé', restore: 'Restaurer', saved: 'Brouillon enregistré',
+    revision: 'Version', history: 'Historique des versions', previewRevision: 'Voir la version',
+    applyTemplate: 'Appliquer l’identité Roaring 20s Paris', invalid: 'La configuration n’est pas encore valide.',
+    sectionKind: 'Section', sectionTitle: 'Titre', sectionHandles: 'References catalogue (séparées par des virgules)',
+  },
+  de: {
+    title: 'Brand Studio', hint: 'Ihre Konfiguration wird erst mit der Veröffentlichung öffentlich. Entwürfe bleiben in diesem Studio.',
+    identity: 'Identität', tokens: 'Design-Tokens', imagery: 'Bildwelt', messaging: 'Markenbotschaft',
+    navigation: 'Navigation', editorial: 'Redaktionelle Inhalte', sections: 'Storefront-Abschnitte',
+    brandName: 'Markenname', brandHeadline: 'Markenbotschaft', brandDescription: 'Shop-Beschreibung',
+    language: 'Sprache', accent: 'Akzentfarbe', surface: 'Fläche', ink: 'Tinte', accentColor: 'Akzent', muted: 'Sekundär',
+    displayFont: 'Schrift für Titel', bodyFont: 'Schrift für Text', density: 'Visuelle Dichte',
+    logoUrl: 'Logo-URL (https)', logoAlt: 'Alternativtext des Logos', heroImageUrl: 'Hero-Bild-URL (https)', heroImageAlt: 'Alternativtext des Hero-Bilds',
+    announcement: 'Ankündigung', headline: 'Überschrift', subheadline: 'Unterzeile',
+    addNavigation: 'Navigationseintrag hinzufügen', addEditorial: 'Redaktionellen Inhalt hinzufügen', addSection: 'Abschnitt hinzufügen',
+    remove: 'Entfernen', moveUp: 'Nach oben', moveDown: 'Nach unten',
+    preview: 'Vorschau', desktop: 'Desktop', mobile: 'Mobil', saveDraft: 'Entwurf speichern', publish: 'Veröffentlichen',
+    published: 'Veröffentlicht', draft: 'Entwurf', archived: 'Archiviert', restore: 'Wiederherstellen', saved: 'Entwurf gespeichert',
+    revision: 'Version', history: 'Versionsverlauf', previewRevision: 'Version ansehen',
+    applyTemplate: 'Roaring-20s-Paris-Identität anwenden', invalid: 'Die Konfiguration ist noch nicht gültig.',
+    sectionKind: 'Abschnitt', sectionTitle: 'Titel', sectionHandles: 'Katalog-Referenzen (kommagetrennt)',
+  },
+};
+
+const SECTION_KINDS: BrandSectionKind[] = ['hero', 'featured-products', 'collections', 'editorial', 'recommendations', 'campaign', 'bento'];
+
+function emptyConfig(): StorefrontBrandConfig {
+  return { name: '', locale: 'en', accent: 'gold', voice: 'warm', shopperEnabled: true, density: 'balanced' };
+}
+
+function toConfig(value: unknown): StorefrontBrandConfig {
+  const parsed = storefrontBrandConfigSchema.safeParse(value);
+  return parsed.success ? parsed.data : emptyConfig();
+}
+
+/**
+ * Brand Studio: a merchant edits the identity, the design tokens, the imagery,
+ * the messaging, the navigation, the editorial content and the storefront
+ * sections. The preview renders the real storefront section components with
+ * the real catalog data; publishing is explicit and atomic.
+ */
 export function MerchantStorefront({ writable }: { writable: boolean }): ReactElement {
   const { locale, t } = useCommerceI18n();
-  const copy = {
-    en: ['Storefront identity', 'Brand name', 'Language', 'Preview', 'Save draft', 'Publish', 'Published', 'Draft', 'Restore', 'Saved', 'Revision'],
-    fr: ['Identité de la vitrine', 'Nom de la marque', 'Langue', 'Aperçu', 'Enregistrer le brouillon', 'Publier', 'Publié', 'Brouillon', 'Restaurer', 'Enregistré', 'Version'],
-    de: ['Shop-Identität', 'Markenname', 'Sprache', 'Vorschau', 'Entwurf speichern', 'Veröffentlichen', 'Veröffentlicht', 'Entwurf', 'Wiederherstellen', 'Gespeichert', 'Version'],
-  }[locale];
-  const data = useMerchantResource(() => get('storefront', raw => list.parse(raw)), []);
-  const [name, setName] = useState('');
-  const [language, setLanguage] = useState<'en' | 'fr' | 'de'>(locale);
-  const [accent, setAccent] = useState<'gold' | 'burgundy' | 'blue'>('gold');
-  const [tagline, setTagline] = useState('');
-  const [description, setDescription] = useState('');
-  const [voice, setVoice] = useState<'warm' | 'concise' | 'editorial'>('warm');
-  const [shopperEnabled, setShopperEnabled] = useState(true);
-  const [archiveEnabled, setArchiveEnabled] = useState(true);
-  const [archiveGiftQuery, setArchiveGiftQuery] = useState('');
-  const [archivePersonalizationQuery, setArchivePersonalizationQuery] = useState('');
+  const copy = COPY[locale];
+  const revisions = useMerchantResource(() => getStorefrontRevisions(), []);
+  const productResource = useMerchantResource(() => listMerchantProducts({}), []);
+  const collectionResource = useMerchantResource(() => listMerchantCollections({}), []);
+
+  const [config, setConfig] = useState<StorefrontBrandConfig>(emptyConfig());
+  const [selectedRevision, setSelectedRevision] = useState<number | null>(null);
+
   const [edited, setEdited] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<MerchantCondition | null>(null);
   const [message, setMessage] = useState('');
-  const [selectedRevision, setSelectedRevision] = useState<number | null>(null);
   const [viewport, setViewport] = useState<'desktop' | 'mobile'>('desktop');
-  const [previewPage, setPreviewPage] = useState<'home' | 'collections'>('home');
-  const revisions = data.state.status === 'ready' ? data.state.data.revisions : [];
-  const latest = revisions.find(item => item.revision === selectedRevision) ?? revisions[0];
-  const visibleName = edited ? name : latest?.config.name ?? '';
-  const visibleLocale = edited ? language : latest?.config.locale ?? locale;
-  const visibleAccent = edited ? accent : latest?.config.accent ?? 'gold';
-  const visibleTagline = edited ? tagline : latest?.config.tagline ?? '';
-  const visibleDescription = edited ? description : latest?.config.description ?? '';
-  const visibleVoice = edited ? voice : latest?.config.voice ?? 'warm';
-  const visibleShopper = edited ? shopperEnabled : latest?.config.shopperEnabled ?? true;
-  const visibleArchive = edited ? archiveEnabled : latest?.config.archiveEnabled ?? true;
-  const visibleGiftQuery = edited ? archiveGiftQuery : latest?.config.archiveGiftQuery ?? '';
-  const visiblePersonalizationQuery = edited ? archivePersonalizationQuery : latest?.config.archivePersonalizationQuery ?? '';
-  function edit(patch: Partial<{ name: string; locale: 'en' | 'fr' | 'de'; accent: 'gold' | 'burgundy' | 'blue'; tagline: string; description: string; voice: 'warm' | 'concise' | 'editorial'; shopperEnabled: boolean; archiveEnabled: boolean; archiveGiftQuery: string; archivePersonalizationQuery: string }>) {
-    setName(patch.name ?? visibleName); setLanguage(patch.locale ?? visibleLocale); setAccent(patch.accent ?? visibleAccent);
-    setVoice(patch.voice ?? visibleVoice); setShopperEnabled(patch.shopperEnabled ?? visibleShopper);
-    setTagline(patch.tagline ?? visibleTagline); setDescription(patch.description ?? visibleDescription);
-    setArchiveEnabled(patch.archiveEnabled ?? visibleArchive);
-    setArchiveGiftQuery(patch.archiveGiftQuery ?? visibleGiftQuery); setArchivePersonalizationQuery(patch.archivePersonalizationQuery ?? visiblePersonalizationQuery);
-    setEdited(true); setMessage('');
-  }
-  async function save(event: FormEvent) {
-    event.preventDefault(); setBusy(true); setError(null); setMessage('');
-    const result = await post('storefront/drafts', { name: visibleName, locale: visibleLocale, accent: visibleAccent, tagline: visibleTagline, description: visibleDescription, archiveEnabled: visibleArchive, archiveGiftQuery: visibleGiftQuery, archivePersonalizationQuery: visiblePersonalizationQuery, voice: visibleVoice, shopperEnabled: visibleShopper }, raw => revision.parse(raw));
-    setBusy(false);
-    if (result.ok) { setSelectedRevision(result.data.revision); setEdited(false); setMessage(copy[9]!); await data.reload(); } else setError(result.condition);
-  }
-  async function publish(number: number) {
-    setBusy(true); setError(null); setMessage('');
-    const result = await post(`storefront/${number}/publish`, {}, raw => revision.parse(raw));
-    setBusy(false);
-    if (result.ok) { setSelectedRevision(result.data.revision); setEdited(false); setMessage(copy[6]!); await data.reload(); } else setError(result.condition);
-  }
-  const previewCopy = {
-    en: { hint: 'A preview of your storefront identity. Drafts are visible only here until published.', desktop: 'Desktop', mobile: 'Mobile', previewRevision: 'Preview revision', history: 'Revision history', archived: 'Archived' },
-    fr: { hint: 'Aperçu de l’identité de votre vitrine. Les brouillons restent visibles ici jusqu’à leur publication.', desktop: 'Ordinateur', mobile: 'Mobile', previewRevision: 'Voir la version', history: 'Historique des versions', archived: 'Archivée' },
-    de: { hint: 'Vorschau Ihrer Shop-Identität. Entwürfe sind bis zur Veröffentlichung nur hier sichtbar.', desktop: 'Desktop', mobile: 'Mobil', previewRevision: 'Version ansehen', history: 'Versionsverlauf', archived: 'Archiviert' },
-  }[locale];
-  const previewContent = {
-    home: { en: 'Home', fr: 'Accueil', de: 'Startseite' }[visibleLocale],
-    collections: translate('nav.collections', undefined, visibleLocale),
-    headline: `${translate('home.manifesto', undefined, visibleLocale)} ${translate('home.manifestoEmphasis', undefined, visibleLocale)}`,
-    description: translate('home.intro', undefined, visibleLocale),
-    button: translate('home.explore', undefined, visibleLocale),
+
+  const history = revisions.state.status === 'ready' ? revisions.state.data.revisions : [];
+  const selected = history.find((item) => item.revision === selectedRevision) ?? history[0];
+
+  useEffect(() => {
+    if (!selected || edited) return;
+    setConfig(toConfig(selected.config));
+  }, [selected, edited]);
+
+  const valid = storefrontBrandConfigSchema.safeParse(config).success;
+
+  const edit = (patch: Partial<StorefrontBrandConfig>) => {
+    setConfig((current) => ({ ...current, ...patch }));
+    setEdited(true);
+    setMessage('');
   };
-  const aiCopy = {
-    en: { title: 'Voice Card & Personal Shopper', voice: 'Brand voice', warm: 'Warm and welcoming', concise: 'Direct and concise', editorial: 'Refined and editorial', shopper: 'Enable Personal Shopper', note: 'These settings take effect when the draft is published. AI availability still depends on your configured runtime.' },
-    fr: { title: 'Voice Card et Personal Shopper', voice: 'Voix de la marque', warm: 'Chaleureuse et accueillante', concise: 'Directe et concise', editorial: 'Raffinée et éditoriale', shopper: 'Activer le Personal Shopper', note: 'Ces réglages prennent effet à la publication. La disponibilité de l’IA dépend toujours de votre configuration.' },
-    de: { title: 'Voice Card und Personal Shopper', voice: 'Markenstimme', warm: 'Herzlich und einladend', concise: 'Direkt und prägnant', editorial: 'Raffiniert und redaktionell', shopper: 'Personal Shopper aktivieren', note: 'Diese Einstellungen gelten nach der Veröffentlichung. Die KI-Verfügbarkeit hängt weiterhin von Ihrer Konfiguration ab.' },
-  }[locale];
-  return <section id="storefront" className="prefs__card studio-storefront" aria-labelledby="storefront-title">
-    <h2 id="storefront-title">{copy[0]}</h2>
-    {data.state.status === 'loading' ? <p role="status">{t('merchant.loading')}</p> : null}
-    {data.state.status === 'error' ? <MerchantNotice condition={data.state.condition} onRetry={() => void data.reload()} /> : null}
-    {data.state.status === 'ready' ? <>
-      <p className="prefs__note">{previewCopy.hint}</p>
-      <div className="studio-storefront-layout"><form className="account-form" onSubmit={event => void save(event)}>
-        <label>{copy[1]}<input maxLength={60} required disabled={!writable || busy} value={visibleName} onChange={event => edit({ name: event.target.value })} /></label>
-        <label>{locale === 'fr' ? 'Signature de marque' : locale === 'de' ? 'Markenbotschaft' : 'Brand headline'}<input maxLength={120} disabled={!writable || busy} value={visibleTagline} onChange={event => edit({ tagline: event.target.value })} /></label>
-        <label>{locale === 'fr' ? 'Description de la boutique' : locale === 'de' ? 'Shop-Beschreibung' : 'Store description'}<textarea maxLength={320} rows={3} disabled={!writable || busy} value={visibleDescription} onChange={event => edit({ description: event.target.value })} /></label>
-        <label>{copy[2]}<select value={visibleLocale} disabled={!writable || busy} onChange={event => edit({ locale: event.target.value as 'en' | 'fr' | 'de' })}><option value="en">English</option><option value="fr">Français</option><option value="de">Deutsch</option></select></label>
-        <label>{locale === 'fr' ? 'Couleur' : locale === 'de' ? 'Farbe' : 'Accent colour'}<select value={visibleAccent} disabled={!writable || busy} onChange={event => edit({ accent: event.target.value as 'gold' | 'burgundy' | 'blue' })}><option value="gold">{locale === 'fr' ? 'Or' : 'Gold'}</option><option value="burgundy">{locale === 'fr' ? 'Bordeaux' : locale === 'de' ? 'Burgunder' : 'Burgundy'}</option><option value="blue">{locale === 'fr' ? 'Bleu' : locale === 'de' ? 'Blau' : 'Blue'}</option></select></label>
-        <label className="studio-check"><input type="checkbox" checked={visibleArchive} disabled={!writable || busy} onChange={event => edit({ archiveEnabled: event.target.checked })} />{locale === 'fr' ? 'Afficher le Coffre d’Archives' : locale === 'de' ? 'Archiv anzeigen' : 'Show the archive'}</label>
-        {visibleArchive ? <><label>{locale === 'fr' ? 'Recherche cadeaux' : locale === 'de' ? 'Suche für Geschenke' : 'Gift search'}<input maxLength={100} disabled={!writable || busy} value={visibleGiftQuery} placeholder="coffret cadeau" onChange={event => edit({ archiveGiftQuery: event.target.value })} /></label><label>{locale === 'fr' ? 'Recherche personnalisation' : locale === 'de' ? 'Suche für Personalisierung' : 'Personalization search'}<input maxLength={100} disabled={!writable || busy} value={visiblePersonalizationQuery} placeholder="personnalisation" onChange={event => edit({ archivePersonalizationQuery: event.target.value })} /></label></> : null}
-        <fieldset className="studio-ai-settings"><legend>{aiCopy.title}</legend><label>{aiCopy.voice}<select value={visibleVoice} disabled={!writable || busy} onChange={event => edit({ voice: event.target.value as 'warm' | 'concise' | 'editorial' })}><option value="warm">{aiCopy.warm}</option><option value="concise">{aiCopy.concise}</option><option value="editorial">{aiCopy.editorial}</option></select></label><label className="studio-check"><input type="checkbox" checked={visibleShopper} disabled={!writable || busy} onChange={event => edit({ shopperEnabled: event.target.checked })} />{aiCopy.shopper}</label><p className="prefs__note">{aiCopy.note}</p></fieldset>
-        {writable ? <button className="btn btn--small" disabled={busy || !visibleName.trim()} type="submit">{copy[4]}</button> : null}
-      </form>
-      <div className="studio-preview-wrap">
-        <div className="studio-preview-toolbar"><strong>{copy[3]}</strong><div><button type="button" aria-pressed={viewport === 'desktop'} onClick={() => setViewport('desktop')}>{previewCopy.desktop}</button><button type="button" aria-pressed={viewport === 'mobile'} onClick={() => setViewport('mobile')}>{previewCopy.mobile}</button></div></div>
-        <div className={`studio-preview-canvas studio-preview-canvas--${viewport}`}>
-          <div className="studio-preview" style={{ '--preview-accent': { gold: '#795b28', burgundy: '#7a2940', blue: '#24557a' }[visibleAccent] } as import('react').CSSProperties}>
-            <div className="studio-preview-brand">{visibleName || 'VAARG'}</div>
-            <nav aria-label={copy[3]}><button type="button" aria-pressed={previewPage === 'home'} onClick={() => setPreviewPage('home')}>{previewContent.home}</button><button type="button" aria-pressed={previewPage === 'collections'} onClick={() => setPreviewPage('collections')}>{previewContent.collections}</button></nav>
-            <div className="studio-preview-content"><span>{previewPage === 'home' ? previewContent.home : previewContent.collections}</span><h3>{previewPage === 'home' ? visibleTagline || previewContent.headline : previewContent.collections}</h3><p>{visibleDescription || previewContent.description}</p><div className="studio-preview-button">{previewContent.button}</div></div>
+
+  const editSection = (index: number, patch: Partial<BrandSection>) => {
+    setConfig((current) => ({
+      ...current,
+      sections: (current.sections ?? []).map((section, position) =>
+        position === index ? { ...section, ...patch } : section,
+      ),
+    }));
+    setEdited(true);
+  };
+
+  const moveSection = (index: number, delta: number) => {
+    setConfig((current) => {
+      const sections = [...(current.sections ?? [])];
+      const target = index + delta;
+      if (target < 0 || target >= sections.length) return current;
+      const [moved] = sections.splice(index, 1);
+      sections.splice(target, 0, moved!);
+      return { ...current, sections };
+    });
+    setEdited(true);
+  };
+
+  const removeSection = (index: number) => {
+    setConfig((current) => ({
+      ...current,
+      sections: (current.sections ?? []).filter((_, position) => position !== index),
+    }));
+    setEdited(true);
+  };
+
+  const addSection = () => {
+    setConfig((current) => ({
+      ...current,
+      sections: [
+        ...(current.sections ?? []),
+        { id: `section-${(current.sections?.length ?? 0) + 1}`, kind: 'featured-products', title: '' },
+      ],
+    }));
+    setEdited(true);
+  };
+
+  // The preview always shows a real composition: the merchant's plan when
+  // there is one, otherwise the default plan built from the same catalog data.
+  // The preview always shows a real composition: the merchant's plan when
+  // there is one, otherwise the default plan built from the same catalog data.
+  const previewSections = useMemo(
+    () =>
+      buildBrandSections(
+        config,
+        {
+          products: productResource.state.status === 'ready' ? productResource.state.data.items : [],
+          collections: collectionResource.state.status === 'ready' ? collectionResource.state.data.items : [],
+          editorial: brandEditorialEntries(config),
+        },
+        locale,
+      ),
+    [config, productResource.state, collectionResource.state, locale],
+  );
+
+  async function saveDraft(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true); setError(null); setMessage('');
+    const parsed = storefrontBrandConfigSchema.safeParse(config);
+    if (!parsed.success) {
+      setBusy(false);
+      setError('INVALID');
+      setMessage(copy.invalid);
+      return;
+    }
+    const result = await saveStorefrontDraft(parsed.data);
+    setBusy(false);
+    if (result.ok) {
+      setSelectedRevision(result.data.revision);
+      setEdited(false);
+      setMessage(copy.saved);
+      await revisions.reload();
+    } else setError(result.condition);
+  }
+
+  /** Load a revision (published or unpublished) into the preview. */
+  async function previewRevisionConfig(revision: number) {
+    setBusy(true); setError(null); setMessage('');
+    const known = history.find((item) => item.revision === revision);
+    if (known) {
+      setConfig(toConfig(known.config));
+      setSelectedRevision(known.revision);
+      setEdited(false);
+      setBusy(false);
+      return;
+    }
+    const result = await getStorefrontRevision(revision);
+    setBusy(false);
+    if (!result.ok) { setError(result.condition); return; }
+    setConfig(toConfig(result.data.config));
+    setSelectedRevision(result.data.revision);
+    setEdited(false);
+  }
+
+  async function publish(revision: number) {
+    setBusy(true); setError(null); setMessage('');
+    const result = await publishStorefrontRevision(revision);
+    setBusy(false);
+    if (result.ok) {
+      setSelectedRevision(result.data.revision);
+      setEdited(false);
+      setMessage(copy.published);
+      await revisions.reload();
+    } else setError(result.condition);
+  }
+
+  const tokenStyle = brandCssVariables(config);
+
+  return (
+    <section id="storefront" className="prefs__card studio-storefront" aria-labelledby="storefront-title">
+      <h2 id="storefront-title">{copy.title}</h2>
+      <p className="prefs__note">{copy.hint}</p>
+      {revisions.state.status === 'loading' ? <p role="status">{t('merchant.loading')}</p> : null}
+      {revisions.state.status === 'error' ? <MerchantNotice condition={revisions.state.condition} onRetry={() => void revisions.reload()} /> : null}
+      {error ? <MerchantNotice condition={error} /> : null}
+      {message ? <p role="status">{message}</p> : null}
+
+      <div className="studio-storefront-layout">
+        <form className="account-form" onSubmit={(event) => void saveDraft(event)}>
+          <fieldset>
+            <legend>{copy.identity}</legend>
+            <label>{copy.brandName}<input maxLength={60} required disabled={!writable || busy} value={config.name} onChange={(event) => edit({ name: event.target.value })} /></label>
+            <label>{copy.brandHeadline}<input maxLength={120} disabled={!writable || busy} value={config.tagline ?? ''} onChange={(event) => edit({ tagline: event.target.value })} /></label>
+            <label>{copy.brandDescription}<textarea maxLength={320} rows={3} disabled={!writable || busy} value={config.description ?? ''} onChange={(event) => edit({ description: event.target.value })} /></label>
+            <label>{copy.language}<select value={config.locale} disabled={!writable || busy} onChange={(event) => edit({ locale: event.target.value as 'en' | 'fr' | 'de' })}><option value="en">English</option><option value="fr">Français</option><option value="de">Deutsch</option></select></label>
+            <label>{copy.accent}<select value={config.accent ?? 'gold'} disabled={!writable || busy} onChange={(event) => edit({ accent: event.target.value as 'gold' | 'burgundy' | 'blue' })}><option value="gold">Gold</option><option value="burgundy">Burgundy</option><option value="blue">Blue</option></select></label>
+            <label className="studio-check"><input type="checkbox" checked={config.shopperEnabled !== false} disabled={!writable || busy} onChange={(event) => edit({ shopperEnabled: event.target.checked })} />{locale === 'fr' ? 'Activer le Personal Shopper' : locale === 'de' ? 'Personal Shopper aktivieren' : 'Enable Personal Shopper'}</label>
+            <label className="studio-check"><input type="checkbox" checked={config.archiveEnabled !== false} disabled={!writable || busy} onChange={(event) => edit({ archiveEnabled: event.target.checked })} />{locale === 'fr' ? 'Afficher le Coffre d’Archives' : locale === 'de' ? 'Archiv anzeigen' : 'Show the archive'}</label>
+            <label>{locale === 'fr' ? 'Voix de la marque' : locale === 'de' ? 'Markenstimme' : 'Brand voice'}<select value={config.voice ?? 'warm'} disabled={!writable || busy} onChange={(event) => edit({ voice: event.target.value as 'warm' | 'concise' | 'editorial' })}><option value="warm">{locale === 'fr' ? 'Chaleureuse' : locale === 'de' ? 'Herzlich' : 'Warm'}</option><option value="concise">{locale === 'fr' ? 'Directe' : locale === 'de' ? 'Direkt' : 'Concise'}</option><option value="editorial">{locale === 'fr' ? 'Éditoriale' : locale === 'de' ? 'Redaktionell' : 'Editorial'}</option></select></label>
+          </fieldset>
+
+          <fieldset>
+            <legend>{copy.tokens}</legend>
+            <label>{copy.surface}<input maxLength={7} placeholder="#FAF7F2" disabled={!writable || busy} value={config.palette?.surface ?? ''} onChange={(event) => edit({ palette: { ...config.palette, surface: event.target.value } })} /></label>
+            <label>{copy.ink}<input maxLength={7} placeholder="#1C1917" disabled={!writable || busy} value={config.palette?.ink ?? ''} onChange={(event) => edit({ palette: { ...config.palette, ink: event.target.value } })} /></label>
+            <label>{copy.accentColor}<input maxLength={7} placeholder="#B8965A" disabled={!writable || busy} value={config.palette?.accent ?? ''} onChange={(event) => edit({ palette: { ...config.palette, accent: event.target.value } })} /></label>
+            <label>{copy.muted}<input maxLength={7} placeholder="#575049" disabled={!writable || busy} value={config.palette?.muted ?? ''} onChange={(event) => edit({ palette: { ...config.palette, muted: event.target.value } })} /></label>
+            <label>{copy.displayFont}<select value={config.typography?.display ?? 'playfair-display'} disabled={!writable || busy} onChange={(event) => edit({ typography: { ...config.typography, display: event.target.value as 'playfair-display' } })}><option value="playfair-display">Playfair</option><option value="system-sans">System sans</option><option value="mono-label">Mono</option></select></label>
+            <label>{copy.bodyFont}<select value={config.typography?.body ?? 'voltaire-body'} disabled={!writable || busy} onChange={(event) => edit({ typography: { ...config.typography, body: event.target.value as 'voltaire-body' } })}><option value="voltaire-body">Voltaire</option><option value="system-sans">System sans</option><option value="mono-label">Mono</option></select></label>
+            <label>{copy.density}<select value={config.density ?? 'balanced'} disabled={!writable || busy} onChange={(event) => edit({ density: event.target.value as 'airy' | 'balanced' | 'compact' })}><option value="airy">Airy</option><option value="balanced">Balanced</option><option value="compact">Compact</option></select></label>
+          </fieldset>
+
+          <fieldset>
+            <legend>{copy.imagery}</legend>
+            <label>{copy.logoUrl}<input type="url" maxLength={2048} placeholder="https://cdn.example.com/logo.svg" disabled={!writable || busy} value={config.logos?.primary?.src ?? ''} onChange={(event) => edit({ logos: { ...config.logos, primary: { src: event.target.value, alt: config.logos?.primary?.alt ?? config.name } } })} /></label>
+            <label>{copy.logoAlt}<input maxLength={160} disabled={!writable || busy} value={config.logos?.primary?.alt ?? ''} onChange={(event) => edit({ logos: { ...config.logos, primary: { src: config.logos?.primary?.src ?? '', alt: event.target.value } } })} /></label>
+            <label>{copy.heroImageUrl}<input type="url" maxLength={2048} placeholder="https://cdn.example.com/hero.jpg" disabled={!writable || busy} value={config.imagery?.hero?.src ?? ''} onChange={(event) => edit({ imagery: { ...config.imagery, hero: { src: event.target.value, alt: config.imagery?.hero?.alt ?? config.name } } })} /></label>
+            <label>{copy.heroImageAlt}<input maxLength={160} disabled={!writable || busy} value={config.imagery?.hero?.alt ?? ''} onChange={(event) => edit({ imagery: { ...config.imagery, hero: { src: config.imagery?.hero?.src ?? '', alt: event.target.value } } })} /></label>
+          </fieldset>
+
+          <fieldset>
+            <legend>{copy.messaging}</legend>
+            <label>{copy.headline}<input maxLength={160} disabled={!writable || busy} value={config.messaging?.headline ?? ''} onChange={(event) => edit({ messaging: { ...config.messaging, headline: event.target.value } })} /></label>
+            <label>{copy.subheadline}<input maxLength={320} disabled={!writable || busy} value={config.messaging?.subheadline ?? ''} onChange={(event) => edit({ messaging: { ...config.messaging, subheadline: event.target.value } })} /></label>
+            <label>{copy.announcement}<input maxLength={160} disabled={!writable || busy} value={config.messaging?.announcement ?? ''} onChange={(event) => edit({ messaging: { ...config.messaging, announcement: event.target.value } })} /></label>
+          </fieldset>
+
+          <fieldset>
+            <legend>{copy.navigation}</legend>
+            {(config.navigation ?? []).map((item, index) => <div key={`nav-${index}`} className="prefs__row">
+              <input aria-label={copy.navigation} maxLength={60} disabled={!writable || busy} value={item.label} onChange={(event) => edit({ navigation: (config.navigation ?? []).map((entry, position) => position === index ? { ...entry, label: event.target.value } : entry) })} />
+              <input aria-label={copy.navigation} maxLength={200} disabled={!writable || busy} value={item.href} onChange={(event) => edit({ navigation: (config.navigation ?? []).map((entry, position) => position === index ? { ...entry, href: event.target.value } : entry) })} />
+              <button type="button" className="btn btn--ghost btn--small" disabled={!writable || busy} onClick={() => edit({ navigation: (config.navigation ?? []).filter((_, position) => position !== index) })}>{copy.remove}</button>
+            </div>)}
+            <button type="button" className="btn btn--ghost btn--small" disabled={!writable || busy} onClick={() => edit({ navigation: [...(config.navigation ?? []), { label: '', href: '/' }] })}>{copy.addNavigation}</button>
+          </fieldset>
+
+          <fieldset>
+            <legend>{copy.editorial}</legend>
+            {(config.editorial ?? []).map((entry, index) => <div key={`editorial-${index}`} className="prefs__row">
+              <input aria-label={copy.editorial} maxLength={64} disabled={!writable || busy} value={entry.slug} onChange={(event) => edit({ editorial: (config.editorial ?? []).map((item, position) => position === index ? { ...item, slug: event.target.value } : item) })} />
+              <input aria-label={copy.editorial} maxLength={120} disabled={!writable || busy} value={entry.title} onChange={(event) => edit({ editorial: (config.editorial ?? []).map((item, position) => position === index ? { ...item, title: event.target.value } : item) })} />
+              <textarea aria-label={copy.editorial} maxLength={1200} rows={2} disabled={!writable || busy} value={entry.body} onChange={(event) => edit({ editorial: (config.editorial ?? []).map((item, position) => position === index ? { ...item, body: event.target.value } : item) })} />
+              <button type="button" className="btn btn--ghost btn--small" disabled={!writable || busy} onClick={() => edit({ editorial: (config.editorial ?? []).filter((_, position) => position !== index) })}>{copy.remove}</button>
+            </div>)}
+            <button type="button" className="btn btn--ghost btn--small" disabled={!writable || busy} onClick={() => edit({ editorial: [...(config.editorial ?? []), { slug: `entry-${(config.editorial?.length ?? 0) + 1}`, title: '', body: '' }] })}>{copy.addEditorial}</button>
+          </fieldset>
+
+          <fieldset>
+            <legend>{copy.sections}</legend>
+            {(config.sections ?? []).map((section, index) => <div key={section.id} className="prefs__row">
+              <select aria-label={copy.sectionKind} disabled={!writable || busy} value={section.kind} onChange={(event) => editSection(index, { kind: event.target.value as BrandSectionKind })}>
+                {SECTION_KINDS.map((kind) => <option key={kind} value={kind}>{kind}</option>)}
+              </select>
+              <input aria-label={copy.sectionTitle} maxLength={120} disabled={!writable || busy} value={section.title ?? ''} onChange={(event) => editSection(index, { title: event.target.value })} />
+              <input aria-label={copy.sectionHandles} maxLength={400} placeholder="handle-one, handle-two" disabled={!writable || busy} value={(section.productHandles ?? section.collectionHandles ?? []).join(', ')} onChange={(event) => {
+                const handles = event.target.value.split(',').map((value) => value.trim()).filter(Boolean).slice(0, 12);
+                editSection(index, section.kind === 'collections' ? { collectionHandles: handles } : { productHandles: handles });
+              }} />
+              <button type="button" className="btn btn--ghost btn--small" disabled={!writable || busy} onClick={() => moveSection(index, -1)}>{copy.moveUp}</button>
+              <button type="button" className="btn btn--ghost btn--small" disabled={!writable || busy} onClick={() => moveSection(index, 1)}>{copy.moveDown}</button>
+              <button type="button" className="btn btn--ghost btn--small" disabled={!writable || busy} onClick={() => removeSection(index)}>{copy.remove}</button>
+            </div>)}
+            <button type="button" className="btn btn--ghost btn--small" disabled={!writable || busy} onClick={addSection}>{copy.addSection}</button>
+          </fieldset>
+
+          {writable ? <div className="prefs__actions">
+            <button className="btn btn--small" disabled={busy || !valid} type="submit">{copy.saveDraft}</button>
+            <button className="btn btn--ghost btn--small" type="button" disabled={busy || !valid} onClick={() => edit(BRAND_TEMPLATES['roaring-twenties-paris'])}>{copy.applyTemplate}</button>
+          </div> : null}
+        </form>
+
+        <div className="studio-preview-wrap">
+          <div className="studio-preview-toolbar">
+            <strong>{copy.preview}</strong>
+            <div>
+              <button type="button" aria-pressed={viewport === 'desktop'} onClick={() => setViewport('desktop')}>{copy.desktop}</button>
+              <button type="button" aria-pressed={viewport === 'mobile'} onClick={() => setViewport('mobile')}>{copy.mobile}</button>
+            </div>
+          </div>
+          <div className={`studio-preview-canvas studio-preview-canvas--${viewport}`}>
+            <div className="studio-preview" style={tokenStyle} data-testid="brand-studio-preview">
+              {previewSections.length
+                ? previewSections.map((section) => <SectionRenderer key={section.id} section={section} locale={locale} />)
+                : <p className="prefs__note">{copy.invalid}</p>}
+            </div>
           </div>
         </div>
-      </div></div>
-      <h3 className="studio-history-title">{previewCopy.history}</h3>
-      <ul className="prefs__list">{revisions.map(item => <li key={item.id}><span>{copy[10]} {item.revision} · {item.config.name}</span><span>{item.status === 'active' ? copy[6] : item.status === 'draft' ? copy[7] : previewCopy.archived}</span><button className="btn btn--ghost btn--small" type="button" disabled={busy} onClick={() => { setSelectedRevision(item.revision); setEdited(false); setMessage(''); }}>{previewCopy.previewRevision}</button>{writable && item.status !== 'active' ? <button className="btn btn--ghost btn--small" type="button" disabled={busy} onClick={() => void publish(item.revision)}>{item.status === 'draft' ? copy[5] : copy[8]}</button> : null}</li>)}</ul>
-    </> : null}
-    {error ? <MerchantNotice condition={error} /> : null}{message ? <p role="status">{message}</p> : null}
-  </section>;
+      </div>
+
+      <h3 className="studio-history-title">{copy.history}</h3>
+      <ul className="prefs__list">
+        {history.map((item) => <li key={item.id}>
+          <span>{copy.revision} {item.revision} · {item.config.name}</span>
+          <span>{item.status === 'active' ? copy.published : item.status === 'draft' ? copy.draft : copy.archived}</span>
+          <button className="btn btn--ghost btn--small" type="button" disabled={busy} onClick={() => void previewRevisionConfig(item.revision)}>{copy.previewRevision}</button>
+          {writable && item.status !== 'active' ? <button className="btn btn--ghost btn--small" type="button" disabled={busy} onClick={() => void publish(item.revision)}>{item.status === 'draft' ? copy.publish : copy.restore}</button> : null}
+        </li>)}
+      </ul>
+    </section>
+  );
 }

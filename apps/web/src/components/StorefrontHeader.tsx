@@ -5,6 +5,8 @@ import { useEffect, useState, type ReactElement } from 'react';
 import { usePathname } from 'next/navigation';
 import { CartTrigger } from './Cart';
 import { NAVIGATION, SITE_CONFIG } from '../lib/site';
+import { brandNavigation } from '../lib/brand';
+import type { StorefrontBrandConfig } from '@vaarg/shared';
 import { PersonalShopperTrigger } from './PersonalShopperDrawer';
 import { AccountNavLink } from './AccountNavLink';
 import { LiquidGlassShell, MaisonMark } from '../design-system/primitives/Navigation';
@@ -17,7 +19,7 @@ const navigationLabels: Record<string, MessageKey> = {
 };
 
 /** LiquidHeader reference shell, with stable Next links and existing controls. */
-export function StorefrontHeader({ brandName = SITE_CONFIG.name, shopperEnabled = true, archiveEnabled = true }: { brandName?: string; shopperEnabled?: boolean; archiveEnabled?: boolean }): ReactElement {
+export function StorefrontHeader({ brandName = SITE_CONFIG.name, shopperEnabled = true, archiveEnabled = true, brand }: { brandName?: string; shopperEnabled?: boolean; archiveEnabled?: boolean; brand?: StorefrontBrandConfig | undefined }): ReactElement {
   const { t } = useCommerceI18n();
   const pathname = usePathname() ?? '';
   const [scrolled, setScrolled] = useState(false);
@@ -28,7 +30,11 @@ export function StorefrontHeader({ brandName = SITE_CONFIG.name, shopperEnabled 
     return () => window.removeEventListener('scroll', update);
   }, []);
   const active = (href: string) => pathname === href || (href !== '/' && pathname.startsWith(`${href}/`));
-  const links = [{ href: '/', label: t('home.eyebrow') }, ...NAVIGATION.filter(item => (shopperEnabled || item.href !== '/salon-prive') && (archiveEnabled || item.href !== '/coffre-archives'))];
+  const configured = brandNavigation(brand);
+  const items = configured.length
+    ? configured
+    : NAVIGATION.filter(item => (shopperEnabled || item.href !== '/salon-prive') && (archiveEnabled || item.href !== '/coffre-archives'));
+  const links = [{ href: '/', label: t('home.eyebrow') }, ...items];
   const label = (item: (typeof NAVIGATION)[number]) => navigationLabels[item.href] ? t(navigationLabels[item.href]!) : item.label;
   const renderLinks = (className: string) => links.map((item) => (
     <li key={item.href}>

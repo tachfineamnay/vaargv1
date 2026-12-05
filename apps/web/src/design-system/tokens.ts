@@ -53,6 +53,11 @@ export interface MotionTokenSpec {
   usage: string;
 }
 
+/**
+ * The design-system showcase is themed after the "Roaring 20s Paris" identity.
+ * That identity is a merchant configuration (a Brand Studio template), not a
+ * universal storefront default: a store adopts it explicitly.
+ */
 export const DESIGN_SYSTEM_META = {
   brand: 'Roaring 20s Paris',
   subtitle: 'Atelier Quiet Luxury · Design System',

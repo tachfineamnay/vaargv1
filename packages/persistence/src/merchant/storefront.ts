@@ -1,29 +1,47 @@
 import type { Pool } from 'pg';
 import { z } from 'zod';
+import { storefrontBrandConfigSchema } from '@vaarg/shared';
 import { scopedStoreTransaction } from '../commerce/scope.js';
 import { MerchantAccessError, merchantAudit, requirePermission, type MerchantPrincipal } from './access.js';
 
-export const storefrontBrandSchema = z.strictObject({
-  name: z.string().trim().min(1).max(60).regex(/^[^\u0000-\u001f\u007f]+$/),
-  locale: z.enum(['en', 'fr', 'de']),
-  accent: z.enum(['gold', 'burgundy', 'blue']).optional(),
-  tagline: z.string().trim().max(120).optional(),
-  description: z.string().trim().max(320).optional(),
-  archiveEnabled: z.boolean().optional(),
-  archiveGiftQuery: z.string().trim().max(100).optional(),
-  archivePersonalizationQuery: z.string().trim().max(100).optional(),
-  voice: z.enum(['warm', 'concise', 'editorial']).optional(),
-  shopperEnabled: z.boolean().optional(),
-});
+/**
+ * The merchant-controlled storefront configuration. The contract lives in the
+ * shared package so the API, the persistence layer and the storefront validate
+ * exactly the same document (logos, typography, palette, imagery, density,
+ * messaging, editorial content, navigation and sections).
+ */
+export const storefrontBrandSchema = storefrontBrandConfigSchema;
 
 type Row = { config_id: string; revision: number; status: string; config: unknown; created_at: Date };
 const present = (row: Row) => ({ id: row.config_id, revision: row.revision, status: row.status, config: storefrontBrandSchema.parse(row.config), createdAt: row.created_at.toISOString() });
 
+/**
+ * The published configuration of a store. Drafts are never returned: only the
+ * active revision can reach a public storefront.
+ */
 export async function readPublishedStorefront(pool: Pool, storeId: string) {
   return scopedStoreTransaction(pool, storeId, async client => {
     const row = (await client.query<Row>("SELECT config_id,revision,status,config,created_at FROM storefront_configs WHERE store_id=$1 AND market='brand' AND status='active' ORDER BY revision DESC LIMIT 1", [storeId])).rows[0];
     const parsed = row && storefrontBrandSchema.safeParse(row.config);
     return parsed && parsed.success ? parsed.data : null;
+  });
+}
+
+/**
+ * One revision of the storefront configuration, including unpublished drafts.
+ * The merchant identity and the permission check keep drafts inside the
+ * merchant boundary; the public storefront never reads them.
+ */
+export async function readStorefrontRevision(pool: Pool, principal: MerchantPrincipal, revision: number) {
+  requirePermission(principal, principal.storeId, 'settings:read');
+  z.number().int().positive().parse(revision);
+  return scopedStoreTransaction(pool, principal.storeId, async client => {
+    const row = (await client.query<Row>(
+      "SELECT config_id,revision,status,config,created_at FROM storefront_configs WHERE store_id=$1 AND market='brand' AND revision=$2 LIMIT 1",
+      [principal.storeId, revision],
+    )).rows[0];
+    if (!row) throw new MerchantAccessError('NOT_FOUND');
+    return present(row);
   });
 }
 

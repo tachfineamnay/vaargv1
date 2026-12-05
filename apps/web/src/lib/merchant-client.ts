@@ -16,6 +16,7 @@ import {
   merchantSupportInboxResponseSchema,
   merchantTeamResponseSchema,
   merchantWorkspaceSchema,
+  storefrontBrandConfigSchema,
   crmNoteSchema,
   crmOrdersPageSchema,
   segmentCreateResponseSchema,
@@ -93,6 +94,23 @@ export function newIdempotencyKey(prefix: string): string {
 export const merchantLogin = (email: string, password: string) => post('auth/login', { email, password }, (raw) => merchantAuthResponseSchema.parse(raw));
 export const merchantLogout = () => call('auth/logout', { method: 'POST', headers: { accept: 'application/json' } }, () => true);
 export const getWorkspace = () => get('workspace', (raw) => merchantWorkspaceSchema.parse(raw));
+
+// --- Brand Studio -----------------------------------------------------------
+const storefrontRevisionSchema = z.object({
+  id: z.string().uuid(),
+  revision: z.number().int().positive(),
+  status: z.string(),
+  config: storefrontBrandConfigSchema,
+  createdAt: z.string(),
+});
+const storefrontRevisionListSchema = z.object({ revisions: z.array(storefrontRevisionSchema) });
+export const getStorefrontRevisions = () => get('storefront', (raw) => storefrontRevisionListSchema.parse(raw));
+export const getStorefrontRevision = (revision: number) =>
+  get(`storefront/revisions/${revision}`, (raw) => storefrontRevisionSchema.parse(raw));
+export const saveStorefrontDraft = (config: unknown) =>
+  post('storefront/drafts', config, (raw) => storefrontRevisionSchema.parse(raw));
+export const publishStorefrontRevision = (revision: number) =>
+  post(`storefront/${revision}/publish`, {}, (raw) => storefrontRevisionSchema.parse(raw));
 export const getDashboard = (params: { from?: string; to?: string; currency?: string }) => get(`dashboard${qs(params)}`, (raw) => dashboardResponseSchema.parse(raw));
 export const listMerchantProducts = (params: { q?: string; cursor?: string; available?: string; collection?: string }) => get(`catalog/products${qs({ ...params, limit: 24 })}`, raw => catalogV1ListSchema.parse(raw));
 export const listMerchantCollections = (params: { q?: string; cursor?: string }) => get(`catalog/collections${qs({ ...params, limit: 24 })}`, raw => catalogV1CollectionsResponseSchema.parse(raw));

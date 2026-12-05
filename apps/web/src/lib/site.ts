@@ -5,8 +5,13 @@ export interface SiteConfig {
   tagline: string;
 }
 
+/**
+ * The platform's neutral storefront identity. A merchant identity (for example
+ * the "Roaring 20s Paris" template) is applied through the published Brand
+ * Studio configuration, never from this constant.
+ */
 export const SITE_CONFIG: SiteConfig = {
-  name: 'VAARG̈',
+  name: 'VAARG',
   tagline: 'Adaptive commerce, orchestrated.',
 };
 
