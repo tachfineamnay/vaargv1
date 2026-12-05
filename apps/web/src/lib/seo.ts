@@ -6,8 +6,9 @@ import { storefrontOrigin } from './host';
  *
  * Canonical URLs, hreflang alternates and structured data are always built
  * from the VERIFIED tenant origin (the request host the API resolves to a
- * store). There is deliberately no global base URL: a platform-wide origin
- * would publish another store's canonicals and sitemap entries.
+ * store). A global `APP_BASE_URL` is never used for tenant URLs: it would
+ * publish another store's canonicals. The platform base URL is only used for
+ * the platform's own surfaces (the merchant studio and the health routes).
  */
 
 /** The verified tenant origin for a request host. */
@@ -15,6 +16,17 @@ export function tenantOrigin(host: string | null | undefined): string | null {
   if (!host) return null;
   try {
     return storefrontOrigin(host.trim().toLowerCase());
+  } catch {
+    return null;
+  }
+}
+
+/** The platform origin (non-tenant surfaces only). */
+export function absoluteBaseUrl(): string | null {
+  const base = process.env.APP_BASE_URL;
+  if (!base) return null;
+  try {
+    return new URL(base).origin;
   } catch {
     return null;
   }
