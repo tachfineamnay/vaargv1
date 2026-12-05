@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import { headers } from 'next/headers';
 import { storefrontBrandConfigSchema, type StorefrontBrandConfig } from '@vaarg/shared';
 import { parseStorefrontHost, storefrontOrigin } from './host';
@@ -51,7 +52,7 @@ export interface StorefrontPresentation {
  * The published brand configuration of this storefront. Drafts are never
  * served here: the API only exposes the active revision.
  */
-export async function requestPresentation(): Promise<StorefrontPresentation> {
+export const requestPresentation = cache(async (): Promise<StorefrontPresentation> => {
   const host = await storefrontHost().catch(() => undefined);
   if (host) {
     try {
@@ -85,4 +86,4 @@ export async function requestPresentation(): Promise<StorefrontPresentation> {
     locale: fallback.locale,
     brand: { name: fallback.name, locale: fallback.locale },
   };
-}
+});

@@ -16,6 +16,10 @@ import {
 import {
   addCustomerNote,
   addSupportInternalNote,
+  readMerchantDiagnostics,
+  readMerchantLimits,
+  reconcileStaleWorkflowExecutions,
+  updateMerchantLimits,
   archiveMerchantPolicy,
   archiveSegment,
   assignSupportCase,
@@ -865,6 +869,48 @@ export class MerchantWorkspaceController {
       },
       retention: { supportClosedDays: supportClosedRetentionDays() },
     });
+  }
+
+  /**
+   * Operational diagnostics for this tenant only: provider health, catalog
+   * freshness, webhook backlog, durable job failures, AI usage and the
+   * actionable states a merchant can act on.
+   */
+  @Get('diagnostics')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('operations:read')
+  async diagnostics(@Req() request: FastifyRequest) {
+    const { principal } = principalOf(request);
+    return handle(() => readMerchantDiagnostics(this.pool(), principal, principal.storeId));
+  }
+
+  /**
+   * Close the durable job receipts of this tenant whose execution lease
+   * expired. The idempotency key is kept, so the same work can be resubmitted
+   * safely instead of running twice.
+   */
+  @Post('diagnostics/reconcile')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('operations:read')
+  async reconcile(@Req() request: FastifyRequest) {
+    const { principal } = principalOf(request);
+    return handle(() => reconcileStaleWorkflowExecutions(this.pool(), principal.storeId));
+  }
+
+  @Get('settings/limits')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('settings:read')
+  async limits(@Req() request: FastifyRequest) {
+    const { principal } = principalOf(request);
+    return handle(() => readMerchantLimits(this.pool(), principal, principal.storeId));
+  }
+
+  @Post('settings/limits')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('settings:write')
+  async saveLimits(@Req() request: FastifyRequest, @Body() body: unknown) {
+    const { principal } = principalOf(request);
+    return handle(() => updateMerchantLimits(this.pool(), principal, principal.storeId, body));
   }
 
   @Get('settings/team')

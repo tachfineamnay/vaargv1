@@ -10,6 +10,7 @@ import { readWordPressCredentials } from './integration-config.js';
 import { createWooCartPort } from './woo-cart-port.js';
 import type { StorefrontBinding } from './store-config.js';
 import type { CatalogPort, CartPort, CheckoutPort } from './contracts.js';
+import { operationalDefaults, readStoreRateLimit } from '../merchant/operations.js';
 
 /** Provider factories own credential resolution and adapter construction. */
 export type CommerceGatewayFactory = (binding: StorefrontBinding) => Promise<CommerceGatewayConnection | null>;
@@ -64,7 +65,12 @@ export async function resolveCommerceGateway(pool: Pool, rateClient: RateLimitCl
   }, env);
   const admin = vault ? await readShopifyAdminCredentials(pool, vault, binding.storeId) : null;
   if (!storefront && !admin) return null;
-  const limiter = createShopifyRateLimiter(rateClient, binding.storeId);
+  // The tenant's configured request pacing shapes real provider traffic:
+  // requests per minute become the minimum interval between start permits.
+  const configured = await readStoreRateLimit(pool, binding.storeId, 'shopify');
+  const requestsPerMinute = configured?.requestsPerMinute ?? operationalDefaults(env).requestsPerMinute;
+  const pacingMs = Math.max(50, Math.min(60000, Math.floor(60000 / requestsPerMinute)));
+  const limiter = createShopifyRateLimiter(rateClient, binding.storeId, pacingMs);
   // The Admin API is authoritative for catalog, variants, inventory and
   // pricing; the Storefront API stays the source of the native cart.
   const adminCatalog = admin

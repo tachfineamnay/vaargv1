@@ -63,6 +63,7 @@ export function createHatchetWorkerHost(
     intervalMs: resolveRecoveryIntervalMs(deps.env),
     logger,
     marketingPool: deps.pool,
+    pool: deps.pool,
   });
 
   return {

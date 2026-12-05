@@ -9,6 +9,7 @@ import { MerchantNotice, Restricted, useMerchant, useMerchantResource } from './
 import { MerchantIntegrations } from './MerchantIntegrations';
 import { MerchantInvitations } from './MerchantInvitations';
 import { MerchantStorefront } from './MerchantStorefront';
+import { MerchantOperations } from './MerchantOperations';
 
 /** Settings: integration states (no secrets), team roles, verified support policies, retention. */
 export function MerchantSettings(): ReactElement {
@@ -21,11 +22,12 @@ export function MerchantSettings(): ReactElement {
   return (
     <div className="merchant-split merchant-workspace-content merchant-settings" data-testid="merchant-settings">
       <nav className="studio-settings-index" aria-label={t('merchant.nav.settings')}>
-        <a href="#store-identity">{t('settings.storeTitle')}</a><a href="#storefront">{locale === 'fr' ? 'Vitrine' : locale === 'de' ? 'Shop' : 'Storefront'}</a><a href="#connections">{t('connections.title')}</a><a href="#team">{t('settings.team')}</a><a href="#policies">{t('settings.policies')}</a>
+        <a href="#store-identity">{t('settings.storeTitle')}</a><a href="#storefront">{locale === 'fr' ? 'Vitrine' : locale === 'de' ? 'Shop' : 'Storefront'}</a><a href="#connections">{t('connections.title')}</a><a href="#operations">{t('operations.title')}</a><a href="#team">{t('settings.team')}</a><a href="#policies">{t('settings.policies')}</a>
       </nav>
       <StoreSettings writable={can('settings:write')} />
       <MerchantStorefront writable={can('settings:write')} />
       <MerchantIntegrations writable={can('settings:write')} />
+      <MerchantOperations />
       <section className="prefs__card">
         <h2>{t('settings.integrations')}</h2>
         {settings.state.status === 'error' ? <MerchantNotice condition={settings.state.condition} onRetry={() => void settings.reload()} /> : null}

@@ -1,6 +1,7 @@
 import type { Pool } from 'pg';
 import type { Logger } from 'pino';
 import { buildCrmConcurrencyKey, buildCustomerSyncConcurrencyKey, type WorkflowOrchestrationPort } from '@vaarg/shared';
+import { reconcileStaleWorkflowExecutions } from '@vaarg/persistence';
 
 /**
  * FL09 bounded scheduled recovery. Each tick submits one
@@ -45,6 +46,8 @@ export function createCustomerRecoveryScheduler(options: {
   now?: () => number;
   /** FL11: optional PostgreSQL pool for due marketing campaign dispatch discovery. */
   marketingPool?: Pool | null;
+  /** VAARG 08: optional PostgreSQL pool for stale job receipt reconciliation. */
+  pool?: Pool | null;
 }): CustomerRecoveryScheduler {
   const storeIds = [...new Set(options.storeIds)];
   const now = options.now ?? Date.now;
@@ -136,6 +139,18 @@ export function createCustomerRecoveryScheduler(options: {
                 counts.failed += 1;
                 options.logger.warn({ event: 'campaign_recovery_submit_failed', storeId });
               }
+            }
+          }
+          // VAARG 08: close durable job receipts whose execution lease expired.
+          // The idempotency key is kept, so a resubmission is deduplicated.
+          if (options.pool) {
+            try {
+              const reconciled = await reconcileStaleWorkflowExecutions(options.pool, storeId);
+              if (reconciled.reconciled > 0) {
+                options.logger.warn({ event: 'stale_workflow_reconciled', storeId, count: reconciled.reconciled });
+              }
+            } catch {
+              options.logger.warn({ event: 'stale_workflow_reconcile_failed', storeId });
             }
           }
         } catch {

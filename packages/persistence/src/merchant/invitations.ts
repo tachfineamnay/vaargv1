@@ -7,7 +7,19 @@ import { MerchantAccessError, merchantAudit, requirePermission, type MerchantPri
 
 const tokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const inviteSchema = z.strictObject({ email: z.string().trim().toLowerCase().pipe(z.email().max(320)), role: z.enum(['marketing', 'support']) });
-const acceptSchema = z.strictObject({ token: tokenSchema, password: z.string().min(8).max(200), displayName: z.string().trim().min(1).max(200).regex(/^[^\u0000-\u001f\u007f]+$/) });
+const displayNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .refine(
+    (value) => [...value].every((character) => {
+      const code = character.codePointAt(0) ?? 0;
+      return code > 0x1f && code !== 0x7f;
+    }),
+    'Control characters are not allowed',
+  );
+const acceptSchema = z.strictObject({ token: tokenSchema, password: z.string().min(8).max(200), displayName: displayNameSchema });
 
 export async function listMerchantInvitations(pool: Pool, principal: MerchantPrincipal) {
   requirePermission(principal, principal.storeId, 'settings:write');

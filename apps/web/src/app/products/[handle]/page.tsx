@@ -6,7 +6,7 @@ import { ErrorState } from '../../../components/ErrorState';
 import { createCatalogClient } from '../../../lib/catalog';
 import { toStorefrontError } from '../../../lib/errors';
 import { requestPresentation, storefrontHost } from '../../../lib/storefront';
-import { storefrontMetadata } from '../../../lib/seo';
+import { storefrontMetadata, tenantOrigin } from '../../../lib/seo';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,14 +24,19 @@ export async function generateMetadata({
   const { handle } = await params;
   try {
     const host = await resolveHost();
+    const presentation = await requestPresentation();
     const detail = await getProductDetail(host, handle);
     return storefrontMetadata({
-      title: `${detail.summary.title} · ${(await requestPresentation()).name}`,
+      title: `${detail.summary.title} · ${presentation.name}`,
       description: detail.description || detail.summary.title,
       path: `/products/${detail.summary.handle}`,
+      origin: tenantOrigin(host),
+      locale: presentation.locale,
     });
   } catch {
-    return storefrontMetadata({ title: (await requestPresentation()).name });
+    const host = await resolveHost().catch(() => null);
+    const presentation = await requestPresentation();
+    return storefrontMetadata({ title: presentation.name, origin: tenantOrigin(host), locale: presentation.locale });
   }
 }
 

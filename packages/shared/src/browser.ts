@@ -27,3 +27,5 @@ export * from './customer.js';
 export * from './merchant.js';
 export * from './brand.js';
 export * from './marketing.js';
+export * from './operations.js';
+export * from './extensions.js';

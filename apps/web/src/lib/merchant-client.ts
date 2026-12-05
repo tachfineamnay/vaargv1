@@ -9,6 +9,8 @@ import {
   dashboardResponseSchema,
   marketingAudienceSummarySchema,
   merchantAuthResponseSchema,
+  merchantDiagnosticsSchema,
+  merchantLimitsSchema,
   merchantPolicyListResponseSchema,
   merchantPolicySchema,
   merchantSettingsResponseSchema,
@@ -112,6 +114,13 @@ export const saveStorefrontDraft = (config: unknown) =>
 export const publishStorefrontRevision = (revision: number) =>
   post(`storefront/${revision}/publish`, {}, (raw) => storefrontRevisionSchema.parse(raw));
 export const getDashboard = (params: { from?: string; to?: string; currency?: string }) => get(`dashboard${qs(params)}`, (raw) => dashboardResponseSchema.parse(raw));
+export const getMerchantDiagnostics = () => get('diagnostics', (raw) => merchantDiagnosticsSchema.parse(raw));
+export const reconcileMerchantJobs = () =>
+  post('diagnostics/reconcile', {}, (raw) =>
+    z.strictObject({ reconciled: z.number().int().nonnegative(), executions: z.array(z.object({ executionId: z.string(), workflowName: z.string(), status: z.string() })) }).parse(raw),
+  );
+export const getMerchantLimits = () => get('settings/limits', (raw) => merchantLimitsSchema.parse(raw));
+export const saveMerchantLimits = (limits: unknown) => post('settings/limits', limits, (raw) => merchantLimitsSchema.parse(raw));
 export const listMerchantProducts = (params: { q?: string; cursor?: string; available?: string; collection?: string }) => get(`catalog/products${qs({ ...params, limit: 24 })}`, raw => catalogV1ListSchema.parse(raw));
 export const listMerchantCollections = (params: { q?: string; cursor?: string }) => get(`catalog/collections${qs({ ...params, limit: 24 })}`, raw => catalogV1CollectionsResponseSchema.parse(raw));
 export const getMerchantProduct = (handle: string) => get(`catalog/products/${encodeURIComponent(handle)}`, raw => catalogV1ProductDetailResponseSchema.parse(raw));

@@ -3,7 +3,18 @@ import { z } from 'zod';
 import { scopedStoreTransaction } from '../commerce/scope.js';
 import { MerchantAccessError, merchantAudit, requirePermission, type MerchantPrincipal } from './access.js';
 
-const nameSchema = z.string().trim().min(1).max(200).regex(/^[^\u0000-\u001f\u007f]+$/);
+const nameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .refine(
+    (value) => [...value].every((character) => {
+      const code = character.codePointAt(0) ?? 0;
+      return code > 0x1f && code !== 0x7f;
+    }),
+    'Control characters are not allowed',
+  );
 type StoreRow = { store_id: string; name: string; slug: string; status: 'active' | 'suspended' | 'archived' };
 
 function view(row: StoreRow | undefined) {

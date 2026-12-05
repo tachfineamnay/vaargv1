@@ -76,6 +76,12 @@ type Copy = {
   sectionKind: string;
   sectionTitle: string;
   sectionHandles: string;
+  shopperEnabled: string;
+  archiveEnabled: string;
+  brandVoice: string;
+  voiceWarm: string;
+  voiceConcise: string;
+  voiceEditorial: string;
 };
 
 const COPY: Record<'en' | 'fr' | 'de', Copy> = {
@@ -95,6 +101,8 @@ const COPY: Record<'en' | 'fr' | 'de', Copy> = {
     revision: 'Revision', history: 'Revision history', previewRevision: 'Preview revision',
     applyTemplate: 'Apply the Roaring 20s Paris identity', invalid: 'The configuration is not valid yet.',
     sectionKind: 'Section', sectionTitle: 'Title', sectionHandles: 'Catalog handles (comma separated)',
+    shopperEnabled: 'Enable Personal Shopper', archiveEnabled: 'Show the archive',
+    brandVoice: 'Brand voice', voiceWarm: 'Warm', voiceConcise: 'Concise', voiceEditorial: 'Editorial',
   },
   fr: {
     title: 'Studio de marque', hint: 'Votre configuration devient publique uniquement à la publication. Les brouillons restent dans ce studio.',
@@ -112,6 +120,8 @@ const COPY: Record<'en' | 'fr' | 'de', Copy> = {
     revision: 'Version', history: 'Historique des versions', previewRevision: 'Voir la version',
     applyTemplate: 'Appliquer l’identité Roaring 20s Paris', invalid: 'La configuration n’est pas encore valide.',
     sectionKind: 'Section', sectionTitle: 'Titre', sectionHandles: 'References catalogue (séparées par des virgules)',
+    shopperEnabled: 'Activer le Personal Shopper', archiveEnabled: 'Afficher le Coffre d’Archives',
+    brandVoice: 'Voix de la marque', voiceWarm: 'Chaleureuse', voiceConcise: 'Directe', voiceEditorial: 'Éditoriale',
   },
   de: {
     title: 'Brand Studio', hint: 'Ihre Konfiguration wird erst mit der Veröffentlichung öffentlich. Entwürfe bleiben in diesem Studio.',
@@ -129,6 +139,8 @@ const COPY: Record<'en' | 'fr' | 'de', Copy> = {
     revision: 'Version', history: 'Versionsverlauf', previewRevision: 'Version ansehen',
     applyTemplate: 'Roaring-20s-Paris-Identität anwenden', invalid: 'Die Konfiguration ist noch nicht gültig.',
     sectionKind: 'Abschnitt', sectionTitle: 'Titel', sectionHandles: 'Katalog-Referenzen (kommagetrennt)',
+    shopperEnabled: 'Personal Shopper aktivieren', archiveEnabled: 'Archiv anzeigen',
+    brandVoice: 'Markenstimme', voiceWarm: 'Herzlich', voiceConcise: 'Direkt', voiceEditorial: 'Redaktionell',
   },
 };
 
@@ -311,9 +323,9 @@ export function MerchantStorefront({ writable }: { writable: boolean }): ReactEl
             <label>{copy.brandDescription}<textarea maxLength={320} rows={3} disabled={!writable || busy} value={config.description ?? ''} onChange={(event) => edit({ description: event.target.value })} /></label>
             <label>{copy.language}<select value={config.locale} disabled={!writable || busy} onChange={(event) => edit({ locale: event.target.value as 'en' | 'fr' | 'de' })}><option value="en">English</option><option value="fr">Français</option><option value="de">Deutsch</option></select></label>
             <label>{copy.accent}<select value={config.accent ?? 'gold'} disabled={!writable || busy} onChange={(event) => edit({ accent: event.target.value as 'gold' | 'burgundy' | 'blue' })}><option value="gold">Gold</option><option value="burgundy">Burgundy</option><option value="blue">Blue</option></select></label>
-            <label className="studio-check"><input type="checkbox" checked={config.shopperEnabled !== false} disabled={!writable || busy} onChange={(event) => edit({ shopperEnabled: event.target.checked })} />{locale === 'fr' ? 'Activer le Personal Shopper' : locale === 'de' ? 'Personal Shopper aktivieren' : 'Enable Personal Shopper'}</label>
-            <label className="studio-check"><input type="checkbox" checked={config.archiveEnabled !== false} disabled={!writable || busy} onChange={(event) => edit({ archiveEnabled: event.target.checked })} />{locale === 'fr' ? 'Afficher le Coffre d’Archives' : locale === 'de' ? 'Archiv anzeigen' : 'Show the archive'}</label>
-            <label>{locale === 'fr' ? 'Voix de la marque' : locale === 'de' ? 'Markenstimme' : 'Brand voice'}<select value={config.voice ?? 'warm'} disabled={!writable || busy} onChange={(event) => edit({ voice: event.target.value as 'warm' | 'concise' | 'editorial' })}><option value="warm">{locale === 'fr' ? 'Chaleureuse' : locale === 'de' ? 'Herzlich' : 'Warm'}</option><option value="concise">{locale === 'fr' ? 'Directe' : locale === 'de' ? 'Direkt' : 'Concise'}</option><option value="editorial">{locale === 'fr' ? 'Éditoriale' : locale === 'de' ? 'Redaktionell' : 'Editorial'}</option></select></label>
+            <label className="studio-check"><input type="checkbox" checked={config.shopperEnabled !== false} disabled={!writable || busy} onChange={(event) => edit({ shopperEnabled: event.target.checked })} />{copy.shopperEnabled}</label>
+            <label className="studio-check"><input type="checkbox" checked={config.archiveEnabled !== false} disabled={!writable || busy} onChange={(event) => edit({ archiveEnabled: event.target.checked })} />{copy.archiveEnabled}</label>
+            <label>{copy.brandVoice}<select value={config.voice ?? 'warm'} disabled={!writable || busy} onChange={(event) => edit({ voice: event.target.value as 'warm' | 'concise' | 'editorial' })}><option value="warm">{copy.voiceWarm}</option><option value="concise">{copy.voiceConcise}</option><option value="editorial">{copy.voiceEditorial}</option></select></label>
           </fieldset>
 
           <fieldset>

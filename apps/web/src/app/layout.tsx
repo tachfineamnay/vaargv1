@@ -9,16 +9,26 @@ import { CartProvider } from '../components/CartProvider';
 import { SessionProvider } from '../components/SessionProvider';
 import { AppChrome } from '../components/AppChrome';
 import { SITE_CONFIG } from '../lib/site';
-import { requestPresentation } from '../lib/storefront';
+import { requestPresentation, storefrontHost } from '../lib/storefront';
 import { brandCssVariables } from '../lib/brand';
+import { organizationJsonLd, storefrontMetadata, tenantOrigin } from '../lib/seo';
 import { t } from '../lib/i18n';
 
 export async function generateMetadata(): Promise<Metadata> {
-  const { name, locale, tagline, description } = await requestPresentation();
+  const { name, locale, tagline, description, brand } = await requestPresentation();
+  const origin = tenantOrigin(await storefrontHost().catch(() => null));
+  const base = origin ?? SITE_CONFIG.name;
   return {
-    title: tagline ? `${name} — ${tagline}` : name === SITE_CONFIG.name ? `${name} — ${SITE_CONFIG.tagline}` : name,
-    description: description ?? (name === SITE_CONFIG.name ? SITE_CONFIG.tagline : t('home.intro', undefined, locale)),
-    metadataBase: new URL(process.env.APP_BASE_URL ?? 'http://localhost:3000'),
+    ...storefrontMetadata({
+      title: tagline ? `${name} — ${tagline}` : name,
+      description: description ?? (name === base ? SITE_CONFIG.tagline : t('home.intro', undefined, locale)),
+      path: '/',
+      origin,
+      locale,
+    }),
+    metadataBase: origin ? new URL(origin) : undefined,
+    alternates: origin ? { canonical: new URL('/', origin).toString() } : undefined,
+    ...(brand.voice ? { other: { 'vaarg:brand:voice': brand.voice } } : {}),
   };
 }
 
@@ -32,9 +42,17 @@ export default async function RootLayout({ children }: { children: ReactNode }):
     ...merchantStyle,
     ...(accentColor ? { '--accent': accentColor, '--color-light-secondary': accentColor, '--color-burgundy': accentColor, '--color-champagne': accentColor } : {}),
   } as CSSProperties;
+  const origin = tenantOrigin(await storefrontHost().catch(() => null));
+  const structuredData = origin ? organizationJsonLd({ name, origin, ...(description ? { description } : {}) }) : null;
   return (
     <html lang={locale} data-scroll-behavior="smooth" data-brand-density={brand.density ?? 'balanced'} style={brandStyle}>
-      <head><link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" /><link href="https://fonts.googleapis.com/css2?family=Playfair:ital,opsz,wght@0,5..1200,400..700;1,5..1200,400..600&amp;family=Voltaire&amp;family=Spline+Sans+Mono:wght@400;500&amp;display=swap" rel="stylesheet" /><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet" /></head>
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link href="https://fonts.googleapis.com/css2?family=Playfair:ital,opsz,wght@0,5..1200,400..700;1,5..1200,400..600&family=Voltaire&family=Spline+Sans+Mono:wght@400;500&display=swap" rel="stylesheet" />
+        <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet" />
+        {structuredData ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: structuredData }} /> : null}
+      </head>
       <body>
         <SessionProvider fallbackLocale={locale}>
           <CartProvider fallbackLocale={locale}>

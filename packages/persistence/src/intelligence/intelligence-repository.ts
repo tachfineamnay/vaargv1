@@ -938,6 +938,46 @@ export async function reserveModelCallBudget(
         }
       }
 
+      // VAARG 08: the tenant's monthly AI budget caps the whole store, not
+      // only one run tree. The reservation is refused before any provider
+      // request leaves the process.
+      const storeBudget = await client.query<{ monthly_limit_usd: string; monthly_call_limit: number }>(
+        'SELECT monthly_limit_usd::text, monthly_call_limit FROM store_ai_budgets WHERE store_id = $1',
+        [params.storeId],
+      );
+      // Platform default when the tenant has no explicit budget row.
+      const defaultBudgetUsd = Number(process.env.AI_DEFAULT_MONTHLY_BUDGET_USD ?? '');
+      const defaultCallLimit = Number(process.env.AI_DEFAULT_MONTHLY_CALL_LIMIT ?? '');
+      const defaultBudget =
+        Number.isFinite(defaultBudgetUsd) && defaultBudgetUsd > 0 && Number.isFinite(defaultCallLimit) && defaultCallLimit >= 1
+          ? { monthlyLimitUsd: defaultBudgetUsd, monthlyCallLimit: Math.floor(defaultCallLimit) }
+          : null;
+      const budget = storeBudget.rows[0]
+        ? { monthlyLimitUsd: Number(storeBudget.rows[0].monthly_limit_usd), monthlyCallLimit: storeBudget.rows[0].monthly_call_limit }
+        : defaultBudget;
+      if (budget) {
+        const spent = await client.query<{ spend: string; calls: number }>(
+          `SELECT COALESCE(sum(measured_cost_usd + reserved_cost_usd), 0)::text AS spend,
+                  count(*)::int AS calls
+             FROM model_usage
+            WHERE store_id = $1 AND recorded_at >= date_trunc('month', now())::timestamptz`,
+          [params.storeId],
+        );
+        const nextSpend = Number(spent.rows[0]?.spend ?? '0') + params.reservedCostUsd;
+        if (nextSpend > budget.monthlyLimitUsd) {
+          return {
+            budgetExceeded: true,
+            reason: `BUDGET_EXCEEDED: Monthly AI budget of this store (US${budget.monthlyLimitUsd}) is exhausted`,
+          };
+        }
+        if ((spent.rows[0]?.calls ?? 0) + 1 > budget.monthlyCallLimit) {
+          return {
+            budgetExceeded: true,
+            reason: `BUDGET_EXCEEDED: Monthly AI call limit of this store (${budget.monthlyCallLimit}) is exhausted`,
+          };
+        }
+      }
+
       const locked = await lockAndCheckRootBudget(client, params.storeId, params.rootRunId);
       if ('kind' in locked) {
         // Deadline terminal state is committed by this transaction's COMMIT;

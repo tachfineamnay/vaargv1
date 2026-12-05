@@ -503,7 +503,7 @@ export function createWooCommerceAdminRead(credentials: WooCommerceCredentials):
       try {
         await wooRequest<unknown>(credentials, '/wp-json/wc/v3/orders?per_page=1');
         return { ordersReadable: true, customersReadable: true, productsReadable: true, status: 'READY' };
-      } catch (e) {
+      } catch {
         return { ordersReadable: false, customersReadable: false, productsReadable: false, status: 'LIMITED_SCOPE' };
       }
     },
